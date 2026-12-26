@@ -180,8 +180,36 @@ def broken_links(path):
     return out
 
 
+def interface_options(text):
+    """Include prose and inline fragments, not only fenced examples."""
+    return set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]*", text)) - {"--lang"}
+
+
+def messages(text):
+    """Fluent message keys and variables, including continuation lines."""
+    found = {}
+    for key, body in re.findall(r"^([a-z][\w-]*)[ \t]*=(.*(?:\n[ \t]+.*)*)", text, re.M):
+        if key in found:
+            raise ValueError(f"duplicate message {key}")
+        found[key] = set(re.findall(r"\$([\w-]+)", body))
+    return found
+
+
+def language_errors():
+    for folder in sorted((DOCS.parent / "crates").glob("*/i18n")):
+        path, twin = folder / "en.ftl", folder / "de.ftl"
+        try:
+            en, de = (messages(p.read_text(encoding="utf-8")) for p in (path, twin))
+        except (ValueError, OSError) as exc:
+            yield twin, 0, str(exc)
+            continue
+        for key in sorted(en.keys() | de.keys()):
+            if en.get(key) != de.get(key):
+                yield twin, 0, f"{key}: missing message or different variables ({en.get(key)} / {de.get(key)})"
+
+
 def main():
-    found = []
+    found = list(language_errors())
     for path in sorted(DOCS.glob("*.md")) + sorted((DOCS / "de").glob("*.md")):
         found += [(path, n, m) for n, m in broken_links(path) + broken_rows(path.read_text(encoding="utf-8"))]
     for stem in sorted({p.stem for p in DOCS.glob("*.md")} - ENGLISH_ONLY - PAIRS.keys()):
@@ -193,6 +221,9 @@ def main():
             continue
         texts = [p.read_text(encoding="utf-8") for p in (DOCS / f"{en}.md", twin)]
         found += [(twin, n, m) for n, m in compare(*texts)]
+        left, right = map(interface_options, texts)
+        if left != right:
+            found.append((twin, 0, f"inline options only English {sorted(left - right)}, only German {sorted(right - left)}"))
     for path, n, message in found:
         print(f"{path.relative_to(DOCS.parent).as_posix()}:{n}: {message}")
     sys.exit(bool(found))
@@ -212,6 +243,13 @@ def test():
     assert broken_rows(en) == broken_rows(de) == []
     assert [n for n, _ in broken_rows(en.replace("| 1.5", "\n| 1.5"))] == [6]
     assert "cells" in broken_rows(en.replace("| a |", "| |a| |"))[0][1]
+    assert interface_options("run --test a --lang de") == {"--test"}
+    assert messages("x = First\n    More { $amount }\ny = Other") == {"x": {"amount"}, "y": set()}
+    try:
+        messages("x = First\nx = Second")
+        assert False, "duplicate message missed"
+    except ValueError:
+        pass
     mdbook_repo_links.test()
     print("ok")
 

@@ -22,6 +22,7 @@ mod loop_view;
 mod maker_cad;
 mod marks;
 mod measure;
+mod mechanism;
 mod motion;
 mod orbit;
 mod person;
@@ -117,10 +118,12 @@ struct State {
     can_trace: bool,
     /// Which parts are drawn, and the measuring tool while it is taken with what it reads.
     shown: shown::Shown,
+    exploded: Option<(Vec3, Vec3)>,
     measure: Option<measure::Measure>,
     reading: Option<measure::Reading>,
     /// The quality is the one the last run left: no weak graphics card lowers it (`stage::suit_card`).
     quality_picked: bool,
+    adaptive: frames::Adaptive,
     /// The end of an axis being pulled in the view (`Model::stroke_handles`) and the stroke it has there, m.
     pull: Option<(sim_app::model::Handle, f64)>,
     /// The tabs shown and the check picked.
@@ -160,6 +163,7 @@ struct State {
     /// The CAD file drawn in place of the machine, and which of its axes is up: another, and the view is framed anew.
     cad_drawn: Option<(std::time::Instant, usize)>,
     mode_sent: bool,
+    phase_sent: Option<f64>,
     /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
     /// by `ghost_parts`.
     compare_effect: String,
@@ -251,6 +255,12 @@ const OVERLAY_ROOM: [f32; 2] = [56.0, 112.0];
 /// test to the plan's drawn before it and was never seen.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 struct PlanLine;
+
+/// Dark edging separates the actual path from metal and the planned line.
+/// It remains depth tested so that solid parts still occlude the path.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct TrailEdge;
+const TRAIL_EDGE: Color = Color::srgb(0.035, 0.07, 0.11);
 
 /// How far behind the plan's line is drawn: its depth times 1 less this, a hair, so that it hides nothing else.
 const PLAN_BEHIND: f32 = 1e-3;
@@ -451,6 +461,7 @@ fn main() -> AppExit {
     let quality = stored.quality.as_deref().and_then(Quality::from_id);
     (state.overlays.quality, state.quality_picked) = (quality.unwrap_or_default(), quality.is_some());
     state.overlays.controls = stored.view_controls.unwrap_or(false);
+    state.overlays.adaptive = stored.adaptive.unwrap_or(false);
     state.overlays.blur = stored.motion_blur.unwrap_or(false);
     state.overlays.steady = stored.steady_edges.unwrap_or(false);
     state.overlays.rays = stored.ray_tracing.unwrap_or(false);
@@ -599,6 +610,7 @@ fn settings_of(state: &State) -> Settings {
         lang: Some(state.model.lang.to_string()),
         light: Some(state.panels.light),
         quality: Some(state.overlays.quality.id().to_string()),
+        adaptive: Some(state.overlays.adaptive),
         motion_blur: Some(state.overlays.blur),
         steady_edges: Some(state.overlays.steady),
         ray_tracing: Some(state.overlays.rays),
@@ -684,9 +696,11 @@ fn add_app(app: &mut App, model: Model) {
             overlays: ui::Overlays::default(),
             can_trace: false,
             shown: Default::default(),
+            exploded: None,
             measure: None,
             reading: None,
             quality_picked: false,
+            adaptive: Default::default(),
             pull: None,
             panels: ui::PanelState::default(),
             themed: false,
@@ -711,6 +725,7 @@ fn add_app(app: &mut App, model: Model) {
             line_drawn: false,
             cad_drawn: None,
             mode_sent: false,
+            phase_sent: None,
             compare_effect: String::new(),
             ghost: None,
             ghost_job: None,
@@ -728,6 +743,7 @@ fn add_app(app: &mut App, model: Model) {
         .add_plugins(EguiPlugin::default())
         .init_gizmo_group::<PathGizmos>()
         .init_gizmo_group::<PlanLine>()
+        .init_gizmo_group::<TrailEdge>()
         .init_gizmo_group::<measure::OnTop>()
         .init_resource::<Solids>()
         .init_resource::<cad_view::Dressed>()
@@ -810,6 +826,7 @@ fn setup(
     // The panels get a camera of their own: the 3D view is a picture among them (`ViewPicture`).
     egui_settings.auto_create_primary_context = false;
     gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
+    gizmo_configs.config_mut::<TrailEdge>().0.depth_bias = PLAN_BEHIND * 0.5;
     gizmo_configs.config_mut::<measure::OnTop>().0.depth_bias = -1.0;
     commands.insert_resource(Shapes {
         cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
@@ -914,7 +931,10 @@ fn corners(part: &Part) -> [Vec3; 8] {
         let (low, high) = extent(part);
         return std::array::from_fn(|i| Vec3::select(BVec3::new(i & 1 > 0, i >> 1 & 1 > 0, i >> 2 > 0), high, low));
     }
-    let t = part_transform(part);
+    box_corners(part_transform(part))
+}
+
+fn box_corners(t: Transform) -> [Vec3; 8] {
     std::array::from_fn(|i| t * (Vec3::new([-1.0, 1.0][i & 1], [-1.0, 1.0][(i >> 1) & 1], [-1.0, 1.0][i >> 2]) / 2.0))
 }
 
@@ -1019,10 +1039,34 @@ fn arrow_length(force: f32) -> f32 {
     0.1 * (1.0 + force / 10.0).log10()
 }
 
+/// In X-ray view mark actual samples through occluding parts, never drawing a
+/// chord across a bend. Bound the work even on an hour-long recorded path.
+fn xray_samples(points: &[TrailPoint], span: f32, top: &mut Gizmos<measure::OnTop>) {
+    let radius = span * 0.003;
+    let mut last: Option<Vec3> = None;
+    for sample in points.iter().rev().step_by(points.len().div_ceil(512).max(1)) {
+        let p = to_bevy(sample.at);
+        if last.is_some_and(|q| p.distance_squared(q) < (radius * 5.).powi(2)) {
+            continue;
+        }
+        for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+            top.line(p - radius * axis, p + radius * axis, palette(ui::measured()));
+        }
+        last = Some(p);
+    }
+}
+
 /// The way of a cycle's last seconds in the 3D view (the paths that stay are `trail`'s); where they are
 /// switched on, a grid on the floor and where the plan has the tool and had it (`marks` draws the force arrows); a box around the part
 /// picked by a click; and the obstacles of the config with the clearance to the nearest.
-fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>) {
+fn draw_paths(
+    state: Res<State>,
+    mut gizmos: Gizmos,
+    mut plan: Gizmos<PlanLine>,
+    mut edge: Gizmos<TrailEdge>,
+    mut top: Gizmos<measure::OnTop>,
+) {
+    mechanism::draw(&state, &mut top);
     if let Some((_, middle, width)) = state.floor {
         let flat = Isometry3d::new(middle, Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
         if state.overlays.grid {
@@ -1114,26 +1158,40 @@ fn draw_paths(state: Res<State>, mut gizmos: Gizmos, mut plan: Gizmos<PlanLine>)
         // The coloured path is the travelled one, as its analysis ran it: the live trail would only cover it.
         return;
     }
+    let mut through = |points: &[TrailPoint]| {
+        if state.overlays.xray
+            && !line
+            && let Some((low, high)) = state.bounds
+        {
+            xray_samples(points, (high - low).length(), &mut top);
+        }
+    };
     if state.model.trail.is_none() {
         // No path is run: the tool's way of the last seconds, which fades towards its end.
         let recent = marks::recent(&state.recorded);
         let points = trail_until(&recent, Some(state.drawn.time));
+        through(points);
         let by = Some(state.overlays.trail).filter(|by| *by == ui::TrailColor::Speed);
         let range = by.and_then(|by| trail_range(&recent, by)).map(|range| ui::trail_scale(state.overlays, range));
         let count = points.len().max(1) as f32;
+        let opacity = |i: usize| (3. * i as f32 / count).min(1.);
+        edge.linestrip_gradient(
+            points.iter().enumerate().map(|(i, p)| (to_bevy(p.at), TRAIL_EDGE.with_alpha(opacity(i)))),
+        );
         gizmos.linestrip_gradient(points.iter().enumerate().map(|(i, p)| {
             let color = range.map_or(palette(ui::measured()), |(low, high)| {
                 let [r, g, b] = ui::trail_color(((p.speed - low) / (high - low).max(1e-12)) as f32);
                 Color::srgb(r, g, b)
             });
-            (to_bevy(p.at), color.with_alpha((3.0 * i as f32 / count).min(1.0)))
+            (to_bevy(p.at), color.with_alpha(opacity(i)))
         }));
         if state.overlays.planned {
-            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.35));
+            plan.linestrip(points.iter().map(|p| to_bevy(p.planned)), palette(ui::planned()).with_alpha(0.8));
         }
         return;
     }
     let points = trail_until(&state.trail_points, Some(state.drawn.time));
+    through(points);
     // Scrubbed: the tool's error at that moment as an arrow from the path to the tool, as many times longer as the
     // deflections are drawn, so that its direction across or along the path shows.
     if let (Some(_), Some(p)) = (state.timeline.time, points.last()) {
@@ -1159,6 +1217,16 @@ fn trail_range(points: &[TrailPoint], by: ui::TrailColor) -> Option<(f64, f64)> 
     values.fold(None, |range, v| Some(range.map_or((v, v), |(low, high): (f64, f64)| (low.min(v), high.max(v)))))
 }
 
+fn inset_camera(tool: Vec3, view: u8) -> Transform {
+    let (from, up) = match view {
+        1 => (Vec3::Z, Vec3::Y),
+        2 => (Vec3::X, Vec3::Y),
+        3 => (Vec3::Y, Vec3::NEG_Z),
+        _ => (TOOL_VIEW_FROM.normalize(), Vec3::Y),
+    };
+    Transform::from_translation(tool + from * TOOL_VIEW_FROM.length()).looking_at(tool, up)
+}
+
 /// The tool view's camera in front of the tool of the scene the view shows, looking at it; switched off with the
 /// view, and where the scene has no tool.
 fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), With<ToolCamera>>) {
@@ -1169,7 +1237,7 @@ fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), 
         camera.is_active = on;
     }
     if let Some(tool) = tool.filter(|_| on) {
-        *transform = Transform::from_translation(tool + TOOL_VIEW_FROM).looking_at(tool, Vec3::Y);
+        *transform = inset_camera(tool, state.overlays.inset_view);
     }
 }
 
@@ -1382,6 +1450,11 @@ fn sync_scene(
     state.trail_points.extend(news.trail);
     state.trail_points.drain(..state.trail_points.len().saturating_sub(sim_app::session::TRAIL));
     let mode = state.overlays.mode && state.has_mode;
+    let phase = state.overlays.mode_phase.filter(|_| mode);
+    if phase != state.phase_sent {
+        state.model.session.send(Request::ModePhase(phase));
+        state.phase_sent = phase;
+    }
     if mode != state.mode_sent {
         state.model.session.send(Request::Mode(mode));
         state.mode_sent = mode;
@@ -1419,6 +1492,16 @@ fn sync_scene(
         state.panels.part = None;
     }
     state.drawn = picture(state);
+    state.exploded = state
+        .overlays
+        .explode
+        .filter(|_| state.measure.is_none() && !state.model.views.machine_hidden())
+        .and_then(|offset| offset.apply(&mut state.drawn.parts));
+    if let (Some(section), Some(offset), Some(tool)) =
+        (&mut state.overlays.section, state.overlays.section_offset, state.drawn.tool)
+    {
+        section.follow(tool, offset);
+    }
     if state.overlays.field == Field::Settled {
         state.model.settle(&mut state.drawn);
     }
@@ -1512,7 +1595,14 @@ fn sync_scene(
                 (stand::beams(&scene.parts, reach, floor), stand::junctions(&scene.parts, reach, floor))
             };
             if !beams.is_empty() || !junctions.is_empty() {
-                state.outline.extend(beams.iter().flat_map(|(at, size)| [*at - *size / 2.0, *at + *size / 2.0]));
+                state.outline.extend(
+                    beams.iter().flat_map(|(at, size)| box_corners(Transform::from_translation(*at).with_scale(*size))),
+                );
+                // Include the end boxes of the supply cables, including the
+                // overhang of lids and feet, even in a three-quarter view.
+                state.outline.extend(
+                    junctions.iter().flat_map(|j| box_corners(j.place.with_scale(j.size + Vec3::new(0.04, 0., 0.008)))),
+                );
                 let (still, rooms) = stand::fixed(&scene.parts, reach).unwrap_or_default();
                 let held: Vec<Part> = still.iter().map(|&i| scene.parts[i].clone()).collect();
                 let mut whole = stand::whole(&beams, &held, &rooms, floor);
@@ -1650,7 +1740,9 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
-        let fades = fades.remove(&index).unwrap_or(1.0) * share;
+        // Sight glass. Keep a measurement or alarm opaque on it.
+        let opacity = if meaning.is_none() && look::is(part, &["glass"]) { 0.52 } else { 1.0 };
+        let fades = fades.remove(&index).unwrap_or(1.0) * share * opacity;
         let (color, mode) = if cad && state.overlays.xray {
             (own.with_alpha(0.18), AlphaMode::Blend)
         } else if fades < 1.0 {
@@ -1753,7 +1845,7 @@ fn orbit_camera(
         Res<AccumulatedMouseMotion>,
         Res<AccumulatedMouseScroll>,
     ),
-    clock: Res<Time<Real>>,
+    (clock, mut times): (Res<Time<Real>>, ResMut<frames::FrameTimes>),
     mut contexts: EguiContexts,
     mut ray_cast: MeshRayCast,
     (parents, cad, belts): (Query<&ChildOf>, Query<(), With<CadPart>>, Query<&belt::Belt>),
@@ -1770,6 +1862,7 @@ fn orbit_camera(
     // When and where the last click was, for a double click; and where the tool was when the camera last went with it.
     (mut last_click, mut led): (Local<Option<(f64, Vec2)>>, Local<Option<Vec3>>),
 ) {
+    let _input = times.input();
     let (mut camera, lens, seen_from) = camera.into_inner();
     let [left, top, right, bottom] = state.view_rect;
     // Over the view, but not over the controls that float on it, nor while a panel's control is being dragged.
@@ -1987,6 +2080,7 @@ fn orbit_camera(
     }
     let before = state.orbit;
     let farthest = state.bounds.map_or(20.0, |(low, high)| (6.0 * (high - low).length()).max(20.0));
+    let auto_turn = state.overlays.turntable && !state.moved && tool.is_none();
     let beside = hall::framed(state);
     let orbit = &mut state.orbit;
     // A drag turns or pans only where it started over the view: one from a panel or a control passing over the view
@@ -2026,11 +2120,11 @@ fn orbit_camera(
         turning && motion.delta != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
     if right > left && bottom > top {
         let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
-        if state.fit || (!state.moved && *last_view != (size, ortho)) {
+        if state.fit || (auto_turn && !state.moved) || (!state.moved && *last_view != (size, ortho)) {
             let room = if state.posed.is_some() { [24.0; 2] } else { OVERLAY_ROOM };
             let free = room.map(|room| (1.0 - 2.0 * room / size.y).max(0.4));
             if let Some(framed) =
-                orbit::frame(&[&state.outline[..], &beside].concat(), rotation, size.x / size.y, free, ortho)
+                orbit::frame(state.outline.iter().chain(&beside), rotation, size.x / size.y, free, ortho)
             {
                 // Going with the tool, the tool stays in the middle.
                 (orbit.target, orbit.distance) = (tool.unwrap_or(framed.0), framed.1);
@@ -2176,7 +2270,7 @@ fn panels(
     mut state: ResMut<State>,
     camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
-    (view_picture, tool_view, times): (Res<ViewPicture>, Res<ToolView>, Res<frames::FrameTimes>),
+    (view_picture, tool_view, mut times): (Res<ViewPicture>, Res<ToolView>, ResMut<frames::FrameTimes>),
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut lettering: Local<Lettering>,
@@ -2368,7 +2462,7 @@ fn panels(
         shown.response.rect
     });
     // The tool view in the view's bottom right corner, above the timeline.
-    let tool_picture = (state.overlays.tool_view && !recording && !simple).then(|| {
+    let tool_picture = (state.overlays.tool_view && state.drawn.tool.is_some() && !recording && !simple).then(|| {
         let above = timeline.map_or(view_bottom, |t| t.top()) - 8.0;
         let area = egui::Area::new("tool-view".into())
             .pivot(egui::Align2::RIGHT_BOTTOM)
@@ -2402,6 +2496,7 @@ fn panels(
 
     if state.ask.is_none() && state.desk.left.is_empty() {
         let view = (state.overlays, state.measure.is_some());
+        let _input = times.input();
         keys::pressed(ctx, &state.model, state.panels, state.timeline, view, span, &mut actions);
     }
     if let Some(draft) = state.desk.left.first() {
@@ -2544,6 +2639,7 @@ fn panels(
             }
             Action::Overlays(overlays) => state.overlays = overlays,
             Action::Section => {
+                state.overlays.section_offset = None;
                 let on = state.overlays.section.is_none();
                 state.overlays.section = on.then(|| section::Section::through(state.bounds, 1));
             }
@@ -3198,6 +3294,8 @@ fn set_timeline(state: &mut State, mut timeline: ui::Timeline) {
 /// one before says nothing about it.
 fn forget_run(state: &mut State) {
     state.mode_sent = false;
+    state.phase_sent = None;
+    state.overlays.explode = None;
     end_ghost(state);
     state.trail_points.clear();
 }
@@ -3507,6 +3605,8 @@ fn developer_hooks(
                 trail,
                 tube: has("tube"),
                 tool_view: has("toolview"),
+                engagement: has("engagement"),
+                axial: has("axial"),
                 ability: sim_components::ability::Quantity::ALL.into_iter().find(|q| has(q.key())),
                 controls: has("controls"),
                 triad: has("triad"),

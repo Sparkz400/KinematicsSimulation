@@ -16,6 +16,7 @@ pub struct Settings {
     pub quality: Option<String>,
     /// Motion blur, and edges smoothed over time.
     pub motion_blur: Option<bool>,
+    pub adaptive: Option<bool>,
     pub steady_edges: Option<bool>,
     /// The 3D view ray traced as it runs (`live`).
     pub ray_tracing: Option<bool>,
@@ -82,6 +83,7 @@ impl Settings {
             light: flag("light"),
             quality: text("quality"),
             motion_blur: flag("motion_blur"),
+            adaptive: flag("adaptive"),
             steady_edges: flag("steady_edges"),
             ray_tracing: flag("ray_tracing"),
             field: text("part_colours"),
@@ -136,6 +138,7 @@ impl Settings {
         let flags = [
             ("light", self.light),
             ("motion_blur", self.motion_blur),
+            ("adaptive", self.adaptive),
             ("steady_edges", self.steady_edges),
             ("ray_tracing", self.ray_tracing),
             ("view_controls", self.view_controls),
@@ -270,6 +273,7 @@ mod tests {
             light: Some(true),
             quality: Some("high".into()),
             motion_blur: Some(true),
+            adaptive: Some(true),
             steady_edges: Some(false),
             ray_tracing: Some(true),
             field: Some("stress".into()),

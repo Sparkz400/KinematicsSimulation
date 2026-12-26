@@ -687,7 +687,7 @@ fn external_wrench(m: &FrameMomentum) -> [f64; 6] {
 }
 
 /// The weight and the outside force of what moves, as force and torque about the origin.
-fn static_load(m: &FrameMomentum) -> [f64; 6] {
+pub(crate) fn static_load(m: &FrameMomentum) -> [f64; 6] {
     let force: [f64; 3] = std::array::from_fn(|k| m.mass * m.gravity[k] + m.external[k]);
     let (weight, outside) = (cross(m.first_moment, m.gravity), cross(m.external_at, m.external));
     [force[0], force[1], force[2], weight[0] + outside[0], weight[1] + outside[1], weight[2] + outside[2]]

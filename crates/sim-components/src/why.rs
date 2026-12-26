@@ -221,6 +221,28 @@ impl Lever {
 }
 
 impl Answer {
+    /// Compare a failed motor/check only to the same observation. A missing
+    /// or ambiguous counterpart and a truncated cycle cannot count as relief.
+    /// Best utilisation first, including regressions for audit.
+    pub fn responses(&self, before: &Verdict) -> Vec<(&Lever, &Verdict)> {
+        let mut rows: Vec<_> = self
+            .trials
+            .iter()
+            .filter_map(|l| {
+                if l.result.tripped {
+                    return None;
+                }
+                let mut matching = l.result.rows.iter().filter(|v| v.check == before.check && v.motor == before.motor);
+                let one = matching.next()?;
+                matching.next().is_none().then_some((l, one))
+            })
+            .collect();
+        rows.sort_by(|(_, a), (_, b)| {
+            b.ok.cmp(&a.ok).then_with(|| crate::analysis::utilisation(a).total_cmp(&crate::analysis::utilisation(b)))
+        });
+        rows
+    }
+
     /// The answer in sentences: what the time goes to, how the cycle stands, and the levers, `most` of them.
     pub fn sentences(&self, axes: &[AxisInfo], most: usize, tr: &Translations) -> Vec<String> {
         let total: f64 = self.shares.iter().map(|s| s.seconds).sum();
@@ -228,9 +250,30 @@ impl Answer {
         out.extend(by_cause(&self.shares).into_iter().map(|(cause, axis, s)| {
             format!("{:.0} %: {} ({s:.3} s)", s / total * 100.0, cause_name(cause, axis, axes, tr))
         }));
-        if !self.base.passes() {
+        if self.base.tripped || self.base.rows.is_empty() {
+            out.push(tr.tr("why-incomplete").to_string());
+        }
+        if !self.base.fails.is_empty() {
             let fails = crate::report::check_labels(&self.base.fails.join(", "), false, tr);
             out.push(tr.tr_arg("why-fails", &fails));
+            out.push(tr.tr("why-response").to_string());
+            for v in self.base.rows.iter().filter(|v| !v.ok) {
+                let name = crate::report::check_labels(v.check, false, tr);
+                let idx = v.motor.map_or(String::new(), |k| format!(" [{}]", k + 1));
+                let usage = |row: &Verdict| crate::analysis::utilisation(row) * 100.0;
+                let best = self.responses(v).into_iter().find(|(_, a)| a.ok || usage(a) < usage(v));
+                if let Some((trial, after)) = best {
+                    let scope = if after.limit != v.limit { tr.tr("why-rating-changed") } else { "" };
+                    out.push(format!(
+                        "{name}{idx} · {} · {:.2} % → {:.2} % {scope}",
+                        trial.what(tr),
+                        usage(v),
+                        usage(after)
+                    ));
+                } else {
+                    out.push(format!("{name}{idx} · {}", tr.tr("why-no-relief")));
+                }
+            }
         } else if let Some((check, used)) = self.base.tightest {
             let label = crate::report::check_labels(check, false, tr);
             out.push(tr.tr_arg("why-tightest", &format!("{label}, {:.0} %", used * 100.0)));
@@ -326,6 +369,8 @@ pub struct Standing {
     pub energy: f64,
     pub tightest: Option<(&'static str, f64)>,
     pub fails: Vec<&'static str>,
+    pub rows: Vec<Verdict>,
+    pub tripped: bool,
 }
 
 impl Standing {
@@ -346,11 +391,13 @@ impl Standing {
             }
         }
         let candidate = catalog::Candidate { result: Some((load, judged)), ..Default::default() };
-        Standing { duration, energy, tightest: candidate.tightest(), fails }
+        let tightest = candidate.tightest();
+        let (load, rows) = candidate.result.expect("constructed with a cycle");
+        Standing { duration, energy, tightest, fails, rows, tripped: load.tripped }
     }
 
     pub fn passes(&self) -> bool {
-        self.fails.is_empty()
+        !self.tripped && !self.rows.is_empty() && self.fails.is_empty()
     }
 
     /// Value over limit of the tightest check; 0 where nothing is judged.
@@ -385,6 +432,9 @@ pub struct Answer {
     pub shares: Vec<Share>,
     pub base: Standing,
     pub levers: Vec<Lever>,
+    /// Independent simulations, including those that improve only one check
+    /// at the expense of another. Only the filtered levers are recommended.
+    pub trials: Vec<Lever>,
 }
 
 /// The step a lever takes: a tenth, and a fifth for an axis's limit, which the motion follows by its root only.
@@ -478,12 +528,12 @@ pub fn answer(entry: &MachineEntry, cfg: &Config) -> Result<Answer, ConfigError>
         };
         Some((standing(entry, &changed).ok()?, to))
     });
-    let mut levers: Vec<Lever> = tried
+    let trials: Vec<Lever> = tried
         .into_iter()
         .zip(runs)
         .filter_map(|((change, from, _), run)| run.map(|(result, to)| Lever { change, from, to, result }))
-        .filter(|l| helps(&base, &l.result))
         .collect();
+    let mut levers: Vec<_> = trials.iter().filter(|l| helps(&base, &l.result)).cloned().collect();
     levers.sort_by(|a, b| {
         let key = |l: &Lever| {
             let faster = base.passes() && faster(&base, &l.result);
@@ -492,7 +542,7 @@ pub fn answer(entry: &MachineEntry, cfg: &Config) -> Result<Answer, ConfigError>
         let (a, b) = (key(a), key(b));
         (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
     });
-    Ok(Answer { shares, base, levers })
+    Ok(Answer { shares, base, levers, trials })
 }
 
 fn faster(base: &Standing, with: &Standing) -> bool {
@@ -502,6 +552,9 @@ fn faster(base: &Standing, with: &Standing) -> bool {
 /// Whether a change is worth naming: a passing cycle stays passing and gets faster or a hundredth more reserve without
 /// getting slower; a failing one passes or comes nearer.
 fn helps(base: &Standing, with: &Standing) -> bool {
+    if with.tripped || with.rows.is_empty() {
+        return false;
+    }
     let nearer = with.utilisation() < base.utilisation() - 0.01;
     if base.passes() {
         with.passes() && (faster(base, with) || nearer && with.duration <= base.duration * (1.0 + 1e-3))

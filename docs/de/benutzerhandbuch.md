@@ -2161,6 +2161,14 @@ eine Risikobeurteilung.
 samt Nutzlast gegen das kleinste Bremsmoment (seine `[bounds]`, sonst 80 % davon) geteilt durch eine Reserve von 1,3, das Prüfmoment aus dem
 DGUV-Blatt FBHM-005 für vertikale Achsen. `safety.brake_reserve` und `safety.brake_torque_low_share` ändern beides.
 
+**Einen Stopp lesen.** Für jeden Auslösezeitpunkt erfasst `sim-cli stop` die Achsgeschwindigkeiten mit
+Vorzeichen, den gehaltenen Lastanteil, den ersten Bremseingriff und, soweit verfügbar, das größte absolute
+Abtriebsmoment jedes Getriebes samt Zeit ab dem Befehl. Ein leeres Bremszeitfeld bedeutet, dass kein Eingriff
+beobachtet wurde. Für die Notstoppgrenze braucht es ein benanntes Getriebe mit passender Übersetzung und
+Herstellerwert. Die Zyklusgrenze ist dafür ungeeignet. Lesen Sie auch bei erfolgreichem Aufruf die Hinweise.
+Ohne Grenze bleibt die Last ungeprüft. Größtes Moment, längste Zeit und weitester Weg können zu verschiedenen
+Auslösern gehören. Die Suche nach dem ungünstigsten Fall optimiert nur Zeit und Weg.
+
 ### Welchen Performance Level braucht der Stopp?
 
 `sim-cli performance delta-d3 --lang de` berechnet den Performance Level, den das Risiko von der Stoppfunktion verlangt (S, F und P der
@@ -2492,7 +2500,17 @@ belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,9.71,ok
 
 Die Drehzahlverstärkungen der Standardkonfigurationen wurden damit gewählt: mindestens 35° Phasenreserve und 6 dB Amplitudenreserve in jedem Lauf von `--bands`, auch mit `--set effects.motor_friction=false --set effects.guide_friction=false` (die Reibung dämpft den Kreis nahe dem Stillstand, wie bei der Messung, die die Maschine hält, aber nicht bei Konstantfahrt). Ergebnis: T-Portal 0,04 N m s/rad, mindestens 46,2° und 8,38 dB, ohne Reibung 35,7° und 7,42 dB, dann 0,037 (22. November 2026), als die Reserven die Posen des Zyklus bekamen: 0,04 ließ ohne Reibung links mit Z unten 33,0°, 0,037 dort mindestens 35,7° und 7,7 dB; Einzelachse 0,025, mindestens 50,3° und 10,83 dB, ohne Reibung 39,1° und 10,05 dB (gemessen am 17. November 2026 an den Konfigurationen, wie sie ausgeliefert werden). Die Verstärkung von 0,08, die die Konfigurationen vorher hatten, ließ dem T-Portal 12° und 2 dB (Motor B pendelte bei Konstantfahrt im Getriebespiel) und der Einzelachse 1° und 0,3 dB (sie wurde mit dem Riemen an seiner steifsten Grenze instabil). Die EXCT-30 wurde ebenso eingestellt, von 0,6 (34,9° und 6,6 dB, ohne Reibung 29,6° und 5,8 dB) auf 0,45: mindestens 48,8° und 9,36 dB, ohne Reibung 40,6° und 8,61 dB (17. November). Die Zahlen für die früheren Verstärkungen stammen von vor dem 13. November, gemessen ohne stetig verfolgte Phase. Mit der mit der Geschwindigkeit abklingenden Borstendämpfung der Führungen (`effects.bristle_damping_fade`, seit dem 13. Dezember 2026 in den mitgelieferten Konfigurationen an) sind die kleinsten Reserven mit Reibung niedriger, die ohne Reibung unverändert: Einzelachse 47,0° und 10,79 dB, T-Portal 45,9° und 9,09 dB (vorher 49,6°), EXCT-30 46,3° und 9,35 dB (vorher 48,8° und 9,36 dB); jeder Lauf besteht.
 
-**Die Verstärkungen finden: `sim-cli tune`.** `tune MASCHINE [--phase-margin GRAD] [--gain-margin DB] [--no-notch]` leistet per Programm, was der Absatz davor von Hand tat. Für jeden Motor, in der Reihenfolge, in der die Maschine sie führt, sucht es die größte `drive.velocity_kp_nm_s_rad`, bei der die kleinste Phasenreserve und die kleinste Amplitudenreserve über alle Posen des Zyklus (die Startpose und jedes Ziel von `cycle.segment`, wie `margins` sie nimmt) die Ziele erreichen (35° und 6 dB, das Paar, an dem die mitgelieferten Konfigurationen gemessen werden) und der Kreis in jeder Pose stabil ist (`result` `ok` in `margins`). Es beginnt bei der Verstärkung der Konfiguration, verdoppelt oder halbiert sie bis zu achtmal, bis die Ziele erreicht und verfehlt sind, und halbiert dann sechsmal das Intervall (1,1 % Auflösung): höchstens 15 Messungen je Motor, jede misst alle Motoren in jeder Pose, mit der Reibung der Konfiguration und noch einmal ohne Motor- und Führungsreibung (die Schalter, an denen die Tests `margins` messen: `effects.motor_friction` und der erste von `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction`, den die Konfiguration hat; Reibung dämpft den Kreis nahe dem Stillstand, nicht aber in der Fahrt), eine Verstärkung muss die Ziele also in beiden erreichen (die kleinsten Reserven der Tabelle gelten über beide Durchgänge, die Pose des zweiten heißt `friction=off ...`; eine Konfiguration, die schon ohne Reibung ist, wird einmal gemessen). `drive.velocity_tn_s` bleibt. `drive.kv_1_s` bleibt beim Wert der Konfiguration, wo die Verstärkung steigt, und sinkt, wo sie fällt, damit der Lageregler seine eigene Reserve Kp/J (Tn + 1/Kv) behält (der Neuabgleich des Katalogs tut dasselbe mit der Untergrenze 1,25); `tune` gibt die Zeilen der geänderten Schlüssel aus, die `--set`-Wörter stehen auf dem Fehlerkanal. Die Motoren wirken über die Mechanik aufeinander; nach dem letzten Motor werden deshalb alle Motoren mit allen abgestimmten Verstärkungen noch einmal gemessen, und ein Motor, der dabei die Ziele verfehlt, wird um 20 % gesenkt (höchstens viermal) und genannt. Die ausgegebenen Verstärkungen sind die der letzten Messung. Wo keine Verstärkung die Ziele erreicht (oder die gemeinsame Prüfung nach vier Runden scheitert), sagen die Zeilen `FAIL`, der Code ist 1, und die Verstärkungen sind die besten gefundenen. `--bands` gehört nicht dazu: die mitgelieferten Verstärkungen wurden auch über die `[bounds]` gehalten, eine abgestimmte kann also höher liegen als eine mitgelieferte; `margins --bands` am Ergebnis zeigt es (die Einzelachse: `tune` ergibt 0,042 gegen die mitgelieferten 0,025, die über ihre Grenzen 50° und 10,8 dB halten, wo 0,042 30° und 6,0 dB hält; das Rotationsmesser 0,33 gegen 0,20, über seine Grenzen 26° und 5,4 dB gegen 43° und 10,0 dB; diese Zahlen sind von vor dem 25. November 2026, als `tune` nur die Reibung der Konfiguration nahm: die 0,049 und 0,051 des T-Portals gegen die mitgelieferten 0,037 ließen ohne Reibung 33°, deshalb ist die mitgelieferte Verstärkung niedriger). Die Tabelle hat je Schlüssel `before` und `after` und die kleinste Phasen- und Amplitudenreserve über die Posen vorher und nachher, je mit der Pose; es wird keine Datei geschrieben. Anders als `tuning`, das nur Sprung- und Frequenzantwort einer Achse misst, ändert `tune` die Verstärkungen und misst die Kreise. Sperre (Notch): für jeden Motor der Reihe nach, wo die Amplitudenreserve seine Verstärkung begrenzt (die nächsthöhere Verstärkung verfehlt sie) und zwar an einer Resonanz (die Sensitivität der nächsthöheren Verstärkung hat ihren Höchstwert bei einer Eigenfrequenz der Maschine oder bis zum 1,5-fachen darüber), setzt `tune` die Sperre (`effects.notch_filter`, `drive.notch_frequency_hz`) auf die Eigenform der Maschine, die den Höchstwert macht (die höchste, die `sim-cli modes` in dieser Pose bei oder unter ihm meldet; auf dem Höchstwert selbst verzögert eine Sperre den Kreis dort, wo er schon dreht), 0,7 mal so breit wie deren Frequenz (das von Hand abgestimmte Verhältnis der fliegenden Säge), sucht die Verstärkung erneut und behält die Sperre nur, wo die Verstärkung mit ihr mindestens 15 % höher ist; die `--set`-Wörter enthalten sie dann. `--no-notch` lässt sie weg. Der Schalter gehört der ganzen Maschine: wo eine Sperre bleibt, ist er an, und jeder Motor ohne eine bekommt in den `--set`-Wörtern `drive.<id>.notch_frequency_hz=0` (0 Hz ist keine Sperre); diese legen den eigenen Schlüssel eines Motors an, wo die Konfiguration ihn nicht hat. In der App steht es im Reiter Inbetriebnahme (Regler abstimmen: die Reserven, mit oder ohne Sperre, und ein Knopf, der das Ergebnis in die Konfiguration übernimmt), in Python ist es `tune`, über MCP `tune_loops`.
+**Die Verstärkungen über alle Posen prüfen.** `sim-cli margins MACHINE --all-poses` oder
+`margins(config, all_poses=True)` in Python prüft die Nennwerte und jede einzelne Parametergrenze an jeder
+unterschiedlichen Zykluspose mit ihrem Lastzustand, wie beim Einstellen auch mit abgeschalteter Reibung.
+Die CLI meldet Instabilität oder verfehlte Einstellziele als Fehler (35° bei vorhandenem Durchtritt und 6 dB).
+Das schnellere `--bands` prüft die Grenzen am Start und bewertet die Stabilität. Beide Verfahren können
+Kombinationen, Zwischenpositionen und sehr schmale Resonanzen übersehen. Beim T-Portal blieben mit 0,031
+bei kleinster Riemendämpfung, hoher Riemensteifigkeit und geringer Getriebesteifigkeit 33,95°. Die Standard-
+und die Förderbandkonfiguration verwenden jetzt 0,029 N m s/rad. Über die Einzelgrenzen und alle acht
+Eckpunkte dieser drei Parameter blieben jeweils mindestens 35,55° und 9,31 dB.
+
+**Die Verstärkungen finden: `sim-cli tune`.** `tune MASCHINE [--phase-margin GRAD] [--gain-margin DB] [--no-notch] [--bands] [--corners SCHLÜSSEL]` leistet per Programm, was der Absatz davor von Hand tat. Für jeden Motor, in der Reihenfolge, in der die Maschine sie führt, sucht es die größte `drive.velocity_kp_nm_s_rad`, bei der die kleinste Phasenreserve und die kleinste Amplitudenreserve über alle Posen des Zyklus (die Startpose und jedes Ziel von `cycle.segment`, wie `margins` sie nimmt) die Ziele erreichen (35° und 6 dB, das Paar, an dem die mitgelieferten Konfigurationen gemessen werden) und der Kreis in jeder Pose stabil ist (`result` `ok` in `margins`). Es beginnt bei der Verstärkung der Konfiguration, verdoppelt oder halbiert sie bis zu achtmal, bis die Ziele erreicht und verfehlt sind, und halbiert dann sechsmal das Intervall (1,1 % Auflösung): höchstens 15 Messungen je Motor, jede misst alle Motoren in jeder Pose, mit der Reibung der Konfiguration und noch einmal ohne Motor- und Führungsreibung (die Schalter, an denen die Tests `margins` messen: `effects.motor_friction` und der erste von `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction`, den die Konfiguration hat; Reibung dämpft den Kreis nahe dem Stillstand, nicht aber in der Fahrt), eine Verstärkung muss die Ziele also in beiden erreichen (die kleinsten Reserven der Tabelle gelten über beide Durchgänge, die Pose des zweiten heißt `friction=off ...`; eine Konfiguration, die schon ohne Reibung ist, wird einmal gemessen). `drive.velocity_tn_s` bleibt. `drive.kv_1_s` bleibt beim Wert der Konfiguration, wo die Verstärkung steigt, und sinkt, wo sie fällt, damit der Lageregler seine eigene Reserve Kp/J (Tn + 1/Kv) behält (der Neuabgleich des Katalogs tut dasselbe mit der Untergrenze 1,25); `tune` gibt die Zeilen der geänderten Schlüssel aus, die `--set`-Wörter stehen auf dem Fehlerkanal. Die Motoren wirken über die Mechanik aufeinander; nach dem letzten Motor werden deshalb alle Motoren mit allen abgestimmten Verstärkungen noch einmal gemessen, und ein Motor, der dabei die Ziele verfehlt, wird um 20 % gesenkt (höchstens viermal) und genannt. Die ausgegebenen Verstärkungen sind die der letzten Messung. Wo keine Verstärkung die Ziele erreicht (oder die gemeinsame Prüfung nach vier Runden scheitert), sagen die Zeilen `FAIL`, der Code ist 1, und die Verstärkungen sind die besten gefundenen. Die Standardsuche verwendet Nennwerte. Mit `--bands` prüft das Programm die Verstärkungen über die einzelnen Parametergrenzen und senkt sie bei Bedarf. Mit `--corners` und einer durch Kommas getrennten Liste kommen gemeinsame Eckpunkte hinzu. Die resultierenden Einstellungen lassen sich mit `margins --bands` prüfen (die Einzelachse: `tune` ergibt 0,042 gegen die mitgelieferten 0,025, die über ihre Grenzen 50° und 10,8 dB halten, wo 0,042 30° und 6,0 dB hält; das Rotationsmesser 0,33 gegen 0,20, über seine Grenzen 26° und 5,4 dB gegen 43° und 10,0 dB; diese Zahlen sind von vor dem 25. November 2026, als `tune` nur die Reibung der Konfiguration nahm: die 0,049 und 0,051 des T-Portals gegen die damals mitgelieferten 0,037 ließen ohne Reibung 33°, deshalb ist die mitgelieferte Verstärkung niedriger). Die Tabelle hat je Schlüssel `before` und `after` und die kleinste Phasen- und Amplitudenreserve über die Posen vorher und nachher, je mit der Pose; es wird keine Datei geschrieben. Anders als `tuning`, das nur Sprung- und Frequenzantwort einer Achse misst, ändert `tune` die Verstärkungen und misst die Kreise. Sperre (Notch): für jeden Motor der Reihe nach, wo die Amplitudenreserve seine Verstärkung begrenzt (die nächsthöhere Verstärkung verfehlt sie) und zwar an einer Resonanz (die Sensitivität der nächsthöheren Verstärkung hat ihren Höchstwert bei einer Eigenfrequenz der Maschine oder bis zum 1,5-fachen darüber), setzt `tune` die Sperre (`effects.notch_filter`, `drive.notch_frequency_hz`) auf die Eigenform der Maschine, die den Höchstwert macht (die höchste, die `sim-cli modes` in dieser Pose bei oder unter ihm meldet; auf dem Höchstwert selbst verzögert eine Sperre den Kreis dort, wo er schon dreht), 0,7 mal so breit wie deren Frequenz (das von Hand abgestimmte Verhältnis der fliegenden Säge), sucht die Verstärkung erneut und behält die Sperre nur, wo die Verstärkung mit ihr mindestens 15 % höher ist; die `--set`-Wörter enthalten sie dann. `--no-notch` lässt sie weg. Der Schalter gehört der ganzen Maschine: wo eine Sperre bleibt, ist er an, und jeder Motor ohne eine bekommt in den `--set`-Wörtern `drive.<id>.notch_frequency_hz=0` (0 Hz ist keine Sperre); diese legen den eigenen Schlüssel eines Motors an, wo die Konfiguration ihn nicht hat. In der App steht es im Reiter Inbetriebnahme (Regler abstimmen: die Reserven, mit oder ohne Sperre, und ein Knopf, der das Ergebnis in die Konfiguration übernimmt), in Python ist es `tune`, über MCP `tune_loops`.
 
 **Die Sprungantwort als Kurve:**
 
@@ -2802,6 +2820,17 @@ Was die Anpassung ermitteln kann und was nicht:
 | | Totzeiten und Filter des Antriebs: je Motor mit `sim-cli identify` (unten), nicht je Achse |
 | | Spiel, Zahnsteifigkeit, Steifigkeit von Gestell und Z-Achse |
 
+**Qualität der Aufnahmen.** Halten Sie Anpassung und Prüfung getrennt. Die Messstudie lehnt wiederholte
+Motordaten ab und zeigt den absoluten Effektivwert und Spitzenbetrag des Fehlers sowie seinen Mittelwert
+mit Vorzeichen (Modell abzüglich Messung). Das 10-%-Kriterium und der doppelte Effektivwert als Zuschlag
+sind Auslegungsannahmen ohne statistisches Vertrauensniveau. Für Linearmotoren heißen die Grenzwerte beim
+Nachfahren `force_rms_n`, `force_peak_n`, `following_error_rms_m` und `following_error_peak_m`.
+Jeder Grenzwert gilt für die Motoren des zugehörigen Typs. Geben Sie bei gemischten Maschinen mindestens
+eine Grenze je Typ an. Unzutreffende Felder bleiben in CSV leer und enthalten in Python NaN.
+Lässt die erste Anpassung eine Größe aus, zeigt die Tabelle, soweit möglich, den Kosinus zwischen ihrer
+gewichteten Wirkung und der ähnlichsten berücksichtigten Wirkung. Nahe +1 oder −1 sind beide nahezu
+proportional. Die paarweise Anzeige allein erfasst keine allgemeinen Abhängigkeiten mehrerer Größen.
+
 **Den Zwilling beurteilen.** `replay --tolerance NAME=GRENZE,...` legt fest, wie weit das Nachfahren von der Aufzeichnung abweichen darf: die Namen sind die Spalten der Tabelle des Nachfahrens (`torque_rms_nm`, `torque_peak_nm`, `following_error_rms_rad`, `following_error_peak_rad`); beurteilt werden nur die Grenzen, die Sie angeben. Die Tabelle hat dann eine Zeile je Motor und Grenze, `motor,quantity,value,limit,result`, mit `ok` oder `FAIL` und dem Code 1 bei einem `FAIL` (siehe die Beendigungscodes oben); ohne die Option ist die Tabelle die oben gezeigte. `fit --within N` beurteilt die Anpassung: zwei Spalten `apart` (der Abstand zwischen angepasstem Wert und Wert der Konfiguration in Standardfehlern, das „Apart“ des Datensatzberichts) und `result` kommen hinzu; eine Zeile mit mehr als N Standardfehlern Abstand sagt `FAIL`, eine Zeile ohne Standardfehler oder ohne Wert der Konfiguration (die Zeilen des Schwingens, die Nutzlaststufen) sagt `not judged`. Code 1, wo eine Zeile durchfällt.
 
 ```text
@@ -2972,14 +3001,18 @@ Die Momentanteile, Verlustleistungen und Energieanteile sind ebenfalls Signale: 
 
 **Riemenabschnitte.** Je Abschnitt die Riemenkraft (die Vorspannung gestrichelt) und die Dehnung in mm über das Zeitfenster der Oszilloskope, und eine Tabelle beider Werte jetzt mit der zulässigen Kraft (`ratings.belt_max_tension_n`) und dem Anteil daran. Die zulässige Kraft ist nicht eingezeichnet: beim Fünffachen der Vorspannung würde sie die Linien flach drücken. Die Dehnung ist die Länge des Abschnitts weniger seines ungedehnten Riemens, ein Abschnitt bei Vorspannung ist also auch gedehnt (0,18 mm auf 0,3 m bei 300 N und EA = 5·10⁵ N). Die 3D-Ansicht färbt jeden Abschnitt nach derselben Kraft: das eigene Dunkelgrau des Riemens bei Vorspannung, darüber zu Rot hin (rot bei doppelter Vorspannung), darunter zu Blau hin (blau, wenn er schlaff ist); die Ansicht zeichnet diese Skala mit ihren Zahlen. `sim-cli run` schreibt die Signale `belt.<i>.tension` und `belt.<i>.stretch`.
 
+Der Vergleich nutzt die Zeitpunkte des eingeschalteten Laufs im gemeinsamen Intervall. Der ausgeschaltete
+Lauf wird linear interpoliert. Die CLI nennt Stichprobenzahlen und Zeitspanne auf der Fehlerausgabe.
+Ungültige Zeitachsen, fehlende Überdeckung oder eine Antriebsabschaltung verhindern einen erfolgreichen Vergleich.
+
 **Ein Effekt ein und aus.** `compare --effect NAME` lässt den analysierten Durchlauf des Zyklus zweimal laufen, mit `effects.NAME` ein und aus, gleich wie die Konfiguration ihn hat, und schreibt die gewählten Signale nebeneinander, einmal je Millisekunde; `--differences DATEI` schreibt je Signal Spitze und Effektivwert von ein weniger aus:
 
 ```text
 $ cargo run -q --release -p sim-cli -- compare t-gantry --effect guide_friction --signal motor.a.torque --signal motor.b.torque --out compare.csv --differences diff.csv
 $ head -3 compare.csv
 time[s],motor.a.torque.on[N m],motor.a.torque.off[N m],motor.b.torque.on[N m],motor.b.torque.off[N m]
-0.0000,7.520407591e-2,1.125048092e-1,-1.330958343e-1,-1.125863287e-1
-0.0010,7.469869879e-2,1.120541440e-1,-1.334750278e-1,-1.132823387e-1
+0,7.520407591e-2,1.125048092e-1,-1.330958343e-1,-1.125863287e-1
+0.001,7.469869879e-2,1.120541440e-1,-1.334750278e-1,-1.132823387e-1
 $ cat diff.csv
 signal,unit,peak_difference,rms_difference
 motor.a.torque,N m,1.001877e-1,4.635342e-2
@@ -3439,6 +3472,11 @@ Steigung und zwischen den beiden der kleinste und größte Wert, Mittelwert, Eff
 gezeichneten Punkten, mit geraden Linien von Wert zu Wert. Läuft die Simulation, bleiben die Messlinien an ihren Zeiten stehen; sind diese aus dem
 Fenster gewandert, steht dort „–“: Frieren Sie die Oszilloskope vorher ein.
 
+Ein ungültiger Messwert unterbricht die Kurve auch im gespeicherten Diagramm. Braucht eine der Messlinien diesen Wert
+zur Interpolation oder liegt er im Messintervall, zeigt die App „–“ und lässt die kopierten Zellen leer. Ohne Messlinien
+berücksichtigt die Fensterstatistik nur endliche Werte. Ein größerer Zeitabstand zwischen zwei gültigen Werten allein
+gilt weiterhin als gerades Verbindungsstück.
+
 **Formeln.** „Formeln“ und „Formel hinzufügen“: ein Name und ein Text wie
 
 ```text
@@ -3457,6 +3495,26 @@ Spalten.
 
 **Ein Fenster für die Diagramme.** „Eigenes Fenster“ in der Leiste der Oszilloskope bringt die Diagramme in ein zweites Fenster, etwa auf einem anderen
 Bildschirm. Darin geht alles wie zuvor. Wird es geschlossen, oder mit „Zurückholen“, stehen sie wieder unter der Ansicht. Geschlossen kostet es nichts.
+
+**Dichte Drehmoment-Drehzahl-Diagramme lesen.** Die App behält in jedem Zeitabschnitt die Wertepaare mit der
+kleinsten und größten Drehzahl und dem kleinsten und größten Drehmoment je Gruppe. Die Anzeige zeichnet bis zu
+4.000 Punkte je Motor und Lauf, PDF und SVG bis zu 800 je Datenreihe. Der Effektivwertpunkt beruht auf allen
+zeitgleichen Wertepaaren vor dieser Auswahl. Offene Rauten markieren die kleinste vorzeichenbehaftete
+vertikale Reserve je gezeichneter Grenzkurve, bei Überschreitung also deren größten Betrag. Zwischen Stützstellen
+wird linear interpoliert. Nutzen Sie für die Auslegung die numerischen Prüfungen. Beim Zoomen auf höchstens
+6.000 Oszilloskopwerte erscheinen die Originalwerte.
+
+**Bewegung untersuchen.** In der Röntgenansicht markieren kleine Kreuze Istpunkte der Werkzeugbahn auch hinter
+Bauteilen. Die Taste 1:1 setzt die Überhöhung zurück. Die optionale automatische Qualitätsanpassung
+wechselt bei der Wiedergabe sofort von Hoch auf Mittel, wenn die höher aufgelöste 3D-Ansicht mehr als
+3840 × 2160 Pixel insgesamt beanspruchen würde. Die Rechnung berücksichtigt die Bildschirmskalierung
+und zieht die Bedienfelder ab. Bei kleineren Ansichten erfolgt der Wechsel nach zwölf Bildern in Folge
+über 18,33 ms oder 24 der letzten 30 über 17,5 ms.
+Sie erkennt außerdem wiederkehrende Aussetzer, wenn mindestens sechs der letzten 60 Bilder über 20 ms
+liegen, davon je eines in den ältesten und jüngsten 15. Nach dem Wechsel überspringt die Prüfung 30 Bilder.
+Bei erneuter Überlast sinken Breite und Höhe der 3D-Ansicht auf je 80 % der nativen Größe.
+Eine Pause stellt die gewählte Qualität wieder her. Physikschritt, Aufzeichnung und Exportqualität bleiben erhalten. Die Bildzeittabelle zählt die
+Überschreitungen des 60-Hz-Budgets und die längste zusammenhängende Folge solcher Bilder.
 
 ### Eine Maschine ohne Text bauen
 
@@ -3541,3 +3599,91 @@ Grenzen bei dieser Aufgabe:
 - Der Basis-Zeitschritt `sim.dt_s` lässt sich im laufenden Betrieb nicht ändern.
 - Die Mausbedienung hat kein Mensch geprüft. Bildschirmfotos des Fensters in beiden Sprachen wurden geprüft.
 - Nur für den Desktop.
+
+## Ein Ergebnis prüfen und reproduzieren
+
+```text
+sim-cli inventory single-axis --out inputs.csv
+sim-cli verdicts single-axis --evidence checks.toml --out checks.csv
+sim-cli numerics single-axis --converge 0.01 --out convergence.csv
+sim-cli uncertainty single-axis --sigma drive.kv_1_s=0.01 --sigma drive.velocity_kp_nm_s_rad=0.00001 --correlation drive.kv_1_s,drive.velocity_kp_nm_s_rad=-0.5
+sim-cli analyze single-axis --balance balance.csv
+sim-cli report single-axis --numerics --out study.pdf
+sim-cli faults single-axis --campaign --category 1
+sim-cli stop single-axis --gear-envelope --points 8
+sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbox.stiffness_nm_rad
+```
+
+Die App zeichnet die Zykluskurve während der Lastberechnung auf. Bei wiederholten Bewegungen zeigt sie den zweiten Durchlauf mit etwa 1 ms Abtastabstand. Für die thermisch eingeschwungenen Prüfwerte können weitere Durchläufe nötig sein. Bei einer konfigurierten Bahn zeigt sie deren Verlauf samt abschließender Ruhezeit. Bei abgeschaltetem Antrieb bleiben die diagnostischen Spitzen erhalten. Die App speichert keinen abgebrochenen Zyklus.
+
+* `inventory` zeigt nach der Katalogauflösung einzelne Zahlen und Schalter einschließlich Listenindizes. Die Kennzeichnung einer Liste gilt für alle Elemente. Die Spalten `low` und `high` enthalten die hinterlegten Grenzen einzelner Eingaben. Auch ein Wert darin kann falsch sein. Für den Quellbestand im Arbeitsverzeichnis `cargo run -p sim-components --example source_inventory > inputs.jsonl` ausführen. Die Datei enthält Zahlenwerte, Anmerkungen, zu prüfende Codezeilen und das gepflegte Verzeichnis der Annahmen. Die Codetreffer müssen fachlich eingeordnet werden.
+* `verdicts --evidence checks.toml` schaltet `--numerics` automatisch ein. Die Datei enthält jedes nominale Ergebnis mit voller Genauigkeit, Einheit, Grenzwertherkunft, Anmerkungen und numerischem Fehler sowie die Eingabequellen, abgeschaltete Effekte und Gründe für fehlende Prüfungen. `failed` hat Vorrang vor `open`. Beides führt zu Code 1. Eine leere Prüfung, eine fehlende anwendbare Prüfung oder ein unentschiedenes Ergebnis bleibt offen. `model_pass` gilt für das Modell und die ausgeführten Prüfungen. Die Bestätigung durch Messungen bleibt gesondert erforderlich. `--bands` ergänzt die Bereiche über Einzelgrenzen oder Stichproben. Der numerische Fehler gilt nur für den Nennlauf. `--worst` erfordert einen eigenen Aufruf. Mit `bundle` lassen sich die Eingabedateien archivieren.
+* `numerics --converge 0.01` belässt die Reglertakte und halbiert den Integrationsschritt für Mechanik und Elektrik. Das Verfahren vergleicht drei aufeinanderfolgende Stufen, prüft zusätzlich die Auswertung jeder zweiten Probe und gibt den feinsten Lauf aus. Es endet bei einer Fehlerschätzung von höchstens 1 % je Ergebnis und eindeutiger Grenzwertentscheidung. Bei null muss der absolute Fehler null sein. Höchstens fünf Halbierungen und 1000 Teilschritte sind möglich. Eine offene Zeile führt zu Status 1. Die Richardson-Extrapolation setzt eine konsistente Ordnung nahe vier voraus. Die alternativ verwendete Streuung der Läufe und die Untergrenze für den Geber sind empirische Anhaltspunkte.
+* `uncertainty` erwartet vorgegebene Standardabweichungen in den Einheiten der Schlüssel. Die Zahlen oben dienen nur als Beispiel. Fehlende Korrelationen sind null. Aus der Korrelationsmatrix R und den vorzeichenbehafteten Änderungen g je Standardabweichung folgt die Standardunsicherheit √(gᵀRg). Widersprüchliche Matrizen werden abgewiesen. Jede Spalte nutzt die zentrale Differenz bei einer halben Standardabweichung. `slope_change` zeigt den Unterschied zur Differenz bei einer ganzen Standardabweichung, `curvature` die Verschiebung des Mittelpunkts. Bei Sprüngen, Kontaktwechseln und fast verschwindender Steigung kann die Näherung unzuverlässig sein. Zusätzlich eine Parameterreihe rechnen. Fehlende Antworten bleiben offen.
+* `--balance` zeigt Energiereste, Impuls- und Drehimpulsänderungen und den aus äußeren Kräften und Schwerkraft abgeleiteten Impuls auf das Auflager. Bezugspunkt ist der Maschinenursprung. Bei Massenaustausch oder nachgiebiger Basis entfällt die Auswertung für das feste Auflager. Der Rest des ersten Massenmoments vergleicht ∫p dt mit der Änderung von ∑mr. Weder der Auflagerimpuls noch ein kleiner Rest validiert die reale Maschine unabhängig.
+* `faults --campaign` simuliert Bremsen, ausgewählte Geber- und Sensorfehler sowie Busfehler einzeln mit voller Stärke ab Start. Die intermittierende SPS wechselt zwischen gleich langen Phasen mit langsamer und normaler Verarbeitung. Der Telegrammjitter folgt der Konfiguration. Die Ausgabe enthält auch abgewiesene Fälle. `stop --gear-envelope` prüft alle drei Stoppkategorien an Geschwindigkeits- und Energiemaxima sowie auf dem angegebenen Raster. `--bands` ergänzt Einzelgrenzen, `--corners` gemeinsame Eckpunkte von zwei bis sechs gewählten Parametern. Höchstes beobachtetes Drehmoment und kleinste Reserve können in verschiedenen Läufen auftreten. Fehlende Notfallgrenzen bleiben offen.
+* `margins --corners` prüft die Einzelgrenzen, gewählten Eckpunkte, Posen und Lastzustände mit konfigurierter und abgeschalteter Reibung. `tune --bands` prüft die Verstärkungen nach der nominellen Suche und senkt sie bei Bedarf. `tune --corners` ergänzt die gemeinsamen Eckpunkte. Die Aussage gilt für die untersuchten Zustände. Zum reproduzierbaren Archivieren `bundle` nutzen und das Archiv mit `rerun` prüfen. Für eine begrenzte automatische Parallelisierung vor dem Prozessstart `SIM_ANALYSIS_THREADS` auf eine positive ganze Zahl setzen. Die Desktop-App legt ihr eigenes Limit fest.
+
+### Bauteilrechnungen mit Zykluswerten
+
+`sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
+berechnet den eingestellten Zyklus und anschließend die 14 Bauteilfälle im [Rechenbeispiel](../../examples/component-study.toml).
+Jede benötigte Tabelle lässt sich einzeln übernehmen. Sie braucht eine eindeutige `id`, das `model`, eine Angabe
+`source` zu Versuch, Zeichnung oder Datenblatt und alle Eingangsgrößen in den angegebenen Einheiten. Die Zahlen
+im Beispiel sind für Handrechnungen gewählt. Doppelte Kennungen, fehlende oder unbekannte Felder, falsche
+Signaleinheiten und nicht endliche Ergebnisse brechen die Rechnung ab.
+
+Anstelle einer Zahl kann in Anführungszeichen eine Zyklusgröße stehen. Verfügbar sind `cycle.duration` (s),
+`belt.min`, `belt.max`, `bearing.peak` (N, sofern ermittelt) und `motor.0.peak`, `motor.0.rms`, `motor.0.speed`
+(N m und rad/s, beim Linearmotor N und m/s). Die Motornummer beginnt bei null. Dazu kommen mit demselben Präfix
+`current` (Effektivwert in A), `winding_rise`, `housing_rise` (K), `energy_in` und `regenerated` (J).
+Bei Nullwerten die Verfügbarkeit und die aktiven Effekte prüfen. Jede CSV-Zeile nennt aufgelöste Eingaben, Quelle,
+SI-Einheit, Formel und den Status `unvalidated` für eine ausstehende Validierung.
+`sim-cli bundle result component single-axis --study examples/component-study.toml --out parts.csv` archiviert den
+Lauf. `sim-cli rerun result` wiederholt ihn und vergleicht die Zahlenwerte.
+
+| Modell | Gültigkeitsbereich |
+| --- | --- |
+| cantilever | Gleichförmiger Kragträger mit kleinen Verformungen. Statische Endkraft und Endmoment, bis zu 32 Biegemoden und Torsionsmoden einer Rundwelle. Eigenform am gewählten Ort relativ zum freien Ende. Ohne Endträgheit und Schubverformung. |
+| span | Momentane Spannung und Eigenfrequenzen eines gelenkig gelagerten Trums mit Biegesteifigkeit. Masse je aktueller Länge. Keine Frequenzangabe bei schlaffem Trum. |
+| rotor | Moment durch Präzession eines starren Rotors und entsprechendes Lagerkräftepaar. |
+| friction, grip | Haftgrenze, Gleitreibung mit Stribeck-Kennlinie oder Schlupf nach Lastsprung. Positive Relativbeschleunigung treibt in positive Richtung. Verfolgung bis zur Greiferkante. |
+| mesh | Harmonisch veränderliche Steifigkeit bei vorgegebener Eingriffsphase, Flankenspiel, Leistung durch Steifigkeitsänderung und Hysteresefläche eines parallelen Feder-Reibglieds bei symmetrischer Verdrehung. |
+| bearing, electric | Verlustanteile im angegebenen Betriebspunkt. Viskose Lagerreibung mit Referenzmoment. Elektrische Verluste mit Ersatzwiderständen für die gewählte Stromdefinition, konstantem Fluss und Energie je Schaltvorgang. |
+| thermal_pair | Zwei nach außen isolierte Körper mit konstanten Wärmekapazitäten und konstantem Leitwert. Linearer E-Modul und lineare Ausdehnung nur im angegebenen Temperaturintervall. |
+| gas, oil | Geschlossene polytrope Gasfüllung und lokale Dynamik einer Hydraulikkammer mit Gasanteil und Leckage. Absolutdrücke. Keine Ergebnisse unter dem angegebenen Dampfdruck. |
+| stop | Konstante Beschleunigung bis zum Aufprall, dann freie Kompression von Feder und Dämpfer. Trennung bei Kraft null. Keine Rückprallangabe bei ausgeschöpftem Hub. |
+| fit, wear | Ungünstigste radiale Passung mit symmetrischen Maßgrenzen und Verkippung. Gleichmäßiger Archard-Verschleiß und ein Schädigungsanteil bei konstanter Amplitude auf der eingegebenen Potenzkurve. |
+
+Die Zusatzrechnungen wirken nicht auf den Maschinenlauf zurück. Getrennt ermittelte Spitzenwerte müssen nicht
+gleichzeitig auftreten. Für Spannungsbereich, Verschleißparameter, Gültigkeit der Materialgesetze und Zuordnung der
+Bauteile werden unabhängige Nachweise benötigt.
+
+### Varianten und Ursachen vergleichen
+
+~~~text
+sim-cli search single-axis --series 1FK2104 --alternatives shortlist.csv --out candidates.csv
+sim-cli from-cad assembly.step --mates-m 0.0001 --out fits.csv
+sim-cli project history examples/project --out history.csv
+sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cycle.csv
+~~~
+
+* `--alternatives` wählt aus den bestandenen Konfigurationen mit vollständigen Zielgrößen die Pareto-Front nach Einbaumasse, Zyklusenergie und Zykluszeit. Mit `--prices DATEI` zählt auch der Preis und unvollständig bepreiste Varianten entfallen. Die letzte Kennzahl ist der größte normierte Abstand zum jeweils besten Einzelwert. Vor der Auswahl die Schätzwerte und die vollständige Tabelle prüfen.
+* `--mates-m` gibt die Suchtoleranz in Metern an. Die vorgeschlagenen Wellen und Bohrungen lassen sich im CAD-Reiter anwählen. Überdeckung und Radialspiel sind geometrische Hinweise. Auch eine feste Verbindung kann so aussehen. Bei geänderter Geometrie fragt die App vor dem Verwerfen der Zuordnungen nach. STEP-Einheiten und die Quadernäherung bei offenen Körpern prüfen.
+* `history ORDNER [BASIS]` vergleicht die aktuell wirksamen Parameter mit der angegebenen oder der ersten Variante. Ein leeres Feld bedeutet, dass der Eintrag fehlt. Das Änderungsprotokoll folgt separat in Dateireihenfolge. Frühere Dateistände werden daraus nicht rekonstruiert. Die App zeigt Unterschiede unter der Variantentabelle. Fehlende Kennwerte und separate Stoppnachweise können das Urteil offen lassen. Bei offenen Anforderungen gilt ein Angebot nicht als bestanden.
+* `--responses` vergleicht dieselbe verletzte Prüfung am selben Motor in abgeschlossenen Einzelversuchen. Beide Grenzwerte, die einzelne Prüfung und das Zyklusergebnis beachten. Im Beispiel mit 30 kg reduziert eine Erhöhung des Rucks von 100 auf 120 m/s³ den Haltefehler von 109,08 auf 21,35 µm. Der Zyklus fällt weiterhin durch. Das zeigt die Wirkung im Modell. Die Ursache eines realen Fehlers ist damit nicht bewiesen.
+
+### Signalvertrag und Prüfansichten
+
+~~~text
+sim-cli run single-axis --channels signals.toml --every 16 --time 0.1 --out samples.csv
+sim-cli run single-axis --expect-channels signals.toml --every 16 --time 0.1 --out repeat.csv
+~~~
+
+Die TOML-Datei hält Signalreihenfolge, Einheiten, Übersetzungsschlüssel, Hash der aufgelösten Konfiguration, Grundschritt, Schrittzahl und Abtastperiode fest. Bei einer Abweichung bricht der zweite Befehl vor dem Öffnen der Ausgabe ab. Index null steht für die Zeit. Die Ausgangsindizes entsprechen den FMI-Wertreferenzen. Bei FMI 2 ist die unabhängige Zeit implizit. Ein Kommunikationsschritt kann mehrere Grundschritte umfassen. Der Vergleich prüft die Schnittstelle. Programmstand, Eingabedateien und Befehle lassen sich mit Herkunftsnachweis und Archiv belegen.
+
+Die folgenden Prüfungen stehen in den erweiterten Ansichtsoptionen.
+
+* **Eingriff** zeigt Drehmarke, Riemenumlenkung und geometrischen Wälzpunkt. Teilstriche setzen eine bekannte Zähnezahl voraus. Die Anzeige ist schematisch. Flankenform und örtliche Kontaktpressung lassen sich daraus nicht ablesen.
+* **Kraftfluss** zeigt axiale Spannungen an den Stabenden mit Pfeilpaaren. Zug weist nach außen, Druck nach innen. Kräfte in N und Momente erscheinen über die separate Kraftanzeige. Die Skalen für Wärme und Spannung werden mit steigenden Werten heller. Grau steht für fehlende Modelldaten. Das Energiediagramm zeigt mittlere Leistungen in W über den untersuchten Zyklus einschließlich Rückspeisung. Prozentangaben erfordern positiven Nettobezug.
+* **Herausziehen** verschiebt eine Gruppe entlang einer Achse. Eine Bezugslinie markiert die Einbaulage. Bei einer Messung steht die Gruppe wieder dort. Der Schnitt folgt auf Wunsch dem Werkzeug mit vorzeichenbehaftetem Abstand. Das Zusatzbild zeigt denselben Zeitpunkt aus vier wählbaren Richtungen. In der Eigenformansicht lässt sich die Phase festhalten. Der Azimut zählt von +x nach +y und entfällt bei senkrechten Strecken. Netzauflösung und dargestellte Verformung beeinflussen die Messung.

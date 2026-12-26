@@ -14,6 +14,50 @@ use toml::{Table, Value};
 
 static BUILT: OnceLock<(Option<&str>, bool)> = OnceLock::new();
 
+/// Digital twin handoff. Index 0 is time, implicit in FMI 2 and explicit
+/// in FMI 3. The other indices are both CSV positions and value references.
+/// Translation keys keep the interface independent of the display language.
+pub fn channels(
+    entry: &MachineEntry,
+    cfg: &Config,
+    signals: &[sim_core::SignalInfo],
+    dt: f64,
+    every: u64,
+) -> Result<Table, ConfigError> {
+    let mut out = Table::new();
+    let sample = dt * every as f64;
+    let invalid = || ConfigError::Invalid("signal".into());
+    if !sample.is_finite()
+        || sample <= 0.0
+        || every > i64::MAX as u64
+        || signals.first().is_none_or(|s| s.id != "time" || s.unit != "s")
+    {
+        return Err(invalid());
+    }
+    out.insert("format".into(), Value::String("kinematics-signals-v1".into()));
+    out.insert("machine".into(), Value::String(entry.id.to_string()));
+    out.insert("config_sha256".into(), Value::String(config_hash(cfg)));
+    out.insert("step_s".into(), Value::Float(dt));
+    out.insert("stride".into(), Value::Integer(every as i64));
+    out.insert("period_s".into(), Value::Float(sample));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = Vec::with_capacity(signals.len());
+    for (i, s) in signals.iter().enumerate() {
+        if s.id.is_empty() || !seen.insert(&s.id) {
+            return Err(invalid());
+        }
+        let mut row = Table::new();
+        row.insert("column".into(), Value::Integer(i as i64));
+        row.insert("id".into(), Value::String(s.id.clone()));
+        row.insert("unit".into(), Value::String(s.unit.clone()));
+        row.insert("owner_key".into(), Value::String(s.owner_key.clone()));
+        row.insert("quantity_key".into(), Value::String(s.quantity_key.clone()));
+        rows.push(Value::Table(row));
+    }
+    out.insert("signal".into(), Value::Array(rows));
+    Ok(out)
+}
+
 /// A front end says once at its start which source it was built from (`sim_build`): the commit, and whether the source
 /// had been changed since.
 pub fn built_from(commit: Option<&'static str>, modified: bool) {
@@ -65,6 +109,10 @@ fn file_hash(name: &str, largest: u64) -> Result<String, &'static str> {
 /// Every value of the config as "path = value", lists' values by their place, in the order of the paths: the same for
 /// two files that say the same, whatever their layout, comments and order.
 pub fn canonical(cfg: &Config) -> Vec<(String, Value)> {
+    canonical_table(cfg.table())
+}
+
+fn canonical_table(table: &Table) -> Vec<(String, Value)> {
     fn walk(path: String, value: &Value, out: &mut Vec<(String, Value)>) {
         match value {
             Value::Table(t) => t.iter().for_each(|(key, v)| walk(format!("{path}.{key}"), v, out)),
@@ -73,7 +121,7 @@ pub fn canonical(cfg: &Config) -> Vec<(String, Value)> {
         }
     }
     let mut out = Vec::new();
-    walk(String::new(), &Value::Table(cfg.table().clone()), &mut out);
+    walk(String::new(), &Value::Table(table.clone()), &mut out);
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
@@ -81,6 +129,75 @@ pub fn canonical(cfg: &Config) -> Vec<(String, Value)> {
 /// A path of `canonical` without the places in its lists: a list has one mark for all of it (`report::sources`).
 pub fn marked_path(path: &str) -> String {
     path.split('[').map(|part| part.split_once(']').map_or(part, |(_, rest)| rest)).collect()
+}
+
+/// One declared scalar. Never collapse a vector, table of poses or bounds
+/// into its first number. The tag is shared where the file marks a list.
+#[derive(Debug)]
+pub struct Input {
+    pub path: String,
+    pub value: Value,
+    pub source: Source,
+    pub bounds: Option<[f64; 2]>,
+}
+
+impl Input {
+    /// A declared interval describes uncertainty, not the physical limits of a model.
+    pub fn coverage(&self) -> &'static str {
+        if self.value.is_bool() {
+            return "switch";
+        }
+        if self.path.starts_with("bounds.") {
+            return "bound";
+        }
+        let x = self.value.as_float().or_else(|| self.value.as_integer().map(|n| n as f64));
+        match (x, self.bounds) {
+            (Some(x), _) if !x.is_finite() => "invalid",
+            (Some(x), Some([lo, hi])) if lo.is_finite() && hi.is_finite() && lo <= hi => {
+                if (lo..=hi).contains(&x) {
+                    "inside"
+                } else {
+                    "outside"
+                }
+            }
+            (_, Some(_)) => "invalid",
+            _ if self.source.uncertain() => "unbounded",
+            _ => "unspecified",
+        }
+    }
+}
+
+/// Declared values for an unmodified file (without a catalogue) or the
+/// actual, resolved inputs of a run with the overrides applied.
+pub fn inventory(text: &str, cfg: &Table, origins: Option<&Origins>) -> Vec<Input> {
+    let tags = crate::report::sources(text);
+    canonical_table(cfg)
+        .into_iter()
+        .filter_map(|(path, value)| {
+            if !(value.is_integer() || value.is_float() || value.is_bool()) || path == "format_version" {
+                return None;
+            }
+            let key = marked_path(&path);
+            let source = if let Some(origins) = origins {
+                let outer = path.split('[').next().unwrap();
+                if origins.source(outer) == Source::Set { Source::Set } else { origins.source(&key) }
+            } else {
+                crate::report::mark(&tags, &key).map_or(Source::NotStated, |t| Source::of_tag(t))
+            };
+            let bounds = (!path.starts_with("bounds.") && !path.contains('['))
+                .then(|| {
+                    let v = path.split('.').try_fold(cfg.get("bounds")?, |v, k| v.get(k))?;
+                    let number =
+                        |x: &Value| x.as_float().or_else(|| x.as_integer().map(|n| n as f64)).unwrap_or(f64::NAN);
+                    Some(match v.as_array().map(Vec::as_slice) {
+                        Some([a, b]) => [number(a), number(b)],
+                        _ => [f64::NAN; 2],
+                    })
+                })
+                .flatten();
+            Some(Input { path, value, source, bounds })
+        })
+        .collect()
 }
 
 /// The hash of a config's values (`canonical`).
@@ -240,6 +357,22 @@ pub fn table(of: Option<&Provenance>, command: &[String]) -> Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Both components of a vector survive. A mixed origin stays an estimate,
+    /// even if the first tag is from a catalogue. The interval ends are inclusive.
+    #[test]
+    fn inventory_preserves_individual_values_and_uncertainty() {
+        let text = "[body]\nm = 2.0 # [catalogue] [estimate]\np = [1,3] # [chosen]\nx = 3.0 # [estimate]\n[bounds]\nbody.m=[1.0,2.0]\nbody.x=[1.0,2.0]\n";
+        let cfg = text.parse().unwrap();
+        let rows = inventory(text, &cfg, None);
+        let at = |key| rows.iter().find(|r| r.path == key).unwrap();
+        assert_eq!(rows.len(), 8);
+        assert_eq!((at("body.m").source, at("body.m").coverage()), (Source::Estimate, "inside"));
+        assert_eq!(at("body.x").coverage(), "outside");
+        assert_eq!(at("body.p[0]").source, Source::Chosen);
+        assert_eq!(at("body.p[1]").value.as_integer(), Some(3));
+        assert_eq!(at("bounds.body.m[0]").coverage(), "bound");
+    }
 
     /// FIPS 180-4's example "abc", given in two parts; and a hash of a config that only its values change: two layouts of
     /// one config, by hand "a.x = 1.0\na.y[0] = 2.0\nb = true\n".

@@ -285,3 +285,22 @@ fn the_folded_controls_leave_the_view_free() {
         assert!(controls.height() < 110.0 && controls.right() <= right, "{language}: {controls} beside {right}");
     }
 }
+
+/// Crossing a shadow range boundary changes cascade distances, but
+/// should not destroy the whole set of lights or restart antialiasing.
+#[test]
+fn zoom_preserves_the_lamps() {
+    let mut d = Driver::new();
+    let ids = |d: &mut Driver| {
+        let w = d.app.world_mut();
+        let mut v = w.query_filtered::<Entity, With<stage::Lamp>>().iter(w).collect::<Vec<_>>();
+        v.sort_unstable();
+        v
+    };
+    d.frames(3);
+    let initial = ids(&mut d);
+    assert!(!initial.is_empty());
+    d.state_mut().orbit.distance *= 4.;
+    d.frames(4);
+    assert_eq!(ids(&mut d), initial);
+}

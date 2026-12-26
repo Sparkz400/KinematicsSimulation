@@ -298,13 +298,19 @@ pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> 
             studio.ready(progress)?;
             progress.total.store(samples, Relaxed);
             let mut exposure = Exposure::new(size);
+            let mut picture = None;
+            let mut take = |pixels| {
+                if let Some(frame) = exposure.capture(pixels, samples, clear) {
+                    picture = Some(frame);
+                }
+            };
             for sample in 0..samples {
                 studio.pose(sample, samples);
-                studio.draw(progress, &mut |pixels| exposure.add(&pixels))?;
+                studio.draw(progress, &mut take)?;
                 progress.done.fetch_add(1, Relaxed);
             }
-            studio.finish(samples, progress, &mut |pixels| exposure.add(&pixels))?;
-            film::save_png(&path, size, exposure.develop(clear))
+            studio.finish(samples, progress, &mut take)?;
+            film::save_png(&path, size, picture.ok_or_else(|| failed(path.display().to_string()))?)
                 .map_err(|why| failed(format!("{}: {why}", path.display())))?;
             Ok(vec![("ui-shoot-saved", path.display().to_string())])
         }

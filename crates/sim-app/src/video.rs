@@ -89,6 +89,7 @@ impl Recording {
         let (folder, lost, close) = (dir.clone(), dropped.clone(), closing.clone());
         let writer = std::thread::spawn(move || {
             let mut failed = None;
+            let mut saved = false;
             // Ends when every sender is gone: the recording's, and those of screenshots still on their way. At the
             // app's exit, once the queue is empty: the screenshots not yet taken then never come.
             loop {
@@ -99,10 +100,15 @@ impl Recording {
                 };
                 if let Err(why) = frame(&folder) {
                     failed.get_or_insert(why);
+                } else {
+                    saved = true;
                 }
             }
             let mut messages = vec![match failed {
                 Some(why) => ("ui-video-refused", why),
+                // No frame reached disk if recording ended before the
+                // first screenshot. The encoder cannot make a video.
+                None if !saved => ("ui-video-empty", String::new()),
                 None => encode(&folder),
             }];
             match lost.load(Ordering::Relaxed) {

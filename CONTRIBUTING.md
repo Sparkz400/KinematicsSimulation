@@ -80,8 +80,14 @@ SIM_PICTURES=<folder> SIM_PICTURES_OF=winder,machines/scara.toml cargo nextest r
 `SIM_PICTURES_OF` leaves the others out; `SIM_PICTURES_AT` is the second of the cycle; `SIM_PICTURES_NEAR=motor:1:4` goes
 four times as near to the second motor; `SIM_PICTURES_SET=a.b=1;c.d=2` sets config values first; `SIM_PICTURES_SHOW`
 switches the view's own (`section=x:0;reach;high`); `SIM_PICTURES_EXPORT` (`still`, `traced`, `film`, ...) makes the export's
-picture as well. `SIM_PICTURES_FRAMES=600` tells instead how long a frame takes, on the graphics card by pass. All of it is
-in the file's header. The export itself has a test on the graphics card, `test(=window_tests::export::pictures_and_films_are_drawn_on_a_card)`,
+picture as well. `SIM_PICTURES_FRAMES=600` measures wall time through GPU completion after 60 warm-up frames.
+It prints median, nearest-rank p95 and p99, maximum, frames over 1/60 s, the longest late streak, scene clock
+lag and GPU time by pass. This serial off-screen measurement defaults to 2560 × 1440 without presentation or
+monitor sync. Use `SIM_PICTURES_WINDOW=3840x2160` for the benchmark window. `SIM_PICTURES_SIZE` controls
+the separate export. `SIM_PICTURES_SHOW=high;adaptive;planned;xray` exercises automatic quality reduction
+and both path overlays. `SIM_PICTURES_TIMING_ONLY=1` skips PNG readback during a benchmark. The test
+reports the GPU wait for setup separately, then the 60 warm-up frames and finally the timed frames.
+See the file header for the other switches. The export itself has a test on the graphics card, `test(=window_tests::export::pictures_and_films_are_drawn_on_a_card)`,
 run in the same way. The tests of
 `crates/sim-machines/tests/drawing.rs` check what a picture cannot: that nothing floats, that a belt runs as fast as its
 pulleys' faces, and that rods end on their joints.

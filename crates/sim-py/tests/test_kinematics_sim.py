@@ -128,9 +128,12 @@ def test_run_returns_numpy_arrays_like_the_cli():
     assert all(isinstance(v, np.ndarray) and v.dtype == np.float64 for v in data.values())
     rows = cli("run", FIRST, "--cycle", "--time", "0.5", "--every", "16")
     assert len(rows) == len(data["time"])
-    first = list(rows[0])[5]  # e.g. an axis position column "axis.x.position[m]"
-    signal = first.split("[")[0]
-    np.testing.assert_allclose(data[signal], [float(r[first]) for r in rows], rtol=1e-8, atol=1e-12)
+    columns = [f"{name}[{unit}]" for name, unit in zip(names, ks.signals(cfg)["unit"], strict=True)]
+    assert list(rows[0]) == columns
+    for name, column in zip(names, columns, strict=True):
+        expected = np.array([float(r[column]) for r in rows])
+        assert np.isfinite(expected).all() and np.isfinite(data[name]).all(), name
+        np.testing.assert_allclose(data[name], expected, rtol=1e-8, atol=1e-12, err_msg=name)
 
 
 def test_run_motion_arguments():
@@ -496,6 +499,9 @@ def test_compare_matches_the_cli(tmp_path):
     result = ks.compare(cfg, effect="payload", signals=[signal])
     differences = tmp_path / "differences.csv"
     rows = cli("compare", FIRST, "--effect", "payload", "--signal", signal, "--differences", str(differences))
+    assert result["matched_samples"] == len(rows) == len(result["time"])
+    assert result["matched_samples"] <= result["on_samples"] and result["off_samples"] > 0
+    np.testing.assert_array_equal(result["time"], floats(rows, "time[s]"))
     for side in ("on", "off"):
         np.testing.assert_allclose(result[f"{signal}.{side}"], floats(rows, f"{signal}.{side}[{unit}]"), rtol=1e-8, atol=1e-15)
     written = list(csv.DictReader(differences.open(encoding="utf-8")))
@@ -968,11 +974,17 @@ def test_a_measuring_run_brings_the_model_to_the_machine(tmp_path):
     real = config.copy()
     real["mass.carriage_kg"] = 5.0
     real["effects.payload"] = False  # driven empty, as the instructions say
-    way = (tmp_path / "check-tool.csv").read_text(encoding="utf-8")
-    seen = ks.run(real, trajectory=way, time=float(way.split()[-1].split(",")[0]))
-    trace = tmp_path / "check.csv"
-    np.savetxt(trace, np.column_stack(list(seen.values())), delimiter=",", header=",".join(seen), comments="")
-    found = ks.measure(config, trace_file=trace, checks=[trace])
+    def record(name):
+        way = (tmp_path / f"{name}-tool.csv").read_text(encoding="utf-8")
+        seen = ks.run(real, trajectory=way, time=float(way.split()[-1].split(",")[0]))
+        trace = tmp_path / f"{name}.csv"
+        np.savetxt(trace, np.column_stack(list(seen.values())), delimiter=",", header=",".join(seen), comments="")
+        return trace
+
+    fit, check = record("fit"), record("check")
+    with pytest.raises(ValueError):
+        ks.measure(config, trace_file=check, checks=[check])
+    found = ks.measure(config, trace_file=fit, checks=[check])
     assert found["passed"] and abs(found["config"]["mass.carriage_kg"] - 5.0) < 0.05
 
 

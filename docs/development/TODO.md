@@ -6,19 +6,15 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
 
 ## Open from this round and the one for 1.2.0
 
-- Margins: with the friction off and the belt's damping at its lower bound, the T-gantry's default and conveyor configs
-  keep 31.7 and 34.6 degrees at [0.1, 0.05], under the 35 the loops are tuned for; no sweep judges poses beside the
-  start's across the bounds. The hexapod keeps 6.10 dB (57.6 degrees) at the lower bound of its screws' damping, where 6 dB
-  are asked.
-- No check judges what a gearbox carries in a stop: `gearbox-peak` judges the cycle, `sim-cli stop` no torque. The rack
-  axis's gearbox gets 199 N m in an abrupt stop, 61 N m are allowed in the cycle. The makers' own emergency-stop torque is
-  in the catalogue (`emergency_stop_output_torque_nm`), read by nothing.
+- Measure the revised T-gantry gain on hardware. The 0.029 N m s/rad setting kept at least 35.55° and 9.31 dB
+  in both supplied variants over the individual active bounds and the eight belt and gearbox corners.
+  This finite search cannot guarantee interior points or other combinations.
+- Obtain gearbox emergency-stop ratings for unresolved models such as the default rack axis. The new
+  `stop --gear-envelope` search retains an unknown result where no manufacturer limit is available.
 - PLC server: a fault that rebuilds the machine may hold its loop once, as the slack at rest is worked out anew (not
   tried).
 - The loop measurement can miss a resonance damped below about 0.05 %.
 - Diagnosis: its thresholds were tuned on the twelve machines it was judged on.
-- Time-optimal: the 2 % reserve a slow cycle is judged with is held by a test of the search
-  (`the_budgets_are_found_in_a_few_plans`), not by a simulated cycle.
 - Simple mode: a rough first result comes within a second, on the slowest machines after about four. "Make it work" was
   not timed to its end on the palletiser, the planar cable robot and the hexapod.
 - The stacker crane has little room to real time (1.5 s of processor time for 2 s simulated on a busy Ryzen 7 9800X3D).

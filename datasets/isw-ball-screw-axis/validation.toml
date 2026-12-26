@@ -1,0 +1,35 @@
+# Analysis protocol v1. The source and conversion are in README.md.
+# Separate tolerances for the resampled replay and the source CSV written
+# with six places in seconds. Neither is a sensor specification.
+version = 1
+max_period_error_s = 1e-8
+max_source_period_error_s = 1e-6
+source_columns = [
+    "time [s]", "position setpoint [m]", "position actual [m]", "speed actual [m/s]",
+    "torque actual [Nm]", "LDD force setpoint [N]", "nut force [N]"
+]
+tail_samples = 100
+sample_selection = "Every fourth sample of the 4 kHz records. The setpoint mapping shifts by 1 ms."
+calibration = "unknown"
+sensor_uncertainty = "unknown"
+quantization = "unknown"
+anti_alias_filter = "unknown"
+independence = "Different motions of one bench. No independent machine or blind prospective test."
+
+[units]
+torque = "N m"
+speed = "rad/s"
+following_error = "rad"
+
+[[case]]
+file = "s-profile-v300.csv"
+role = "fit"
+
+[[case]]
+file = "sine-a100-v100.csv"
+role = "check"
+window_s = [0.1, 19.9]
+
+[[case]]
+file = "constant-speed-v100.csv"
+role = "check"

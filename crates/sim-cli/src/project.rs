@@ -11,7 +11,7 @@ use sim_machines::project;
 use std::path::Path;
 
 /// A field of a CSV line, quoted where it must be: names and notes are the user's.
-fn field(text: &str) -> String {
+pub(super) fn field(text: &str) -> String {
     if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.into() }
 }
 
@@ -62,6 +62,41 @@ pub(super) fn project(args: &Args, tr: &Translations) -> Result<(), Failure> {
             }
             let said = format!("{name}: {}", tr.tr(&format!("variant-status-{status}")));
             project::set_status(folder, name, status, &tr.tr_arg("project-change-status", &said)).map_err(wrong)
+        }
+        "history" => {
+            let found = project::load(folder).map_err(wrong)?;
+            let named = args.positional(3);
+            let base = found
+                .variants
+                .iter()
+                .position(|v| named.is_none_or(|n| v.name == n))
+                .ok_or_else(|| Failure("cli-error-project-variant", named.unwrap_or("").into()))?;
+            let reference = &found.variants[base].name;
+            let diffs = found.differences(base).map_err(wrong)?;
+            let mut out = output(args, "--out")?;
+            writeln!(out, "kind,base,variant,machine,status,key,before,after,date,note").map_err(io)?;
+            let mut write = |row: [&str; 10]| writeln!(out, "{}", row.map(field).join(",")).map_err(io);
+            for (v, items) in found.variants.iter().zip(diffs) {
+                write(["variant", reference, &v.name, v.entry.id, &v.status, "", "", "", "", &v.note])?;
+                for d in items {
+                    write([
+                        "input",
+                        reference,
+                        &v.name,
+                        v.entry.id,
+                        &v.status,
+                        &d.key,
+                        d.before.as_deref().unwrap_or(""),
+                        d.after.as_deref().unwrap_or(""),
+                        "",
+                        "",
+                    ])?;
+                }
+            }
+            for c in found.changes {
+                write(["change", "", "", "", "", "", "", "", &c.date, &c.text])?;
+            }
+            out.flush().map_err(io)
         }
         "check" => {
             let found = project::load(folder).map_err(wrong)?;

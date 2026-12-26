@@ -54,24 +54,35 @@ impl Orbit {
 /// the middle of what is free.
 /// `aspect` is the view's, its field of view 45 degrees up and down. `flat`: without perspective, where the distance
 /// only sets the scale.
-pub fn frame(points: &[Vec3], rotation: Quat, aspect: f32, free: [f32; 2], flat: bool) -> Option<(Vec3, f32)> {
+pub fn frame<'a>(
+    points: impl IntoIterator<Item = &'a Vec3>,
+    rotation: Quat,
+    aspect: f32,
+    free: [f32; 2],
+    flat: bool,
+) -> Option<(Vec3, f32)> {
     let tan = std::f32::consts::FRAC_PI_8.tan();
     let into_camera = rotation.inverse();
-    let seen = || points.iter().map(|p| into_camera * *p);
-    let (near, far) = seen().fold((f32::MIN, f32::MAX), |(near, far), p| (near.max(p.z), far.min(p.z)));
+    let depth = |z: f32| if flat { 0.0 } else { z };
+    // A point lies inside the right edge when p.x - x <= t (z - p.z).
+    // Project once for all four edges. This also runs during a presentation.
+    let slopes = Vec4::new(tan * aspect, tan * aspect, tan * free[0], tan * free[1]);
+    let (mut near, mut far) = (f32::MIN, f32::MAX);
+    let mut edges = Vec4::splat(f32::MIN);
+    for point in points {
+        let p = into_camera * *point;
+        near = near.max(p.z);
+        far = far.min(p.z);
+        edges = edges.max(Vec4::new(p.x, -p.x, p.y, -p.y) + slopes * depth(p.z));
+    }
     if near < far {
         return None;
     }
-    let depth = |z: f32| if flat { 0.0 } else { z };
-    // Seen from a camera at (x, z), a point is inside the edge with the slope t when p.x - x <= t (z - p.z): the edge is as
-    // far out as the point that needs it most. Both edges together give the least z, and then the x with the same room
-    // left on either side.
-    let across = |axis: usize, [above, below]: [f32; 2]| {
-        let most = |sign: f32, t: f32| seen().map(|p| sign * p[axis] + t * depth(p.z)).fold(f32::MIN, f32::max);
-        let (over, under) = (most(1.0, above), most(-1.0, below));
+    let across = |over: f32, under: f32, above: f32, below: f32| {
         (move |z: f32| (over - under + (below - above) * z) / 2.0, (over + under) / (above + below))
     };
-    let ((x, zx), (y, zy)) = (across(0, [tan * aspect; 2]), across(1, free.map(|free| tan * free)));
+    let (x, zx) = across(edges.x, edges.y, slopes.x, slopes.y);
+    let (y, zy) = across(edges.z, edges.w, slopes.z, slopes.w);
     let middle = (near + far) / 2.0;
     // A little room round it, and never nearer than the camera draws.
     let distance = 1.04 * (zx.max(zy) - depth(middle)).max(0.1);

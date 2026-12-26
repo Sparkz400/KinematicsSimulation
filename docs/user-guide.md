@@ -2106,6 +2106,13 @@ assessment.
 included, against the brake's lowest torque (its `[bounds]`, else 80 % of it) over a reserve of 1.3, the test torque of the DGUV leaflet
 FBHM-005 on vertical axes. `safety.brake_reserve` and `safety.brake_torque_low_share` change both.
 
+**Reading a stop.** Each trigger in `sim-cli stop` records signed axis rates, the fraction of the payload held,
+the first brake engagement and, where available, each gearbox's peak absolute output torque and its time after
+the command. A blank brake time means no engagement was observed. The emergency limit requires a named gearbox
+and matching ratio with a published rating. The cycle rating cannot substitute for it. Inspect the notes even
+when the command succeeds. A missing limit leaves the load unjudged. The largest torque, longest stop and
+farthest stop can occur at different triggers. The worst-case search optimises time and distance only.
+
 ### Which performance level does the stop need?
 
 `sim-cli performance delta-d3` works out the performance level the risk asks of the stop function (S, F and P of ISO 13849-1:2023), and the one its
@@ -2438,7 +2445,16 @@ belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,9.71,ok
 
 The default configs' velocity gains were chosen with it: at least 35° of phase margin and 6 dB of gain margin in every run of `--bands`, also with `--set effects.motor_friction=false --set effects.guide_friction=false` (friction damps the loop near standstill, as the measurement holds the machine, but not in a cruise). Found: T-gantry 0.04 N m s/rad, at least 46.2° and 8.38 dB, 35.7° and 7.42 dB with friction off, then 0.037 (22 November 2026), when the margins took the cycle's poses: 0.04 left 33.0° with friction off at the left with Z down, 0.037 at least 35.7° and 7.7 dB there; single axis 0.025, at least 50.3° and 10.83 dB, 39.1° and 10.05 dB with friction off (measured 17 November 2026 on the configs as shipped). The gain of 0.08 the configs had before left the T-gantry 12° and 2 dB (motor B hunted in its gearbox backlash in a cruise) and the single axis 1° and 0.3 dB (it went unstable with the belt at its stiffest bound). The EXCT-30 was tuned the same way, from 0.6 (34.9° and 6.6 dB, 29.6° and 5.8 dB with friction off) to 0.45: at least 48.8° and 9.36 dB, 40.6° and 8.61 dB with friction off (17 November). The figures for the earlier gains are from before 13 November, measured without the phase unwrapped. With the guides' bristle damping fading (`effects.bristle_damping_fade`, on as shipped since 13 December 2026) the least margins with friction on are lower, those with friction off unchanged: single axis 47.0° and 10.79 dB, T-gantry 45.9° and 9.09 dB (49.6° before), EXCT-30 46.3° and 9.35 dB (48.8° and 9.36 dB before); every run passes.
 
-**Finding the gains: `sim-cli tune`.** `tune MACHINE [--phase-margin DEG] [--gain-margin DB] [--no-notch]` does by program what the paragraph above did by hand. For each motor, in the order the machine lists them, it looks for the largest `drive.velocity_kp_nm_s_rad` at which the least phase margin and the least gain margin over all poses of the cycle (the start pose and every target of `cycle.segment`, as `margins` takes them) reach the targets (35° and 6 dB, the pair the shipped configs are held to) and the loop is stable at every pose (`result` `ok` in `margins`). It starts at the config's own gain, doubles or halves it up to eight times until the targets are met and missed, then bisects six times (1.1 % resolution): at most 15 measurements per motor, each measuring every motor at every pose, with friction as configured and again with motor and guide friction off (the switches `margins` is held to in the tests: `effects.motor_friction` and the first of `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction` the config has; friction damps the loop near standstill but not in a cruise), so a gain has to meet the targets in both (the least margins in the table are over both passes, the pose of the second named `friction=off ...`; a config with friction off already is measured once). `drive.velocity_tn_s` stays. `drive.kv_1_s` stays at the config's own where the gain rises and is lowered where the gain falls, so that the position loop keeps its own margin Kp/J (Tn + 1/Kv) (the catalogue's retune does the same with a floor of 1.25); `tune` prints the rows of the keys it changed, and a motor's `--set` words are on the error stream. Motors act on each other through the mechanics, so after the last motor all motors are measured once more with all tuned gains set; a motor that misses the targets there is lowered by 20 % (at most four times) and named. The gains it prints are those of that last measurement. Where no gain meets the targets (or the joint check fails after four rounds) the rows say `FAIL`, the exit code is 1 and the gains are the best found. `--bands` is not part of it: the shipped gains were also held over the `[bounds]`, so a tuned gain can be higher than a shipped one; run `margins --bands` on the result (the single axis: `tune` gives 0.042 against the shipped 0.025, which keeps 50° and 10.8 dB over its bounds where 0.042 keeps 30° and 6.0 dB; the rotary knife 0.33 against 0.20, 26° and 5.4 dB over its bounds against 43° and 10.0 dB; those figures are from before 25 November 2026, when `tune` took friction as configured alone: the T-gantry's 0.049 and 0.051 against the shipped 0.037 left 33° with friction off, which is why the shipped gain is lower). The table has per key `before` and `after` and the least phase margin and gain margin over the poses before and after, each with the pose it occurs at; nothing is written to a file. Unlike `tuning`, which only measures one axis's step and frequency response, `tune` changes the gains and measures the loops. Notch: for each motor in turn, where the gain margin stops its gain (the next gain up misses the gain margin) at a resonance (the next gain's sensitivity peaks at a mode of the machine or up to 1.5 times above it), `tune` puts the notch (`effects.notch_filter`, `drive.notch_frequency_hz`) on the machine's mode that makes the peak (the highest mode `sim-cli modes` reports at or below it, at that pose; on the peak itself a notch lags the loop where it already turns), 0.7 times that frequency wide (the flying saw's hand-tuned ratio), searches the gain again and keeps the notch only where the gain is at least 15 % higher with it; the `--set` words then include the notch. `--no-notch` leaves it out. The switch belongs to the whole machine: where a notch is kept it is on, and every motor without one gets `drive.<id>.notch_frequency_hz=0` (0 Hz is no notch) in the `--set` words, which add a motor's own key where the config has none. The app has it on the Commissioning tab (Tune the loops: the margins, with or without a notch, and a button that takes the result into the config), Python has `tune`, MCP `tune_loops`.
+**Checking the gains across poses.** `sim-cli margins MACHINE --all-poses` or `margins(config, all_poses=True)`
+in Python checks the nominal configuration and each individual bound at every distinct cycle pose and load state,
+also with friction switched off as in the tuner. The CLI fails on instability or a missed tuning target (35° when
+there is a crossover and 6 dB). The faster `--bands` checks bounds at the start and judges stability. Neither
+search covers all combinations, intermediate positions or arbitrarily narrow resonances. At the T-gantry’s
+lowest belt damping, high belt stiffness and low gearbox stiffness the 0.031 trial left 33.95°. The default
+and conveyor configurations now use 0.029 N m s/rad. Each kept 35.55° and 9.31 dB over the individual
+bounds and all eight corners of these three parameters.
+
+**Finding the gains: `sim-cli tune`.** `tune MACHINE [--phase-margin DEG] [--gain-margin DB] [--no-notch] [--bands] [--corners KEYS]` does by program what the paragraph above did by hand. For each motor, in the order the machine lists them, it looks for the largest `drive.velocity_kp_nm_s_rad` at which the least phase margin and the least gain margin over all poses of the cycle (the start pose and every target of `cycle.segment`, as `margins` takes them) reach the targets (35° and 6 dB, the pair the shipped configs are held to) and the loop is stable at every pose (`result` `ok` in `margins`). It starts at the config's own gain, doubles or halves it up to eight times until the targets are met and missed, then bisects six times (1.1 % resolution): at most 15 measurements per motor, each measuring every motor at every pose, with friction as configured and again with motor and guide friction off (the switches `margins` is held to in the tests: `effects.motor_friction` and the first of `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction` the config has; friction damps the loop near standstill but not in a cruise), so a gain has to meet the targets in both (the least margins in the table are over both passes, the pose of the second named `friction=off ...`; a config with friction off already is measured once). `drive.velocity_tn_s` stays. `drive.kv_1_s` stays at the config's own where the gain rises and is lowered where the gain falls, so that the position loop keeps its own margin Kp/J (Tn + 1/Kv) (the catalogue's retune does the same with a floor of 1.25); `tune` prints the rows of the keys it changed, and a motor's `--set` words are on the error stream. Motors act on each other through the mechanics, so after the last motor all motors are measured once more with all tuned gains set; a motor that misses the targets there is lowered by 20 % (at most four times) and named. The gains it prints are those of that last measurement. Where no gain meets the targets (or the joint check fails after four rounds) the rows say `FAIL`, the exit code is 1 and the gains are the best found. The default search uses nominal inputs. Add `--bands` to check and reduce the gains across individual bounds or `--corners` with a comma-separated list to include joint endpoints. Verify the resulting settings with `margins --bands` (the single axis: `tune` gives 0.042 against the shipped 0.025, which keeps 50° and 10.8 dB over its bounds where 0.042 keeps 30° and 6.0 dB; the rotary knife 0.33 against 0.20, 26° and 5.4 dB over its bounds against 43° and 10.0 dB; those figures are from before 25 November 2026, when `tune` took friction as configured alone: the T-gantry's 0.049 and 0.051 against the then shipped 0.037 left 33° with friction off, which is why the shipped gain is lower). The table has per key `before` and `after` and the least phase margin and gain margin over the poses before and after, each with the pose it occurs at; nothing is written to a file. Unlike `tuning`, which only measures one axis's step and frequency response, `tune` changes the gains and measures the loops. Notch: for each motor in turn, where the gain margin stops its gain (the next gain up misses the gain margin) at a resonance (the next gain's sensitivity peaks at a mode of the machine or up to 1.5 times above it), `tune` puts the notch (`effects.notch_filter`, `drive.notch_frequency_hz`) on the machine's mode that makes the peak (the highest mode `sim-cli modes` reports at or below it, at that pose; on the peak itself a notch lags the loop where it already turns), 0.7 times that frequency wide (the flying saw's hand-tuned ratio), searches the gain again and keeps the notch only where the gain is at least 15 % higher with it; the `--set` words then include the notch. `--no-notch` leaves it out. The switch belongs to the whole machine: where a notch is kept it is on, and every motor without one gets `drive.<id>.notch_frequency_hz=0` (0 Hz is no notch) in the `--set` words, which add a motor's own key where the config has none. The app has it on the Commissioning tab (Tune the loops: the margins, with or without a notch, and a button that takes the result into the config), Python has `tune`, MCP `tune_loops`.
 
 **The step response as a trace:**
 
@@ -2745,6 +2761,16 @@ What the fit can and cannot recover:
 | | Drive delays and filters: per motor with `sim-cli identify` (below), not per axis |
 | | Backlash, tooth stiffness, frame and Z-axis stiffness |
 
+**Recording quality.** Keep fit and check recordings separate. The measurement study rejects repeated motor
+data and reports the absolute RMS and peak residual plus the mean signed residual (model minus measurement).
+The 10 % criterion and twice the RMS as an allowance are engineering assumptions. They do not give a confidence
+level. Linear motors use `force_rms_n`, `force_peak_n`, `following_error_rms_m` and `following_error_peak_m`
+for replay limits. Each limit applies to motors of the corresponding type.
+On mixed machines give at least one limit of each type. Inapplicable cells are empty in CSV and NaN in Python.
+When the first fit drops a parameter, the table can show the cosine between its weighted response and the
+most similar retained one. Near +1 or −1 the two responses are nearly proportional. This pairwise diagnostic
+alone cannot identify all dependencies between three or more parameters.
+
 **Judging the twin.** `replay --tolerance NAME=LIMIT,...` states how far the replay may be from the trace: the names are the columns of the replay table (`torque_rms_nm`, `torque_peak_nm`, `following_error_rms_rad`, `following_error_peak_rad`), and only the limits you give are judged. The table is then one row per motor and limit, `motor,quantity,value,limit,result`, with `ok` or `FAIL` and the exit code 1 on a `FAIL` (see the exit codes above); without the option the table is the one shown above. `fit --within N` judges the fit: two columns `apart` (the distance between the fitted value and the config's, in standard errors, the "Apart" of the dataset report) and `result` are added, a row more than N standard errors apart says `FAIL`, and a row without a standard error or without a config value (the ringing rows, the payload steps) says `not judged`. Exit code 1 where a row fails.
 
 ```text
@@ -2783,7 +2809,7 @@ Separators (comma, semicolon, tab) and a decimal comma are recognised, and so ar
 sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay compare.csv
 ```
 
-fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
+fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S --step-to S --motor-inertia KGM2` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
 ### How exact is my model?
 
@@ -2902,14 +2928,18 @@ The torque parts, the loss powers and the energy parts are signals too, so `sim-
 
 **Belt sections.** Per section the tension (the pretension dashed) and the stretch in mm over the scopes' window, and a table of both now with the tension allowed (`ratings.belt_max_tension_n`) and the share of it. The rating is not drawn: at five times the pretension it would flatten the lines. The stretch is the section's length less its unstretched belt, so a section at pretension is stretched too (0.18 mm on 0.3 m at 300 N and EA = 5·10⁵ N). The 3D view colours each section by the same tension: the belt's own dark grey at pretension, towards red above it (red at twice the pretension), towards blue below it (blue when slack); the view draws this scale with its numbers. `sim-cli run` writes the signals `belt.<i>.tension` and `belt.<i>.stretch`.
 
+A comparison uses the on run's clock within the common time interval. The off run is interpolated linearly.
+The CLI reports the sample counts and time span on standard error. Invalid clocks, no overlap or a drive trip
+cannot yield a successful cycle comparison.
+
 **An effect on and off.** `compare --effect NAME` runs the analysed pass of the cycle twice, with `effects.NAME` on and off, whatever the config has it at, and writes the chosen signals side by side, once per millisecond; `--differences FILE` writes the peak and the RMS of on less off per signal:
 
 ```text
 $ cargo run -q --release -p sim-cli -- compare t-gantry --effect guide_friction --signal motor.a.torque --signal motor.b.torque --out compare.csv --differences diff.csv
 $ head -3 compare.csv
 time[s],motor.a.torque.on[N m],motor.a.torque.off[N m],motor.b.torque.on[N m],motor.b.torque.off[N m]
-0.0000,7.520407591e-2,1.125048092e-1,-1.330958343e-1,-1.125863287e-1
-0.0010,7.469869879e-2,1.120541440e-1,-1.334750278e-1,-1.132823387e-1
+0,7.520407591e-2,1.125048092e-1,-1.330958343e-1,-1.125863287e-1
+0.001,7.469869879e-2,1.120541440e-1,-1.334750278e-1,-1.132823387e-1
 $ cat diff.csv
 signal,unit,peak_difference,rms_difference
 motor.a.torque,N m,1.001877e-1,4.635342e-2
@@ -3361,6 +3391,11 @@ writes to that one. If it cannot start, it says so there, or in a message box wh
 mean, RMS and integral ("Copy table" beside the times takes those of all lines). They are worked out from every sample, not from the points drawn, with straight lines from sample to sample. While the
 simulation runs the cursors stay at their times, and once these have left the window the figures are "–": freeze the scopes first.
 
+An undefined sample breaks the line, including in the saved plot. If either cursor needs that sample for interpolation
+or the interval crosses it, the figures show “–” and the copied cells are empty. With cursors off, the window statistics
+use only finite samples. A gap here means a recorded invalid value. A longer interval between two valid timestamps still
+uses linear interpolation.
+
 **Formulas.** Tick "Formulas" and "Add a formula": a name and a text such as
 
 ```text
@@ -3378,6 +3413,21 @@ names a signal the machine shown does not have says so and draws nothing. They a
 
 **A window for the plots.** "Own window" in the scopes' bar moves the plots to a second window, for another screen. Everything in it works as
 before. Closing it, or "Bring them back", puts them under the view again. While it is closed it costs nothing.
+
+**Reading dense torque-speed charts.** Each time slice keeps paired observations at the lowest and highest speed and
+torque in each group of samples. The display draws up to 4,000 points per motor and run, the PDF and SVG up to 800 per
+series. The RMS marker uses all simultaneous samples before thinning. Hollow diamonds mark the smallest signed vertical
+clearance to each drawn envelope, including the largest overrun. Lines are interpolated between plot vertices.
+Use numerical checks for sizing. Zoom into at most 6,000 scope samples to see the original values.
+
+**Inspecting motion.** X-ray marks actual tool samples with small crosses through parts. The 1:1 control resets
+exaggeration. With adaptive quality enabled, playback switches from High to Medium immediately when the
+supersampled 3D view would exceed 3840 × 2160 pixels in total. The calculation includes display scaling
+and excludes the panels. Smaller views switch after twelve consecutive frames over 18.33 ms
+or 24 of the last 30 over 17.5 ms during a run. It also detects recurring stalls when at least six of the last 60 frames
+exceed 20 ms, including one in both the oldest and newest 15. After a change it ignores 30 frames. If overload
+recurs, it reduces each dimension of the 3D view to 80% of native size. Pausing restores the selected quality.
+Simulation steps, recordings and export quality stay unchanged. The frame table counts misses of the 60 Hz budget and the longest consecutive run of misses.
 
 ### Build a machine without text
 
@@ -3459,3 +3509,89 @@ Limits for this task:
 - The base time step `sim.dt_s` cannot be changed while running.
 - The mouse handling was not checked by a person. Screenshots of the window in both languages were.
 - Desktop only.
+
+## Check a result and reproduce it
+
+```text
+sim-cli inventory single-axis --out inputs.csv
+sim-cli verdicts single-axis --evidence checks.toml --out checks.csv
+sim-cli numerics single-axis --converge 0.01 --out convergence.csv
+sim-cli uncertainty single-axis --sigma drive.kv_1_s=0.01 --sigma drive.velocity_kp_nm_s_rad=0.00001 --correlation drive.kv_1_s,drive.velocity_kp_nm_s_rad=-0.5
+sim-cli analyze single-axis --balance balance.csv
+sim-cli report single-axis --numerics --out study.pdf
+sim-cli faults single-axis --campaign --category 1
+sim-cli stop single-axis --gear-envelope --points 8
+sim-cli margins t-gantry --corners belt.damping_n_s_m,belt.stiffness_ea_n,gearbox.stiffness_nm_rad
+```
+
+The app records its cycle plot during the same simulation that computes the loads. For repeating cycles it shows the second pass at approximately 1 ms intervals. Thermal convergence can require more passes for the reported limits. A configured path records its own trajectory including the final rest. A drive trip retains the diagnostic peaks without saving a partial cycle.
+
+* `inventory` lists individual numbers and switches, including list indices, after catalogue resolution. Tags on a list apply to every element. The columns `low` and `high` are the declared bounds of scalar inputs. A value within them can still be wrong. To audit the source files, run `cargo run -p sim-components --example source_inventory > inputs.jsonl` in a checkout. The records cover numerical inputs, annotations, candidate code lines for review and the maintained register of assumptions. Code hits require human interpretation.
+* `verdicts --evidence checks.toml` adds `--numerics` automatically. The record keeps each nominal result at full precision, its unit, limit source, notes and numerical error, the input provenance, effects left out and reasons for missing checks. `failed` takes precedence over `open`. Both give exit code 1. An empty set, a missing applicable check or an unresolved pass stays open. `model_pass` covers the model and checks actually run. It gives no empirical validation. `--bands` adds the ranges over individual bounds or samples. The numerical error applies only to the nominal run. `--worst` needs a separate command. Use `bundle` to include input files.
+* `numerics --converge 0.01` keeps the controller clocks and halves the mechanical and electrical integration step. It compares three successive levels, checks the effect of taking every second sample and reports the finest run. The stopping target is an estimated error of at most 1 % for every result and an unambiguous limit decision. A zero needs zero absolute error. At most five halvings and 1000 substeps are allowed. An unresolved row gives exit code 1. Richardson extrapolation requires a consistent order near four. The alternative spread of runs and the encoder floor are empirical indicators.
+* `uncertainty` takes user-supplied standard deviations in the units of the keys. The numbers above only illustrate the syntax. Omitted correlations are zero. With the correlation matrix R and signed responses g per standard deviation, the standard uncertainty is √(gᵀRg). The program rejects inconsistent matrices. Each column uses the central difference at half a standard deviation. Compare it with the difference at a full standard deviation in `slope_change` and check the midpoint shift in `curvature`. Discontinuities, contact changes and nearly flat derivatives can make this approximation unreliable. Use a sweep as well. A missing response stays unresolved.
+* `--balance` reports energy residuals, changes in momentum and angular momentum, and the impulse on the support derived from external forces and gravity. The frame origin defines the moments. A changing mass or compliant base prevents a fixed-frame support result. The first-moment residual compares ∫p dt with the change in ∑mr. Neither the support impulse nor a small residual independently validates a real machine.
+* `faults --campaign` runs each brake, selected encoder and sensor failures and bus faults separately, at full severity from startup. The intermittent PLC case alternates equal windows of slow and normal service. Frame jitter uses the configuration. The output retains refusals. `stop --gear-envelope` repeats all three stop categories at velocity and energy maxima and on the specified grid. Add `--bands` for individual bounds and `--corners` for simultaneous endpoints of two to six selected parameters. The largest observed torque and least reserve can occur in different runs. Missing emergency ratings remain undecided.
+* `margins --corners` includes the individual bounds, the named corners, all poses and payload states, with friction as configured and also off. `tune --bands` verifies and, if necessary, reduces gains after the nominal search. `tune --corners` adds the joint endpoints to that verification. The results only cover the evaluated states. For a reproducible archive use `bundle` and verify it with `rerun`. To limit automatic parallelism set `SIM_ANALYSIS_THREADS` to a positive integer before starting the process. The desktop app sets its own budget.
+
+### Component studies from a cycle
+
+`sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
+runs the configured cycle, then the 14 component cases in the [worked example](../examples/component-study.toml).
+Copy the tables you need. Give each a distinct `id`, its `model`, a `source` naming the test, drawing or data sheet
+and all of that model's inputs in the indicated units. The example constants are chosen for hand calculation.
+The command rejects duplicate identifiers, missing fields, unknown fields, wrong signal units and non-finite results.
+
+A number can instead name a cycle quantity in quotes. Use `cycle.duration` (s), `belt.min`, `belt.max`, `bearing.peak`
+(N, where reported) and `motor.0.peak`, `motor.0.rms`, `motor.0.speed` (N m and rad/s, or N and m/s on a linear
+motor). Motors are numbered from zero. The same prefix takes `current` (RMS A), `winding_rise`, `housing_rise` (K),
+`energy_in` and `regenerated` (J). Check availability and the underlying model switches before interpreting a zero.
+Each CSV row carries the resolved inputs, source, SI unit, equation and status `unvalidated`. Use
+`sim-cli bundle result component single-axis --study examples/component-study.toml --out parts.csv` followed by
+`sim-cli rerun result` to archive and compare the numerical output.
+
+| Model | Scope |
+| --- | --- |
+| cantilever | Bare uniform beam under small deflections. Static tip load and torque, up to 32 clamped-free bending and circular-shaft torsion modes. Shape at the requested station relative to the tip. No tip inertia or shear deformation. |
+| span | Instantaneous tension and pinned span modes with distributed bending stiffness. The input line density is per current length. A slack span has no reported frequencies. |
+| rotor | Couple from precession of an axially spinning rigid rotor and the corresponding bearing force pair. |
+| friction, grip | Static threshold, Stribeck sliding force or slip following a step in load. Positive relative acceleration drives slip in the positive direction. Slip stops being tracked at the jaw edge. |
+| mesh | One harmonic of stiffness at a specified mesh phase, flank play, work rate from the change in stiffness and the loop area of a parallel spring-slider over a symmetric twist cycle. |
+| bearing, electric | Running loss terms at a specified operating point. Viscous drag uses a reference torque. Electrical loss uses equivalent resistances for the given current convention, fixed flux and energy per switching event. |
+| thermal_pair | Two insulated bodies with constant capacities and conductance. Linear modulus and expansion over the supplied temperature interval only. |
+| gas, oil | Closed polytropic gas and local hydraulic chamber dynamics with entrained gas and leakage. Absolute pressures. No results below the specified vapour pressure. |
+| stop | Constant approach acceleration up to contact, then free compression against a spring and damper. Separation at zero force. Rebound is unavailable if the stroke runs out. |
+| fit, wear | Worst radial fit with symmetric dimensional limits and tilt. Uniform Archard wear and one constant-amplitude damage fraction on the supplied power-law curve. |
+
+These are separate component calculations. They do not feed a second load into the machine solver. Combining
+independent cycle peaks does not establish that they occur together. The reported stress range, wear parameters,
+material law range and component identification need independent evidence.
+
+### Comparing engineering choices
+
+~~~text
+sim-cli search single-axis --series 1FK2104 --alternatives shortlist.csv --out candidates.csv
+sim-cli from-cad assembly.step --mates-m 0.0001 --out fits.csv
+sim-cli project history examples/project --out history.csv
+sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cycle.csv
+~~~
+
+* `--alternatives` keeps the nondominated passing configurations with complete objectives. It minimises installed mass, cycle energy and duration. Add `--prices FILE` to include price and exclude unpriced rows. The last score is the largest normalised distance to the best of each objective. Inspect estimates and the full candidate table before selecting a drive.
+* `--mates-m` gives a search tolerance in metres. Inspect the indicated shaft and bore in the CAD tab. Axial overlap and radial clearance are geometric evidence only. A matching pair could also be fixed. A changed geometry prompts before discarding assignments. Check the STEP units and any box approximation for an open solid.
+* `history FOLDER [BASE]` compares today's resolved parameters, by default to the first variant. An empty field marks an absent input. The project log is separate and in file order. It does not reconstruct past files. The app shows the differences under the variant table. Missing ratings and checks left to a separate stop study can leave a result open. An offer with open requirements does not pass.
+* `--responses` compares the same failed check and motor across completed single-change trials. Review both limits, the individual check and the whole cycle. For the 30 kg example increasing jerk from 100 to 120 m/s³ reduces the dwell error from 109.08 to 21.35 µm, but the cycle still fails. This measures a response in the model. It cannot prove the cause of an observed fault.
+
+### Signal contract and inspection views
+
+~~~text
+sim-cli run single-axis --channels signals.toml --every 16 --time 0.1 --out samples.csv
+sim-cli run single-axis --expect-channels signals.toml --every 16 --time 0.1 --out repeat.csv
+~~~
+
+The TOML file binds ordered signal IDs, units, label keys, the resolved configuration hash, base step, stride and sampling period. A mismatch stops the second command before it opens the output. Index zero is time. Output indices match the FMI value references, with independent time implicit in FMI 2. A communication step can cover multiple base steps. A matching interface establishes compatibility. Use the source record and a bundle to identify the build, inputs and commands.
+
+Open the additional view controls for the following inspections.
+
+* Use **Engagement** to see a rotating witness, belt wraps and the geometric pitch point. Tooth ticks require a known tooth count. These are schematic indicators. Flank shape and local contact pressure are outside this display.
+* **Load path** draws paired axial stress arrows at the member ends. Tension points outwards and compression inwards. Forces in N and moments use the separate force overlay. The thermal and stress keys grow brighter with increasing values. Grey indicates no model data. The energy diagram gives average power in W over the analysed cycle, including returned energy. Percentages require positive net supply.
+* **Pull out** translates a group along an axis. A reference line indicates the installed position. Measurements restore that position. The section can follow the tool at a signed offset. The inset follows the same simulated instant from four directions. The mode view can hold a selected phase. Azimuth runs from +x towards +y. Vertical lines have no azimuth. Mesh measurements are subject to tessellation and displayed deformation.

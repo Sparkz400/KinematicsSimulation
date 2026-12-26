@@ -11,7 +11,7 @@ use crate::ui::{
 };
 use bevy_egui::egui::{self, Color32, ComboBox, RichText, Ui};
 use egui_plot::{Bar, BarChart, HLine, Heatmap, Line, LineStyle, MarkerShape, PlotPoint, Points, Polygon, VLine};
-use sim_app::insight::PathQuantity;
+use sim_app::insight::{MOST_POINTS, PathQuantity};
 use sim_app::model::{Inputs, JobRef, Model, display_scale};
 use sim_app::numbers;
 use sim_app::runs::{Run, plot_line, scaled_speeds};
@@ -38,9 +38,6 @@ const BOUNDS: Color32 = Color32::from_rgba_premultiplied(84, 90, 98, 140);
 
 /// How many colours the time scale of the operating points has.
 const TIME_STEPS: usize = 8;
-
-/// The most points of one run drawn per chart: a run has one per millisecond.
-const MOST_POINTS: usize = 4000;
 
 /// What one run did on one motor's chart: its label, its operating points (speed, torque) in time order and its RMS
 /// point (`charts::rms_point`), speeds in the unit shown.
@@ -88,6 +85,7 @@ pub fn torque_speed_grid(
             (tr("charts-voltage-limit"), over_limit(), false),
             (tr("charts-current-limit"), over_limit(), true),
             (tr("charts-rms-point"), chalk(), false),
+            (tr("charts-nearest"), planned(), false),
         ],
     );
     scale_bar(ui, &tr("charts-run-start"), &tr("charts-run-end"), trail_color);
@@ -105,6 +103,21 @@ pub fn torque_speed_grid(
                     "V"
                 );
                 ui.label(RichText::new(&title).strong());
+                let nearest = |run: &Operating| {
+                    let mut lines = std::collections::hash_map::DefaultHasher::new();
+                    use std::hash::{Hash, Hasher};
+                    for line in chart.peak.iter().chain(&chart.s1).chain(&chart.voltage) {
+                        line.len().hash(&mut lines);
+                        for v in line.as_flattened() {
+                            v.to_bits().hash(&mut lines);
+                        }
+                    }
+                    chart.current_limit.map(f64::to_bits).hash(&mut lines);
+                    cached(ui.ctx(), (id, k, run.run, "clearance"), run.points.as_flattened(), lines.finish(), || {
+                        chart.closest(&run.points)
+                    })
+                };
+                let nearest: Vec<_> = runs.iter().map(nearest).collect();
                 let drawn = plot((id, k))
                     .height(200.0)
                     .x_axis_label(model.motor_speed_label(k))
@@ -144,18 +157,12 @@ pub fn torque_speed_grid(
                         if let Some(points) = cloud.get(k).filter(|p| !p.is_empty()) {
                             plot.points(Points::new(tr("ui-bands-cloud"), points.clone()).color(BOUNDS).radius(2.5));
                         }
-                        for run in runs {
+                        for (run, marks) in runs.iter().zip(&nearest).filter(|(r, _)| !r.points.is_empty()) {
                             let shape = MARKERS[run.run % MARKERS.len()];
-                            let every = run.points.len().div_ceil(MOST_POINTS).max(1);
-                            let n = run.points.len().max(1);
+                            let n = run.points.len();
                             for step in 0..TIME_STEPS {
                                 let (from, to) = (step * n / TIME_STEPS, (step + 1) * n / TIME_STEPS);
-                                let points: Vec<[f64; 2]> = run.points
-                                    [from.min(run.points.len())..to.min(run.points.len())]
-                                    .iter()
-                                    .step_by(every)
-                                    .copied()
-                                    .collect();
+                                let points = charts::scatter(&run.points[from..to], MOST_POINTS / TIME_STEPS);
                                 let tint = color(trail_color((step as f32 + 0.5) / TIME_STEPS as f32));
                                 plot.points(Points::new(&run.label, points).color(tint).shape(shape).radius(1.2));
                             }
@@ -166,6 +173,16 @@ pub fn torque_speed_grid(
                                     .filled(true)
                                     .radius(6.0),
                             );
+                            for &(key, p) in marks {
+                                let label = format!("{} · {} · {}", tr("charts-nearest"), tr(key), run.label);
+                                plot.points(
+                                    Points::new(label, vec![p])
+                                        .shape(MarkerShape::Diamond)
+                                        .color(planned())
+                                        .filled(false)
+                                        .radius(5.),
+                                );
+                            }
                         }
                     });
                 save_menu(
@@ -181,8 +198,15 @@ pub fn torque_speed_grid(
                         {
                             series.extend(lines.iter().map(|l| (tr(key), l.clone(), false)));
                         }
-                        for run in runs {
+                        for (run, marks) in runs.iter().zip(&nearest).filter(|(r, _)| !r.points.is_empty()) {
                             series.push((run.label.clone(), run.points.clone(), true));
+                            for &(key, p) in marks {
+                                series.push((
+                                    format!("{} · {} · {}", tr("charts-nearest"), tr(key), run.label),
+                                    vec![p],
+                                    true,
+                                ));
+                            }
                             series.push((format!("{} · {}", tr("charts-rms-point"), run.label), vec![run.rms], true));
                         }
                         series
@@ -226,11 +250,10 @@ pub fn analysis_torque_speed(
     let operating: Vec<Vec<Operating>> = points
         .into_iter()
         .map(|points| {
-            let (speed, torque): (Vec<f64>, Vec<f64>) = points.iter().map(|p| (p[0], p[1])).unzip();
             vec![Operating {
                 run: 0,
                 label: model.tr.tr("ui-points").to_string(),
-                rms: charts::rms_point(&speed, &torque),
+                rms: charts::rms_pairs(points.iter().copied()),
                 points,
             }]
         })
@@ -530,12 +553,12 @@ fn cached<T: Clone + Send + Sync + 'static>(
     ctx: &egui::Context,
     id: impl std::hash::Hash + std::fmt::Debug,
     values: &[f64],
-    dt: f64,
+    context: u64,
     make: impl FnOnce() -> T,
 ) -> T {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (values.len(), dt.to_bits()).hash(&mut hasher);
+    (values.len(), context).hash(&mut hasher);
     values.iter().for_each(|v| v.to_bits().hash(&mut hasher));
     let (id, key) = (egui::Id::new(id), hasher.finish());
     if let Some((kept, value)) = ctx.data(|d| d.get_temp::<(u64, T)>(id))
@@ -564,7 +587,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
             .enumerate()
             .filter_map(|(k, m)| {
                 let values = run.column(&format!("motor.{m}.{signal}"))?;
-                let points = cached(ui.ctx(), ("views-fft-points", signal, k), values, dt, || {
+                let points = cached(ui.ctx(), ("views-fft-points", signal, k), values, dt.to_bits(), || {
                     let s = charts::spectrum(values, dt);
                     std::sync::Arc::new(s.iter().skip(1).map(|[f, a]| [*f, a.max(1e-12).log10()]).collect::<Vec<_>>())
                 });
@@ -603,7 +626,7 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
     const ROWS: usize = 128;
     for (k, m) in run.motors.iter().enumerate() {
         let Some(values) = run.column(&format!("motor.{m}.following_error")) else { continue };
-        let g = cached(ui.ctx(), ("views-spectrogram-frames", k), values, dt, || {
+        let g = cached(ui.ctx(), ("views-spectrogram-frames", k), values, dt.to_bits(), || {
             std::sync::Arc::new(charts::spectrogram(values, dt, 0.0, 256))
         });
         let frames = &g.frames[g.frames.len().saturating_sub(COLUMNS)..];
@@ -642,34 +665,14 @@ fn spectrum(ui: &mut Ui, model: &Model, run: &Run, names: &[String], actions: &m
     }
 }
 
-/// The linear interpolation of `values` (at the rising `times`) at `t`; the end values outside, 0 for no samples.
-fn value_at(times: &[f64], values: &[f64], t: f64) -> f64 {
-    let n = times.len().min(values.len());
-    if n == 0 {
-        return 0.0;
-    }
-    let upper = times[..n].partition_point(|x| *x <= t);
-    if upper == 0 {
-        return values[0];
-    }
-    if upper == n {
-        return values[n - 1];
-    }
-    let (t0, t1) = (times[upper - 1], times[upper]);
-    let w = if t1 > t0 { (t - t0) / (t1 - t0) } else { 0.0 };
-    values[upper - 1] + w * (values[upper] - values[upper - 1])
-}
-
 /// The trace's residual, measured less simulated, per motor for the torque and the following error, on the same time
 /// axis and cursor as the overlay above it (`ui::trace`).
 pub fn trace_residual(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     let Some(fit) = &model.trace_fit else { return };
     let (measured, simulated) = (&fit.measured, &fit.simulated);
-    // At the measured time stamps: the simulated value interpolated linearly in time (held at its ends), so a replay
-    // that samples differently still lines up.
+    // Same time range and interpolation as the CSV and the numerical comparison.
     let time = &measured.time[..];
-    let n = time.len();
     for (key, unit, of) in [
         ("quantity-torque", TORQUE, (|m: &sim_components::trace::MotorTrace| m.torque.clone()) as fn(&_) -> Vec<f64>),
         ("quantity-following-error", "rad", |m| m.following_error()),
@@ -682,9 +685,11 @@ pub fn trace_residual(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
             .enumerate()
             .map(|(k, (motor, (a, b)))| {
                 let (a, b) = (of(a), of(b));
-                let residual: Vec<f64> =
-                    a.iter().take(n).enumerate().map(|(i, a)| a - value_at(&simulated.time, &b, time[i])).collect();
-                let points = plot_line(residual.len(), |i| [time[i], residual[i]]);
+                let residual: Vec<_> =
+                    sim_components::trace::time_matches(time.iter().copied(), simulated.time.iter().copied())
+                        .map(|at| [time[at.row], a[at.row] - at.value(|i| b[i])])
+                        .collect();
+                let points = plot_line(residual.len(), |i| residual[i]);
                 (tr(motor.key), colours()[k % colours().len()], LineStyle::Solid, points)
             })
             .collect();
@@ -866,7 +871,7 @@ pub fn band_plots(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cached, value_at};
+    use super::cached;
 
     /// A transform kept for a run is not made again for the same samples, and is made again for other samples of the
     /// same size (a run replaced by another).
@@ -875,7 +880,7 @@ mod tests {
         let ctx = bevy_egui::egui::Context::default();
         let made = std::cell::Cell::new(0);
         let get = |values: &[f64]| {
-            cached(&ctx, "spectrum", values, 1e-3, || {
+            cached(&ctx, "spectrum", values, 1e-3f64.to_bits(), || {
                 made.set(made.get() + 1);
                 values.iter().sum::<f64>()
             })
@@ -887,15 +892,12 @@ mod tests {
         assert_eq!((get(&b), made.get()), (7.0, 2));
     }
 
-    /// A replay sampled at 0, 1 and 3 s with the values 0, 10 and 30 (a line of slope 10): read at 0.5 s it is 5, at 2 s
-    /// (between the second and third sample) 20, and past its ends it holds its end values.
+    /// The replay is 10t on [0,3]. Neither endpoint is extended beyond the recording.
     #[test]
     fn a_replay_is_read_at_the_measured_time_stamps() {
-        let (times, values) = ([0.0, 1.0, 3.0], [0.0, 10.0, 30.0]);
-        assert!((value_at(&times, &values, 0.5) - 5.0).abs() < 1e-12);
-        assert!((value_at(&times, &values, 2.0) - 20.0).abs() < 1e-12);
-        assert_eq!(value_at(&times, &values, 1.0), 10.0);
-        assert_eq!((value_at(&times, &values, -1.0), value_at(&times, &values, 9.0)), (0.0, 30.0));
-        assert_eq!(value_at(&[], &[], 1.0), 0.0);
+        let times = [-1., 0., 0.5, 1., 2., 3., 9.];
+        let matches = sim_components::trace::time_matches(times.into_iter(), [0., 1., 3.].into_iter());
+        let points: Vec<_> = matches.map(|at| (at.row, at.value(|i| [0., 10., 30.][i]))).collect();
+        assert_eq!(points, [(1, 0.), (2, 5.), (3, 10.), (4, 20.), (5, 30.)]);
     }
 }

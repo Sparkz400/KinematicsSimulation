@@ -33,7 +33,7 @@ pub fn rows(ui: &mut Ui, model: &Model, overlays: Overlays, looked: &Looked, ope
     let tr = |key: &str| model.tr.tr(key).to_string();
     let mut shown = overlays;
     if open || overlays.section.is_some() {
-        section(ui, model, &mut shown, looked.bounds);
+        section(ui, model, &mut shown, looked.bounds, looked.scene.tool);
     }
     if open || looked.measure.is_some() {
         measure(ui, model, looked, actions);
@@ -47,17 +47,53 @@ pub fn rows(ui: &mut Ui, model: &Model, overlays: Overlays, looked: &Looked, ope
     if overlays.reach {
         reach(ui, model, actions);
     }
+    if open || overlays.engagement || overlays.axial {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut shown.engagement, tr("ui-engagement")).on_hover_text(tr("ui-engagement-hint"));
+            ui.checkbox(&mut shown.axial, tr("ui-axial")).on_hover_text(tr("ui-axial-hint"));
+            if shown.axial {
+                let peak = crate::mechanism::axial_peak(&looked.scene.parts);
+                if peak > 0.0 {
+                    ui.colored_label(ink(measured()), tr("ui-axial-pull"));
+                    ui.colored_label(ink(planned()), tr("ui-axial-push"));
+                    ui.monospace(model.tr.tr_arg("ui-axial-range", &format!("{:.3}", peak / 1e6)));
+                } else {
+                    ui.weak(tr("ui-axial-none"));
+                }
+            }
+        });
+    }
+    parts(ui, model, looked, open, actions, &mut shown);
+    if let Some(mut ex) = shown.explode {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ink(planned()), tr("ui-exploded")).on_hover_text(tr("ui-exploded-hint"));
+            ui.label(format!("{} {}", tr(&format!("part-{}", ex.key.0)), ex.key.1 + 1));
+            if looked.measure.is_some() || model.views.machine_hidden() {
+                ui.weak(tr("ui-exploded-wait"));
+            } else {
+                for (i, key) in AXES.iter().enumerate() {
+                    ui.radio_value(&mut ex.axis, i, *key);
+                }
+                let range = looked.bounds.map_or(1.0, |(a, b)| f64::from(a.distance(b))).max(0.1) * 1e3;
+                let mut mm = ex.metres * 1e3;
+                if ui.add(slide(&mut mm, -range..=range).fixed_decimals(1).suffix(" mm")).changed() {
+                    ex.metres = mm * 1e-3;
+                }
+            }
+            shown.explode = (!ui.button(tr("ui-exploded-reset")).clicked()).then_some(ex);
+        });
+    }
     if shown != overlays {
         actions.push(Action::Overlays(shown));
     }
-    parts(ui, model, looked, open, actions);
 }
 
-fn section(ui: &mut Ui, model: &Model, shown: &mut Overlays, bounds: Option<(Vec3, Vec3)>) {
+fn section(ui: &mut Ui, model: &Model, shown: &mut Overlays, bounds: Option<(Vec3, Vec3)>, tool: Option<[f64; 3]>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     ui.horizontal_wrapped(|ui| {
         let mut on = shown.section.is_some();
         if ui.checkbox(&mut on, tr("ui-view-section")).on_hover_text(tr("ui-view-section-hint")).changed() {
+            shown.section_offset = None;
             shown.section = on.then(|| Section::through(bounds, 1));
         }
         let Some(section) = &mut shown.section else { return };
@@ -67,10 +103,24 @@ fn section(ui: &mut Ui, model: &Model, shown: &mut Overlays, bounds: Option<(Vec
             }
         }
         let (low, high) = Section::range(bounds, section.axis);
-        let mut at = section.at * 1e3;
-        let slider = slide(&mut at, low * 1e3..=high * 1e3).fixed_decimals(1).suffix(format!(" {}", tr("unit-mm")));
-        if named(ui.add(slider), &tr("ui-view-section-at")).changed() {
-            section.at = at / 1e3;
+        let mut follow = shown.section_offset.is_some();
+        if ui.add_enabled(tool.is_some() || follow, Checkbox::new(&mut follow, tr("ui-section-tool"))).changed() {
+            shown.section_offset = follow.then_some(0.0);
+        }
+        let (key, value, range) = if let Some(offset) = &mut shown.section_offset {
+            ("ui-section-offset", offset, (low - high)..=(high - low))
+        } else {
+            ("ui-view-section-at", &mut section.at, low..=high)
+        };
+        let mut at = *value * 1e3;
+        let slider = slide(&mut at, *range.start() * 1e3..=*range.end() * 1e3)
+            .fixed_decimals(2)
+            .suffix(format!(" {}", tr("unit-mm")));
+        if named(ui.add(slider), &tr(key)).changed() {
+            *value = at / 1e3;
+        }
+        if follow {
+            ui.monospace(format!("{} {:+.2} mm", AXES[section.axis], section.at * 1e3));
         }
         if ui.button(tr("ui-view-section-flip")).on_hover_text(tr("ui-view-section-flip-hint")).clicked() {
             section.before = !section.before;
@@ -149,6 +199,16 @@ pub fn said(model: &Model, between: Between, reading: &Reading) -> Vec<String> {
     let mut lines = vec![format!("{} {} {unit}", model.tr.tr(key), mm(reading.distance))];
     let along = AXES.iter().zip(reading.along()).map(|(axis, v)| format!("Δ{axis} {} {unit}", mm(v)));
     lines.push(along.collect::<Vec<_>>().join(", "));
+    if let Some((xy, bearing, inclination)) = reading.direction() {
+        let heading = bearing.map_or("–".to_string(), |angle| format!("{angle:+.2}°"));
+        lines.push(format!(
+            "{} {} {unit} · {} {heading} · {} {inclination:+.2}°",
+            model.tr.tr("ui-measure-plane"),
+            mm(xy),
+            model.tr.tr("ui-measure-heading"),
+            model.tr.tr("ui-measure-slope")
+        ));
+    }
     if let Some((angle, of)) = reading.angle {
         let (key, apart) = match of {
             Angle::Faces => ("ui-measure-angle-faces", "ui-measure-apart-faces"),
@@ -205,7 +265,7 @@ fn reach(ui: &mut Ui, model: &Model, actions: &mut Vec<Action>) {
 }
 
 /// Which parts are drawn. That some are not is said also with the controls folded.
-fn parts(ui: &mut Ui, model: &Model, looked: &Looked, open: bool, actions: &mut Vec<Action>) {
+fn parts(ui: &mut Ui, model: &Model, looked: &Looked, open: bool, actions: &mut Vec<Action>, overlays: &mut Overlays) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     let hides = !looked.shown.all();
     if !open && !hides {
@@ -236,6 +296,10 @@ fn parts(ui: &mut Ui, model: &Model, looked: &Looked, open: bool, actions: &mut 
                         shown.show(*key, on);
                         actions.push(Action::Shown(shown));
                     }
+                    if ui.small_button(tr("ui-explode")).on_hover_text(tr("ui-exploded-hint")).clicked() {
+                        let distance = looked.bounds.map_or(0.1, |(a, b)| f64::from(a.distance(b)) * 0.15);
+                        overlays.explode = Some(crate::mechanism::Explode { key: *key, axis: 2, metres: distance });
+                    }
                     let alone = ui.small_button(tr("ui-parts-alone"));
                     if named(alone, &format!("{}: {name}", tr("ui-parts-alone"))).clicked() {
                         actions.push(Action::Shown(Shown::alone(*key)));
@@ -257,7 +321,11 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
             ui.label(tr(&format!("ui-legend-{id}"))).on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
             if scene.parts.iter().any(|p| overlays.field.known(p)) {
                 let top = format!("{:.0} {}", overlays.field_top * factor, unit);
-                scale_bar(ui, "0", &top, sim_core::scene::heat_color);
+                scale_bar(ui, "0", &top, crate::field::field_color);
+                let mut values = scene.parts.iter().filter_map(|p| overlays.field.peak(p)).filter(|x| x.is_finite());
+                if let Some(peak) = values.next().map(|x| values.fold(x, f32::max)) {
+                    ui.monospace(format!("{} {:.3} {unit}", tr("ui-field-maximum"), peak * factor));
+                }
                 ui.weak(tr("ui-legend-unknown"));
             } else {
                 ui.colored_label(

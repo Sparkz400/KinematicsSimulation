@@ -40,7 +40,18 @@ fn verdicts_of_a_path_judge_the_run_the_analysis_measures() {
     let load = analyse_trajectory(&mut sim, points).unwrap();
     assert!((load.duration - (end + 0.3)).abs() < 1e-9, "{} {end}", load.duration);
     let by_hand = verdicts(&cfg, &load).unwrap();
-    let bands = verdict_bands(entry, &with_path(&cfg, "out-and-back.csv", &text, false).unwrap(), &[]).unwrap();
+    let run = with_path(&cfg, "out-and-back.csv", &text, false).unwrap();
+    let bands = verdict_bands(entry, &run, &[]).unwrap();
+    // Recording ends within one sample of the same end + 0.3 s.
+    // The old series instead followed the 2.2 s default machine cycle.
+    let rows = sim_components::analysis::record_cycle(entry, &run).unwrap();
+    let last = rows.last().unwrap()[0];
+    assert_eq!(rows[0][0], 0.);
+    assert!(last < load.duration && load.duration - last <= 1e-3 + 1e-9, "{last} vs {}", load.duration);
+    let mut sim = Sim::new(entry, &run).unwrap();
+    let (observed, combined) = sim_components::analysis::analyse_cycle_recorded(&mut sim, true, &mut |_| {}).unwrap();
+    assert_eq!(observed.duration, load.duration);
+    assert_eq!(combined, rows);
     assert_eq!(bands.len(), by_hand.len());
     for (band, v) in bands.iter().zip(&by_hand) {
         assert_eq!((band.verdict.check, band.verdict.motor, band.verdict.ok), (v.check, v.motor, v.ok));

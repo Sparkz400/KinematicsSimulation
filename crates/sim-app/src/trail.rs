@@ -56,7 +56,7 @@ struct Piece {
     /// Where the tube has a line from the plan to the path.
     gaps: Vec<TrailPoint>,
     /// The line and the plan's, and what they show: how, and how many points up to when.
-    lines: [Option<Entity>; 2],
+    lines: [Option<Entity>; 3],
     shows: Option<(Paint, usize, f64)>,
 }
 
@@ -131,7 +131,7 @@ impl Trail {
                 kept: vec![last.unwrap_or(*p)],
                 open: Vec::new(),
                 gaps: Vec::new(),
-                lines: [None; 2],
+                lines: [None; 3],
                 shows: None,
             });
         }
@@ -166,6 +166,7 @@ impl Piece {
 #[derive(Component, Clone, Copy)]
 pub enum LineOf {
     Travelled,
+    Edge,
     Plan,
     Coloured,
 }
@@ -241,8 +242,8 @@ pub fn draw(
         let any = shows.1 > 0 && piece.line(time, end).nth(1).is_some();
         for (slot, of, wanted) in lines_of
             .iter_mut()
-            .zip([LineOf::Travelled, LineOf::Plan])
-            .zip([any, any && paint.planned])
+            .zip([LineOf::Travelled, LineOf::Edge, LineOf::Plan])
+            .zip([any, any, any && paint.planned])
             .map(|((s, o), w)| (s, o, w))
         {
             if !wanted {
@@ -250,6 +251,7 @@ pub fn draw(
                 continue;
             }
             set_line(slot, of, &mut commands, (&mut assets, &lines), |line| match of {
+                LineOf::Edge => line.linestrip(piece.line(time, end).map(place), TRAIL_EDGE),
                 LineOf::Travelled => {
                     line.linestrip_gradient(piece.line(time, end).map(|p| (place(p), color(p))));
                     // The gap itself every 2 cm of travel, from the plan to the point drawn.
@@ -259,7 +261,7 @@ pub fn draw(
                 }
                 _ => line.linestrip(
                     piece.line(time, end).map(|p| to_bevy(p.planned)),
-                    palette(ui::planned()).with_alpha(0.35),
+                    palette(ui::planned()).with_alpha(0.8),
                 ),
             });
         }
@@ -317,6 +319,7 @@ pub fn look(config: Res<GizmoConfigStore>, mut lines: Query<(&mut Gizmo, &LineOf
         let config = match of {
             LineOf::Travelled => config.config::<DefaultGizmoConfigGroup>().0,
             LineOf::Plan => config.config::<PlanLine>().0,
+            LineOf::Edge => config.config::<TrailEdge>().0,
             LineOf::Coloured => config.config::<PathGizmos>().0,
         };
         if line.line_config.width != config.line.width || line.depth_bias != config.depth_bias {

@@ -144,6 +144,28 @@ impl Model {
         self.trace(signal).stats
     }
 
+    /// Original times and values for a zoomed plot, without cloning
+    /// the wide history or recomputing a formula in the interface.
+    pub fn scope_detail(&self, line: crate::scope_math::LineOf, view: [f64; 2]) -> Option<ScopeTrace> {
+        use crate::scope_math::LineOf;
+        match line {
+            LineOf::Formula(i) => self.math.worked(i)?.detail(view),
+            LineOf::Signal(signal) => {
+                let rows = self.frozen.as_ref().unwrap_or(&self.history);
+                let from = self.window_start(rows);
+                ScopeTrace::detail(
+                    rows.len() - from,
+                    view,
+                    |t| rows.first_at(t).saturating_sub(from),
+                    |i| {
+                        let row = rows.get(from + i).expect("sample in the window");
+                        [row[0], row.get(signal).copied().unwrap_or(f64::NAN)]
+                    },
+                )
+            }
+        }
+    }
+
     /// Writes what the scopes show (every signal, the visible time window) as CSV, in the background: a minute of the
     /// six-axis arm is some hundred megabytes of text. The message comes with `poll`.
     pub fn export_traces(&mut self, path: &std::path::Path) {

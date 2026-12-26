@@ -29,6 +29,7 @@ const SCHEMA: &[(&str, &str, bool, char)] = &[
     ("dataset", "contributor", true, 's'),
     ("dataset", "recorded", true, 's'),
     ("dataset", "synthetic", true, 'b'),
+    ("dataset", "validation", false, 's'),
     ("machine", "kind", true, 's'),
     ("machine", "transmission", true, 's'),
     ("machine", "mounting", true, 's'),
@@ -187,6 +188,37 @@ pub fn contents(dir: &Path) -> Result<Contents, String> {
     })
 }
 
+/// The optional replay protocol must cover exactly the mapped recordings.
+/// Never open a path from the protocol. The folder check already validates
+/// the recording paths and scans the protocol for personal data.
+fn check_protocol(text: &str, recordings: &[Value]) -> Result<(), String> {
+    let protocol = text.parse::<Table>().map_err(|e| e.to_string())?;
+    if protocol.get("version").and_then(Value::as_integer) != Some(1) {
+        return Err("unsupported protocol version".into());
+    }
+    let mut mapped = std::collections::BTreeSet::new();
+    for row in recordings.iter().filter(|row| row.get("map").is_some()) {
+        let file = row.get("file").and_then(Value::as_str).ok_or("missing recording file")?;
+        if !mapped.insert(file) {
+            return Err(format!("duplicate recording {file}"));
+        }
+    }
+    let cases = protocol.get("case").and_then(Value::as_array).ok_or("missing [[case]]")?;
+    for case in cases {
+        let file = case.get("file").and_then(Value::as_str).ok_or("missing case file")?;
+        if !mapped.remove(file) {
+            return Err(format!("unknown or repeated recording {file}"));
+        }
+        if !matches!(case.get("role").and_then(Value::as_str), Some("fit" | "selection" | "check")) {
+            return Err(format!("unknown recording role for {file}"));
+        }
+    }
+    if cases.is_empty() || !mapped.is_empty() {
+        return Err("each mapped recording needs one explicit role".into());
+    }
+    Ok(())
+}
+
 /// Everything that keeps the folder `dir` from being published; empty when it is fine.
 pub fn check(dir: &Path) -> Vec<String> {
     let mut problems = Vec::new();
@@ -233,6 +265,17 @@ pub fn check(dir: &Path) -> Vec<String> {
         problems.push("[[recording]] is missing".into());
     }
     let mut listed = vec!["dataset.toml".to_string(), "README.md".to_string()];
+    if let Some(name) = table.get("dataset").and_then(|d| d.get("validation")).and_then(Value::as_str) {
+        if name == "validation.toml" {
+            listed.push(name.to_string());
+            if let Err(why) = read(name).map_err(|e| e.to_string()).and_then(|text| check_protocol(&text, &recordings))
+            {
+                problems.push(format!("{name}: {why}"));
+            }
+        } else {
+            problems.push("dataset.validation must name validation.toml".into());
+        }
+    }
     // The measured machine as a config of one of the simulator's machines, a TOML file in the folder.
     let config = get("machine", "config");
     if !config.is_empty() {
@@ -329,6 +372,23 @@ pub fn check(dir: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validation_assigns_each_trace_exactly_once() {
+        let data: Table = "recording = [{file='a', map='m'}, {file='b', map='m'}, {file='sweep'}]".parse().unwrap();
+        let rows = data["recording"].as_array().unwrap();
+        let plan = "version=1\ncase=[{file='a',role='fit'},{file='b',role='check'}]";
+        check_protocol(plan, rows).unwrap();
+        for bad in [
+            plan.replace("'b'", "'a'"),
+            plan.replace("'b'", "'../b'"),
+            plan.replace("check", "other"),
+            plan.replace("version=1", "version=2"),
+            plan.replace(",{file='b',role='check'}", ""),
+        ] {
+            assert!(check_protocol(&bad, rows).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn personal_data_is_found() {

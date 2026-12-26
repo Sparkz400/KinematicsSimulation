@@ -481,7 +481,12 @@ kv_1_s = 45.0 # [chosen]
 # measures each pose the cycle stops at) found 33.0 degrees friction off at 0.04 with Z down at the left
 # ([0.1, 0.05], motor A, 225 Hz) and 34.0 degrees at the right (motor B); at 0.037 at least 35.5 degrees and 7.7 dB
 # over the poses friction off, 50.9 degrees and 9.2 dB with friction (motor B 35.7 degrees at 0.038).
-velocity_kp_nm_s_rad = 0.037 # [chosen]
+# 26 December 2026. Every active individual bound, with and without friction,
+# at every pose and payload state, plus all eight combinations of belt damping,
+# belt EA and gear stiffness. 0.031 left only 33.95 degrees at low damping,
+# high EA and low gear stiffness. At 0.029 the minima are 35.55 degrees
+# and 9.31 dB. The interior of the parameter box is not certified.
+velocity_kp_nm_s_rad = 0.029 # [chosen]
 velocity_tn_s = 0.01 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_factor = 1.0 # [chosen]

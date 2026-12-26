@@ -32,6 +32,49 @@ pub fn cantilever_shape(xi: f64) -> f64 {
     phi(xi) / phi(1.0)
 }
 
+/// Uniform unloaded clamped-free beam. Mode numbers start at one.
+/// Roots of cos(z) cosh(z) = -1, bracketed by consecutive multiples of pi.
+/// Divide by cosh(z) first to keep the residual well conditioned.
+pub fn bending_root(mode: u32) -> Option<f64> {
+    use std::f64::consts::PI;
+    if !(1..=32).contains(&mode) {
+        return None;
+    }
+    let mut hi = f64::from(mode) * PI;
+    let mut lo = hi - PI;
+    for _ in 0..64 {
+        let mid = lo.midpoint(hi);
+        if mid == lo || mid == hi {
+            break;
+        }
+        if (mid.cos() + mid.cosh().recip() > 0.) == (mode % 2 == 1) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Some(lo.midpoint(hi))
+}
+
+/// Signed deflection at x/L for a unit tip displacement. Direct evaluation
+/// of cosh(x)-sigma*sinh(x) loses the entire result on higher modes.
+/// Use 1-sigma = (sin z - cos z - exp(-z))/(sinh z + sin z).
+pub fn bending_shape(mode: u32, at: f64) -> Option<f64> {
+    if !(0.0..=1.0).contains(&at) {
+        return None;
+    }
+    let z = bending_root(mode)?;
+    let (s, c) = z.sin_cos();
+    let e = (-z).exp();
+    let d = 1. - e * e + 2. * e * s;
+    let sigma = (1. + e * e + 2. * e * c) / d;
+    let phi = |x: f64| {
+        let (sin, cos) = x.sin_cos();
+        (x - z).exp() * ((s - c - e) / d) + 0.5 * (1. + sigma) * (-x).exp() - cos + sigma * sin
+    };
+    Some(phi(z * at) / phi(z))
+}
+
 /// A cantilever's static deflection shape under a tip load, taken to its tip: psi(xi) = (3 xi^2 - xi^3) / 2, xi = x / L.
 /// With the static stiffness 3 E I / L^3 it is the consistent single mode (Rayleigh): the tip deflects as the exact
 /// beam's under a tip load and under its own weight (int psi = 3/8: q L^4 / (8 E I)), and the first frequency is the
@@ -69,6 +112,9 @@ pub fn cantilever_first_frequency(ei: f64, beam: f64, tip: f64, tip_inertia: f64
     let below = det(low) > 0.0;
     for _ in 0..200 {
         let mid = 0.5 * (low + high);
+        if mid == high || mid == low {
+            break;
+        }
         if (det(mid) > 0.0) == below { low = mid } else { high = mid }
     }
     low * low * (ei / (beam * length.powi(3))).sqrt()
@@ -205,6 +251,24 @@ mod tests {
         assert!((square - 0.25).abs() < 1e-5, "{square}");
         let slope = (phi(1.0) - phi(1.0 - 1e-6)) / 1e-6 / tip;
         assert!((slope - CANTILEVER_TIP_SLOPE).abs() < 1e-4, "{slope}");
+    }
+
+    #[test]
+    fn higher_modes_satisfy_both_ends_and_the_modal_mass() {
+        // cos b = -1/cosh b. Independently bisecting about 3pi/2 puts
+        // the second root at 4.69409113. Tip-normalised mass is m/4
+        // for every bare mode. Allow 2e-6 for midpoint quadrature.
+        assert!((bending_root(2).unwrap() - 4.69409113).abs() < 5e-9);
+        for n in [1, 2, 3, 8, 16, 32] {
+            let at = |x| bending_shape(n, x).unwrap();
+            assert!(at(0.).abs() < 1e-14);
+            assert_eq!(at(1.), 1.);
+            let mass = (0..10000).map(|i| at((f64::from(i) + 0.5) / 10000.).powi(2)).sum::<f64>() / 10000.;
+            assert!((mass - 0.25).abs() < 2e-6, "mode {n}: {mass}");
+        }
+        assert!(bending_shape(0, 0.).is_none());
+        assert!(bending_shape(1, f64::NAN).is_none());
+        assert!(bending_root(33).is_none());
     }
 
     /// The exact first frequency against the textbook's b L: 1.875104 bare, 1.247917 with a tip mass equal to the

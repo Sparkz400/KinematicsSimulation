@@ -25,10 +25,11 @@ pub fn series(x: &str, series: &Series) -> Table {
         head.extend(if shared { vec![name.clone()] } else { vec![x.to_string(), name.clone()] });
     }
     let rows = series.iter().map(|(_, points, _)| points.len()).max().unwrap_or(0);
+    let cell = |v: f64| if v.is_finite() { v.to_string() } else { String::new() };
     let row = |i: usize| {
-        let mut row = if shared { vec![first[i][0].to_string()] } else { Vec::new() };
+        let mut row = if shared { vec![cell(first[i][0])] } else { Vec::new() };
         for (_, points, _) in series {
-            let at = points.get(i).map_or([String::new(), String::new()], |p| p.map(|v| v.to_string()));
+            let at = points.get(i).map_or([String::new(), String::new()], |p| p.map(cell));
             row.extend_from_slice(if shared { &at[1..] } else { &at });
         }
         row
@@ -59,6 +60,13 @@ mod tests {
         let shown = of(&[&["Motor", "Peak [N m]"], &["Motor A", "1.25"], &["two\nlines", "\u{2013}\tnot worked out"]]);
         assert_eq!(table(&shown, false), "Motor\tPeak [N m]\nMotor A\t1.25\ntwo lines\t\u{2013}\n");
         assert_eq!(table(&shown, true), "Motor\tPeak [N m]\nMotor A\t1,25\ntwo lines\t\u{2013}\n");
+    }
+
+    #[test]
+    fn a_gap_is_a_blank_row_in_the_same_column() {
+        let plot = vec![("A".into(), vec![[0.0, 1.0], [f64::NAN; 2], [2.0, 3.0]], false)];
+        assert_eq!(series("t", &plot), of(&[&["t", "A"], &["0", "1"], &["", ""], &["2", "3"]]));
+        assert_eq!(nearest("t", "v", &plot, 1.9), of(&[&["", "t", "v"], &["A", "2", "3"]]));
     }
 
     #[test]

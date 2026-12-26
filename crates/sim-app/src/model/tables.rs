@@ -671,7 +671,10 @@ impl Model {
     pub fn budget_table(&self) -> Option<Table> {
         let budget = self.cycle_report.as_ref()?.0.budget.as_ref()?;
         let tr = |key: &str| self.tr.tr(key).to_string();
-        let line = |label: String, energy: f64| vec![label, short(energy), short(100.0 * energy / budget.supply)];
+        let line = |label: String, energy: f64| {
+            let percent = if budget.supply > 0.0 { short(100.0 * energy / budget.supply) } else { "–".to_string() };
+            vec![label, short(energy), percent]
+        };
         let mut table = vec![
             self.header(&["ui-effects-item", "ui-effects-energy", "ui-effects-share"]),
             line(tr("budget-supply"), budget.supply),
@@ -717,8 +720,19 @@ impl Model {
         };
         let taken = |items: &[(String, f64)]| items.iter().filter(|(_, e)| *e > 0.0).cloned().collect::<Vec<_>>();
         let back: f64 = given_back(&machine).iter().map(|(_, e)| e).sum();
-        let first = [vec![(tr("budget-supply"), budget.supply)], given_back(&supplied), given_back(&machine)].concat();
-        let second = [taken(&supplied), vec![(tr("ui-effects-shaft-work"), budget.shaft_work + back)]].concat();
+        // Grid export belongs on the sink side. A negative source bar
+        // reverses the stacking and falsely hides returning storage.
+        let mut first = Vec::new();
+        let mut second = taken(&supplied);
+        if budget.supply > 0.0 {
+            first.push((tr("budget-supply"), budget.supply));
+        }
+        if budget.supply < 0.0 {
+            second.push((tr("ui-effects-feed-back"), -budget.supply));
+        }
+        first.extend(given_back(&supplied));
+        first.extend(given_back(&machine));
+        second.push((tr("ui-effects-shaft-work"), (budget.shaft_work + back).max(0.0)));
         Some([first, second, taken(&machine)])
     }
 

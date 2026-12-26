@@ -126,7 +126,7 @@ impl Checked {
     /// Every check and every requirement met: `Some(true)`; one not: `Some(false)`; else something open: `None`.
     pub fn meets(&self) -> Option<bool> {
         let Ok(facts) = &self.facts else { return Some(false) };
-        let all = || self.held.iter().map(|h| h.ok).chain([Some(facts.passed())]);
+        let all = || self.held.iter().map(|h| h.ok).chain([facts.judgement()]);
         if all().any(|ok| ok == Some(false)) { Some(false) } else { all().all(|ok| ok == Some(true)).then_some(true) }
     }
 }
@@ -154,8 +154,20 @@ impl Facts {
         })
     }
 
+    /// A failed check is decisive. No applicable check or an unresolved
+    /// rating leaves approval open, even when every available row passed.
+    pub fn judgement(&self) -> Option<bool> {
+        if self.bands.iter().any(|b| !b.verdict.ok) {
+            Some(false)
+        } else if self.bands.is_empty() || self.not_judged.iter().any(marks::NotJudged::is_gap) {
+            None
+        } else {
+            Some(true)
+        }
+    }
+
     pub fn passed(&self) -> bool {
-        self.bands.iter().all(|b| b.verdict.ok)
+        self.judgement() == Some(true)
     }
 
     /// The checks that fail, each once.
@@ -199,7 +211,53 @@ pub fn money(value: f64, currency: &str, lang: &str) -> String {
     format!("{out}{point}{part} {currency}").trim_end().to_string()
 }
 
+/// One change to an effective input (including catalog substitutions).
+/// Absence is distinct from an explicitly empty TOML string.
+#[derive(Clone, Debug)]
+pub struct Difference {
+    pub key: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
 impl Project {
+    /// Compare all current variants to a named baseline. Do not infer
+    /// historical states or connect free-form log entries to variants.
+    pub fn differences(&self, base: usize) -> Result<Vec<Vec<Difference>>, String> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let values = |v: &Variant| {
+            let config =
+                catalog::resolve(v.entry, &v.config).map_err(|e| format!("{}: {} {}", v.name, e.key(), e.detail()))?;
+            Ok::<_, String>(crate::provenance::canonical(&config).into_iter().collect::<BTreeMap<_, _>>())
+        };
+        let reference = values(self.variants.get(base).ok_or("variant")?)?;
+        self.variants
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                if i == base {
+                    return Ok(Vec::new());
+                }
+                let current = values(v)?;
+                let keys = reference.keys().chain(current.keys()).collect::<BTreeSet<_>>();
+                Ok(keys
+                    .into_iter()
+                    .filter_map(|key| {
+                        let (a, b) = (reference.get(key), current.get(key));
+                        if matches!((a,b),(Some(x),Some(y)) if sim_core::config::same_numbers(x,y)) {
+                            return None;
+                        }
+                        Some(Difference {
+                            key: key.clone(),
+                            before: a.map(ToString::to_string),
+                            after: b.map(ToString::to_string),
+                        })
+                    })
+                    .collect())
+            })
+            .collect()
+    }
+
     /// A project file (TOML): `[project]` with `name`, `customer`, `status`; `[[requirement]]` with `name`, `of`, `min`,
     /// `max`; `[[variant]]` with `name`, `machine`, `config`, `set`, `status`, `note`; `[[change]]` with `date`, `text`;
     /// `[offer]` with `number`, `company`, `logo`, `valid_until`, `markup`, `prices`, `notes` and `[[offer.position]]` with
@@ -328,18 +386,18 @@ impl Project {
     pub fn check(&self) -> Vec<Checked> {
         on_all_cores(self.variants.len(), |i| {
             let v = &self.variants[i];
-            let facts = catalog::resolve(v.entry, &v.config)
-                .map_err(|e| format!("{}: {}", e.key(), e.detail()))
-                .and_then(|cfg| Facts::of(v.entry, &v.config, &cfg, &v.text));
-            let held = |r: &Requirement| match &facts {
-                Ok(facts) => self.held(r, &self.variants[i], facts),
-                Err(_) => Held { value: None, ok: Some(false) },
+            let resolved = catalog::resolve(v.entry, &v.config).map_err(|e| format!("{}: {}", e.key(), e.detail()));
+            let facts =
+                resolved.as_ref().map_err(Clone::clone).and_then(|cfg| Facts::of(v.entry, &v.config, cfg, &v.text));
+            let held = |r: &Requirement| match (&facts, &resolved) {
+                (Ok(facts), Ok(cfg)) => self.held(r, cfg, facts),
+                _ => Held { value: None, ok: Some(false) },
             };
             Checked { held: self.requirements.iter().map(held).collect(), facts }
         })
     }
 
-    fn held(&self, r: &Requirement, variant: &Variant, facts: &Facts) -> Held {
+    fn held(&self, r: &Requirement, resolved: &Config, facts: &Facts) -> Held {
         let within = |value: Option<f64>| Held {
             value,
             ok: value.map(|v| r.min.is_none_or(|low| v >= low) && r.max.is_none_or(|high| v <= high)),
@@ -357,9 +415,10 @@ impl Project {
             "checks" => {
                 let failing = facts.failing().len() as f64;
                 let most = r.max.unwrap_or(0.0);
-                Held { value: Some(failing), ok: Some(failing <= most) }
+                let known = !facts.bands.is_empty() && !facts.not_judged.iter().any(marks::NotJudged::is_gap);
+                Held { value: Some(failing), ok: (known || failing > most).then_some(failing <= most) }
             }
-            path if path.contains('.') => within(variant.config.f64(path).ok()),
+            path if path.contains('.') => within(resolved.f64(path).ok()),
             check => {
                 // Of a check per motor the row nearest its limit speaks for all.
                 let rows = facts.bands.iter().map(|b| &b.verdict).filter(|v| v.check == check);
@@ -442,7 +501,8 @@ impl Project {
             ["offer-quantity", "report-value", "offer-asked", "report-result"].map(t).to_vec(),
             rows,
         ));
-        if !facts.passed() {
+        blocks.push(Block::Text(t(met_key(checked.meets()))));
+        if facts.judgement() == Some(false) {
             let failing = crate::report::check_labels(&facts.failing().join(", "), v.linear(), tr);
             blocks.push(Block::Text(tr.tr_arg("offer-failing", &failing)));
         }
@@ -505,7 +565,7 @@ impl Project {
         Ok(Report {
             title: if o.number.is_empty() { t("offer-title") } else { format!("{} {}", t("offer-title"), o.number) },
             blocks,
-            passed: checked.meets() != Some(false),
+            passed: checked.meets() == Some(true),
             not_judged: gaps.len(),
         })
     }

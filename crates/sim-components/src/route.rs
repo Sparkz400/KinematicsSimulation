@@ -470,24 +470,13 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
         let (mut ways, mut failure) = (Vec::<(f64, Vec<Vec<f64>>)>::new(), Failure::NoWay);
         for leg in &blocked {
             machine.set_payload_attached(leg.payload);
-            // The seeds search alone of each other: one thread each, on a machine of its own (a machine is `Send`, not
-            // `Sync`), and their ways are taken in the order of their seeds, so that the result does not depend on which
-            // finished first.
-            let searched: Vec<Result<Vec<Vec<f64>>, Failure>> = std::thread::scope(|scope| {
-                let searches: Vec<_> = (1..=CANDIDATES)
-                    .map(|seed| {
-                        let (obstacles, resolved) = (&obstacles, &resolved);
-                        scope.spawn(move || {
-                            let mut own = (entry.build)(resolved).ok();
-                            let machine = own.as_mut()?;
-                            machine.set_payload_attached(leg.payload);
-                            Some(route(machine.as_ref(), obstacles, &leg.from, target, (clearance, corner), seed))
-                        })
-                    })
-                    .collect();
-                searches.into_iter().filter_map(|s| s.join().ok().flatten()).collect()
+            // Independent machines per seed, combined in seed order even when workers finish out of order.
+            let searched = crate::analysis::on_all_cores(CANDIDATES as usize, |i| {
+                let mut own = (entry.build)(&resolved).ok()?;
+                own.set_payload_attached(leg.payload);
+                Some(route(own.as_ref(), &obstacles, &leg.from, target, (clearance, corner), i as u64 + 1))
             });
-            for found_way in searched {
+            for found_way in searched.into_iter().flatten() {
                 match found_way {
                     Ok(via) => {
                         let judged: Option<Vec<(f64, f64)>> = unique(&legs[i])

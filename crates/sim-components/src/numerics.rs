@@ -27,6 +27,18 @@ pub struct Numerical {
 }
 
 impl Numerical {
+    /// Relative to the result in its own unit. A zero needs zero absolute
+    /// error. An identical infinite life means no damage in any run.
+    pub fn within(&self, value: f64, relative: f64) -> bool {
+        !self.undecided
+            && relative.is_finite()
+            && relative > 0.0
+            && !value.is_nan()
+            && self.error.is_finite()
+            && self.error >= 0.0
+            && (self.error == 0.0 || (value.is_finite() && self.error <= relative * value.abs()))
+    }
+
     /// Whether the figure closes in as the method does (Runge-Kutta, fourth order): only then is Richardson's estimate
     /// what an infinitely fine step would give.
     pub fn confirmed(&self) -> bool {
@@ -45,6 +57,16 @@ const RESOLUTION: f64 = 1e-3;
 fn compare(run: f64, steps: [f64; 3], thinned: f64) -> Numerical {
     if steps.iter().chain([&thinned]).all(|v| *v == run) {
         return Numerical { error: 0.0, sampling: 0.0, order: None, undecided: false };
+    }
+    // Keep an identical infinite life above. Any missing sample or
+    // transition to/from infinity makes the comparison indeterminate.
+    if steps.iter().chain([&run, &thinned]).any(|v| !v.is_finite()) {
+        return Numerical {
+            error: f64::INFINITY,
+            sampling: if run == thinned { 0.0 } else { (run - thinned).abs() },
+            order: None,
+            undecided: true,
+        };
     }
     let floor = RESOLUTION * run.abs();
     let (first, second) = (steps[0] - steps[1], steps[1] - steps[2]);
@@ -81,20 +103,24 @@ impl Figure {
 
     /// The unit, from the name's end; N and m/s on a linear motor (`linear`).
     pub fn unit(&self, linear: bool) -> &'static str {
-        match self.id.rsplit('_').next() {
-            Some("nm") => ["N m", "N"][usize::from(linear)],
-            Some("s") if self.id.ends_with("rad_s") => ["rad/s", "m/s"][usize::from(linear)],
-            Some("s") => "s",
-            Some("a") => "A",
-            Some("k") => "K",
-            Some("j") => "J",
-            Some("rad") => "rad",
-            _ => "m",
-        }
+        figure_unit(self.id, linear)
     }
 }
 
-fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64)> {
+pub(crate) fn figure_unit(id: &str, linear: bool) -> &'static str {
+    match id.rsplit('_').next() {
+        Some("nm") => ["N m", "N"][usize::from(linear)],
+        Some("s") if id.ends_with("rad_s") => ["rad/s", "m/s"][usize::from(linear)],
+        Some("s") => "s",
+        Some("a") => "A",
+        Some("k") => "K",
+        Some("j") => "J",
+        Some("rad") => "rad",
+        _ => "m",
+    }
+}
+
+pub(crate) fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64)> {
     let mut out = vec![("cycle_s", None, load.duration)];
     let place = [
         ("path_error_peak_m", load.path_error_peak),
@@ -135,12 +161,25 @@ pub struct Study {
 }
 
 impl Study {
+    /// Accuracy is independent of whether the machine passes its limits.
+    pub fn within(&self, relative: f64) -> bool {
+        !self.figures.is_empty()
+            && self.figures.iter().all(|f| f.numerical.within(f.value, relative))
+            && self.checks.iter().all(|(v, n)| n.within(v.value, relative))
+    }
+
     /// The checks' errors into the rows of the same cycle (`Band::numerical`).
     pub fn mark(&self, bands: &mut [Band]) {
         for band in bands.iter_mut().filter(|b| b.nominal) {
             let v = &band.verdict;
-            let of = self.checks.iter().find(|(c, _)| c.check == v.check && c.motor == v.motor);
-            band.numerical = of.map(|(_, n)| *n);
+            let mut rows = self.checks.iter().filter(|(c, _)| c.check == v.check && c.motor == v.motor);
+            // None belongs to a run that did not request an error study.
+            // A missing or ambiguous observation after a study was actually
+            // requested gives no finite accuracy bound for this verdict.
+            band.numerical = Some(match (rows.next(), rows.next()) {
+                (Some((_, n)), None) => *n,
+                _ => Numerical { error: f64::INFINITY, sampling: f64::INFINITY, order: None, undecided: true },
+            });
         }
     }
 }
@@ -150,29 +189,72 @@ impl Study {
 /// done where it is asked for.
 pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Study, ConfigError> {
     let cfg = &crate::catalog::resolve(entry, cfg)?;
-    let substeps = cfg.positive("sim.substeps")? as i64;
-    let run = |k: usize| -> Result<Arc<CycleLoad>, ConfigError> {
-        let mut changed = cfg.clone();
-        // The longest first; the configured one last.
-        let stride = match k {
-            0..3 => {
-                changed.set("sim.substeps", (substeps << (2 - k)).into())?;
-                if cfg.get("sim.step_tolerance").is_ok() {
-                    changed.set("sim.step_tolerance", 0.0.into())?;
-                }
-                1
-            }
-            3 => 2,
-            _ => return configured_cycle(entry, cfg),
-        };
-        let mut sim = Sim::new(entry, &changed)?;
-        sim.tally_stride = stride;
-        analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| ConfigError::Invalid(e.key.into()))
-    };
-    let loads = on_all_cores(5, run).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let n = base_steps(cfg)?;
+    let loads = on_all_cores(5, |k| match k {
+        0..3 => integrate(entry, cfg, Some(n << (2 - k)), 1),
+        3 => integrate(entry, cfg, None, 2),
+        _ => configured_cycle(entry, cfg),
+    })
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
     let [quarter, half, whole, thinned, own] = loads.as_slice() else { unreachable!() };
-    let order = [own, whole, half, quarter, thinned];
+    assess(cfg, [own, whole, half, quarter, thinned])
+}
 
+fn base_steps(cfg: &Config) -> Result<i64, ConfigError> {
+    let n = cfg.positive("sim.substeps")?;
+    if n.fract() != 0. || n > (crate::sim::MAX_SUBSTEPS / 4) as f64 {
+        return Err(ConfigError::Invalid("sim.substeps".into()));
+    }
+    Ok(n as i64)
+}
+
+fn integrate(
+    entry: &MachineEntry,
+    cfg: &Config,
+    fixed: Option<i64>,
+    stride: u64,
+) -> Result<Arc<CycleLoad>, ConfigError> {
+    let mut changed = cfg.clone();
+    if let Some(n) = fixed {
+        changed.set("sim.substeps", n.into())?;
+        if cfg.get("sim.step_tolerance").is_ok() {
+            changed.set("sim.step_tolerance", 0.0.into())?;
+        }
+    }
+    let mut sim = Sim::new(entry, &changed)?;
+    sim.tally_stride = stride;
+    analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| ConfigError::Invalid(e.key.into()))
+}
+
+/// Automatic refinement at unchanged controller clocks. Retain two prior
+/// meshes. Only the new level and its sampling check need new integrations.
+/// The returned figures belong to the finest fixed step, never the original
+/// adaptive run. Stop after five halvings or at the simulator's hard limit.
+pub fn converge(entry: &MachineEntry, cfg: &Config, relative: f64) -> Result<(Study, i64), ConfigError> {
+    if !relative.is_finite() || !(0.0 < relative && relative < 1.0) {
+        return Err(ConfigError::Invalid("relative".into()));
+    }
+    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let base = base_steps(cfg)?;
+    let mut n = base * 4;
+    let mut levels =
+        on_all_cores(2, |i| integrate(entry, cfg, Some(base << i), 1)).into_iter().collect::<Result<Vec<_>, _>>()?;
+    loop {
+        let pair = on_all_cores(2, |i| integrate(entry, cfg, Some(n), 1 + i as u64))
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let study = assess(cfg, [&pair[0], &levels[0], &levels[1], &pair[0], &pair[1]])?;
+        if study.within(relative) || n >= 32 * base || n * 2 > crate::sim::MAX_SUBSTEPS {
+            return Ok((study, n));
+        }
+        levels[0] = levels[1].clone();
+        levels[1] = pair[0].clone();
+        n *= 2;
+    }
+}
+
+fn assess(cfg: &Config, order: [&Arc<CycleLoad>; 5]) -> Result<Study, ConfigError> {
     let all = order.map(|load| figures(load));
     let numerical = |of: &dyn Fn(usize) -> f64| compare(of(0), [of(1), of(2), of(3)], of(4));
     let figures = all[0]
@@ -185,7 +267,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Study, ConfigError> {
     let judged = order.iter().map(|load| verdicts(cfg, load)).collect::<Result<Vec<_>, _>>()?;
     let mut rows = judged[0].clone();
     // A check only a finer run brought up (a DC link that just fills) is one this run had wrong.
-    for v in judged[1..4].iter().flatten() {
+    for v in judged[1..].iter().flatten() {
         if !rows.iter().any(|r| r.check == v.check && r.motor == v.motor) {
             rows.push(v.clone());
         }
@@ -197,8 +279,12 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Study, ConfigError> {
             let mut n = numerical(&|r| of(r).map_or(f64::NAN, |c| c.value));
             // The limit may move with the run too (S1 at the mean speed): the room between the two decides.
             let room = numerical(&|r| of(r).map_or(f64::NAN, |c| c.value - c.limit));
-            let turns = (0..4).any(|r| of(r).is_some_and(|c| c.ok != v.ok));
-            n.undecided = turns || (v.value - v.limit).abs() < room.error.max(n.error);
+            let turns = (0..5).any(|r| of(r).is_some_and(|c| c.ok != v.ok));
+            let uncertainty = room.error.max(n.error);
+            n.undecided |= room.undecided
+                || turns
+                || !uncertainty.is_finite()
+                || (uncertainty > 0.0 && (v.value - v.limit).abs() <= uncertainty);
             (v, n)
         })
         .collect();
@@ -208,6 +294,45 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Study, ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_or_ambiguous_study_cannot_confirm_a_pass() {
+        let verdict = Verdict { check: "settling", motor: None, value: 1., limit: 2., ok: true };
+        let row = (verdict.clone(), Numerical { error: 0., sampling: 0., order: None, undecided: false });
+        for checks in [Vec::new(), vec![row.clone(), row.clone()]] {
+            let mut bands = [Band::of(verdict.clone())];
+            Study { figures: vec![], checks }.mark(&mut bands);
+            let error = bands[0].numerical.unwrap();
+            assert!(error.undecided && error.error.is_infinite());
+            assert!(!crate::marks::Counts::of(&bands, false, 0).clean());
+        }
+    }
+
+    /// At 1 % a 2 N peak allows exactly 0.02 N. At zero there is no
+    /// relative scale. A missing run cannot meet even a loose target.
+    #[test]
+    fn convergence_uses_the_units_of_each_result() {
+        let mut n = Numerical { error: 0.02, sampling: 0., order: None, undecided: false };
+        assert!(n.within(-2., 0.01));
+        assert!(!n.within(1.99, 0.01) && !n.within(0., 0.01));
+        n.error = 0.;
+        assert!(n.within(0., 0.01) && !n.within(f64::NAN, 0.01));
+        n.undecided = true;
+        assert!(!n.within(2., 0.99));
+    }
+
+    /// A missing run has no error bound. In particular max/min skip NaN and
+    /// must never turn such a gap into a finite (or zero) uncertainty.
+    #[test]
+    fn missing_refinement_or_sampling_never_confirms_a_figure() {
+        for missing in 0..5 {
+            let mut xs = [1.0; 5];
+            xs[missing] = f64::NAN;
+            let [run, a, b, c, thin] = xs;
+            let n = compare(run, [a, b, c], thin);
+            assert!(n.error.is_infinite() && n.undecided && !n.confirmed(), "{missing}: {n:?}");
+        }
+    }
 
     /// A figure of 2 with an error of 0.16 h^4 at the step h: 2.16, 2.01, 2.000625 at 1, 1/2, 1/4. The changes are 0.15
     /// and 0.009375, their ratio 16, the order 4, and Richardson's estimate 2.000625 - 0.009375 / 15 = 2. A run as

@@ -1404,6 +1404,16 @@ fn a_box_crossing_the_axis_meets_and_leaves_it_at_the_hand_calculated_times() {
     assert!((met.unwrap() - 0.86).abs() < 2e-4 && (left.unwrap() - 1.26).abs() < 2e-4, "{met:?} {left:?}");
     let speed = sim.contact.clone().unwrap().speed;
     assert!((speed - 0.5).abs() < 1e-6, "{speed}");
+
+    // Start 9 µm farther away. At 0.5 m/s the event is exactly
+    // 18 µs later, between two base samples. Allow 5 ns for the bracket.
+    let later = crossing.replace("[0.25, 0.5, 0.06]", "[0.25, 0.500009, 0.06]");
+    let mut second = Sim::new(entry, &with(entry, &[&later])).unwrap();
+    while second.time() < 0.87 && second.contact.is_none() {
+        second.step();
+    }
+    let time = second.contact.unwrap().time;
+    assert!((time - 0.860018).abs() < 5e-9, "{time}");
 }
 
 /// A cart pushes the carriage along, its drives off and no brake: once both go at the cart's 0.2 m/s the contact's

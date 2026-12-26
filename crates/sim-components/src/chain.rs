@@ -2528,6 +2528,9 @@ impl<M: Mechanism> Machine for JointMachine<M> {
     /// A check on `plan.<signal>` reads <signal>: a limit of the plan alone, which the verdicts judge on the setpoint's
     /// rigid motion through this (`analysis::Tally`), not on the simulated signal.
     fn rigid_checks(&self, pos: &[f64], vel: &[f64], acc: &[f64], out: &mut Vec<f64>) {
+        // A diagnostic pose must not seed the next inverse of the live
+        // motion. Even a converged walk retains a small path dependence.
+        let kept = self.mechanism.memory();
         let n = self.n();
         let (q, qd, qdd) = self.joint_motion(pos, vel, acc);
         let (mass, bias) = self.load(&q, &qd);
@@ -2552,6 +2555,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
             };
             out.push(value);
         }
+        self.mechanism.set_memory(&kept);
     }
 
     /// The joints' motion (`joint_motion`), then `rigid_motor_torque` with the velocity terms: the Coriolis and

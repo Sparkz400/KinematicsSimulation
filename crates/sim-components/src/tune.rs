@@ -302,7 +302,7 @@ const FRICTION_SWITCHES: [&str; 5] = [
 
 /// `cfg` with the friction off as `FRICTION_SWITCHES` say (the motors' and the first other kind the config has), or None
 /// where it is off already.
-fn without_friction(cfg: &Config) -> Result<Option<Config>, ConfigError> {
+pub(crate) fn without_friction(cfg: &Config) -> Result<Option<Config>, ConfigError> {
     let other = FRICTION_SWITCHES[1..].iter().find(|key| cfg.bool(key).is_ok());
     let mut off = cfg.clone();
     let mut changed = false;
@@ -328,6 +328,23 @@ impl Tuner<'_> {
             runs.extend(more.into_iter().map(|(name, m)| (format!("friction=off {name}").trim_end().to_string(), m)));
         }
         step_done();
+        self.evaluations += 1;
+        Ok(runs)
+    }
+
+    /// Search probes remain inexpensive. The initial evaluation and
+    /// every joint verification, including retries, see the whole design.
+    fn verify(
+        &mut self,
+        cfg: &Config,
+        crossed: Option<&[String]>,
+    ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+        let Some(keys) = crossed else { return self.measure(cfg) };
+        let bounds = crate::analysis::bounds(cfg)?;
+        let runs = crate::analysis::margin_cases(self.entry, cfg, &bounds, keys, false)?;
+        if runs.is_empty() {
+            return Err(ConfigError::Invalid("margins".into()));
+        }
         self.evaluations += 1;
         Ok(runs)
     }
@@ -456,6 +473,27 @@ impl Tuner<'_> {
 /// Where no gain meets the targets `met` is false and the gains are the best found.
 /// One search takes at most `BRACKET + BISECTIONS + 1` calls per motor (and as many for the notch).
 pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> Result<Tuned, ConfigError> {
+    search_loops(entry, cfg, targets, None)
+}
+
+/// Optimise the gains subject to every pose, payload and individual
+/// bound, plus all corners of the selected inputs. This is a finite
+/// verification set. A failed search is returned as `met=false`.
+pub fn robust_loops(
+    entry: &MachineEntry,
+    cfg: &Config,
+    targets: &Targets,
+    crossed: &[String],
+) -> Result<Tuned, ConfigError> {
+    search_loops(entry, cfg, targets, Some(crossed))
+}
+
+fn search_loops(
+    entry: &MachineEntry,
+    cfg: &Config,
+    targets: &Targets,
+    crossed: Option<&[String]>,
+) -> Result<Tuned, ConfigError> {
     // A loop's phase margin reaches 90 degrees nowhere; below zero a loop that swings up would do.
     for (name, value, most) in
         [("phase_margin_deg", targets.phase_margin_deg, 90.0), ("gain_margin_db", targets.gain_margin_db, f64::MAX)]
@@ -466,7 +504,7 @@ pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> 
     }
     let mut tuner = Tuner { entry, targets: *targets, evaluations: 0, poses: 1 };
     let motors: Vec<String> = (entry.build)(cfg)?.motors().iter().map(|m| m.id.to_string()).collect();
-    let before_runs = tuner.measure(cfg)?;
+    let before_runs = tuner.verify(cfg, crossed)?;
     let (mut config, mut gains, mut places) = (cfg.clone(), Vec::new(), Vec::new());
     for id in &motors {
         let base = gains_of(entry, cfg, id)?;
@@ -539,7 +577,7 @@ pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> 
     }
     // The joint check, on the whole tuned config.
     let mut lowered = vec![false; motors.len()];
-    let mut runs = tuner.measure(&config)?;
+    let mut runs = tuner.verify(&config, crossed)?;
     for _ in 0..JOINT_ROUNDS {
         let failing: Vec<usize> =
             (0..motors.len()).filter(|&k| reached[k] && !Least::of(&runs, k).meets(&tuner.targets)).collect();
@@ -551,7 +589,7 @@ pub fn velocity_loops(entry: &MachineEntry, cfg: &Config, targets: &Targets) -> 
             lowered[k] = true;
             config = with_gain(entry, &config, &places[k], gains[k], found[k])?;
         }
-        runs = tuner.measure(&config)?;
+        runs = tuner.verify(&config, crossed)?;
     }
     let mut out = Vec::new();
     for (k, id) in motors.iter().enumerate() {

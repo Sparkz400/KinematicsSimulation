@@ -68,11 +68,99 @@ pub fn dc_link_of(drive: &DriveParams, dc_link: Option<&[f64]>) -> f64 {
 }
 
 /// The RMS point of a cycle, (mean |speed|, sqrt(mean torque²)): where the motor sits on its S1 curve thermally.
-/// Samples equally spaced in time, as a run's are.
+/// Equally spaced samples. Only simultaneous observations contribute.
 pub fn rms_point(speed: &[f64], torque: &[f64]) -> [f64; 2] {
-    let n = speed.len().min(torque.len()).max(1) as f64;
-    let mean = speed.iter().map(|w| w.abs()).sum::<f64>() / n;
-    [mean, (torque.iter().map(|t| t * t).sum::<f64>() / n).sqrt()]
+    rms_pairs(speed.iter().zip(torque).map(|(&w, &t)| [w, t]))
+}
+
+/// As `rms_point`, for paired observations already in display units.
+pub fn rms_pairs(points: impl ExactSizeIterator<Item = [f64; 2]>) -> [f64; 2] {
+    let n = points.len().max(1) as f64;
+    let (speed, squares) = points.fold((0.0, 0.0), |(s, q), [w, t]| (s + w.abs(), q + t * t));
+    [speed / n, (squares / n).sqrt()]
+}
+
+impl TorqueSpeed {
+    /// Actual samples with least signed vertical clearance to each displayed
+    /// envelope. Chart coordinates on input and output. No extrapolation.
+    /// These are visual landmarks, not a substitute for the drive verdicts.
+    pub fn closest(&self, points: &[[f64; 2]]) -> Vec<(&'static str, [f64; 2])> {
+        fn at(line: &[[f64; 2]], x: f64) -> Option<f64> {
+            let i = line.partition_point(|p| p[0] < x);
+            let &[right, y] = line.get(i)?;
+            if x == right {
+                return Some(y);
+            }
+            let &[left, a] = line.get(i.checked_sub(1)?)?;
+            Some(a + (x - left) / (right - left) * (y - a))
+        }
+        let mut out = Vec::new();
+        for (name, lines) in
+            [("charts-peak", &self.peak), ("charts-s1", &self.s1), ("charts-voltage-limit", &self.voltage)]
+        {
+            if lines[0].is_empty() && lines[1].is_empty() {
+                continue;
+            }
+            let mut least = f64::INFINITY;
+            let mut closest = None;
+            for &[x, y] in points {
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
+                }
+                let upper = at(&lines[0], x).map_or(f64::INFINITY, |limit| limit - y);
+                let lower = at(&lines[1], x).map_or(f64::INFINITY, |limit| y - limit);
+                let clearance = upper.min(lower);
+                if clearance.is_finite() && clearance < least {
+                    least = clearance;
+                    closest = Some((name, [x, y]));
+                }
+            }
+            out.extend(closest);
+        }
+        if self.current_limit.is_some()
+            && let Some(&p) = points
+                .iter()
+                .filter(|p| p.iter().all(|v| v.is_finite()))
+                .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()))
+        {
+            out.push(("charts-current-limit", p));
+        }
+        out
+    }
+}
+
+/// Keep actual pairs in time order, including both axes' extremes in each stretch
+/// (for a budget of at least four). A fixed stride can miss an entire periodic load.
+pub fn scatter(points: &[[f64; 2]], most: usize) -> Vec<[f64; 2]> {
+    if points.len() <= most {
+        return points.to_vec();
+    }
+    if most < 4 {
+        return points[..most].to_vec();
+    }
+    let mut out = Vec::with_capacity(most);
+    for chunk in points.chunks(points.len().div_ceil(most / 4)) {
+        let mut indices = [0; 4];
+        for (i, p) in chunk.iter().enumerate().skip(1) {
+            for axis in 0..2 {
+                let low = 2 * axis;
+                let high = low + 1;
+                if p[axis] < chunk[indices[low]][axis] {
+                    indices[low] = i;
+                }
+                if p[axis] > chunk[indices[high]][axis] {
+                    indices[high] = i;
+                }
+            }
+        }
+        indices.sort_unstable();
+        for (k, &index) in indices.iter().enumerate() {
+            if k == 0 || index != indices[k - 1] {
+                out.push(chunk[index]);
+            }
+        }
+    }
+    out
 }
 
 /// An error vector split against the direction of motion: (normal, tangential). The normal part is the length of what
@@ -404,6 +492,21 @@ pub fn winding_voltage(dc_voltage: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// At x=1.5 the interpolated upper limit is 3.5. The 3.6 sample
+    /// exceeds it by 0.1, though larger x and y both occur elsewhere.
+    #[test]
+    fn least_clearance_uses_the_pairs_before_thinning_and_both_signs() {
+        let chart = super::TorqueSpeed {
+            peak: [vec![[0., 6.], [1., 5.], [2., 2.]], vec![[0., -6.], [2., -6.]]],
+            s1: [vec![], vec![]],
+            voltage: [vec![], vec![]],
+            current_limit: Some(6.),
+            dc_voltage: 0.,
+        };
+        let points = [[0., 5.], [1.5, 3.6], [2., 0.], [3., 10.]];
+        assert_eq!(chart.closest(&points), vec![("charts-peak", [1.5, 3.6]), ("charts-current-limit", [3., 10.])]);
+        assert_eq!(chart.closest(&[[0., -7.], [1.5, 3.6]])[0].1, [0., -7.]);
+    }
     use super::*;
     use crate::drive::FieldWeakening;
 
@@ -501,6 +604,18 @@ mod tests {
         let [speed, torque] = rms_point(&[1.0, -3.0, 2.0, 0.0], &[1.0, -2.0, 3.0, 0.0]);
         assert_eq!(speed, 1.5);
         assert!((torque - 3.5f64.sqrt()).abs() < 1e-12 && (torque - 1.8708).abs() < 1e-4);
+        // Only one simultaneous observation in each case: |-3| = 3, sqrt((-4)^2) = 4.
+        assert_eq!(rms_point(&[-3.0, 100.0], &[-4.0]), [3.0, 4.0]);
+        assert_eq!(rms_point(&[-3.0], &[-4.0, 100.0]), [3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_scatter_plot_keeps_pairs_in_order_and_within_budget() {
+        let points = [[0., 0.], [1., 9.], [-3., 1.], [4., 2.], [2., -7.], [0., 0.]];
+        assert_eq!(scatter(&points, 4), points[1..5]);
+        assert_eq!(scatter(&points, 6), points);
+        assert!(scatter(&points, 0).is_empty());
+        assert_eq!(scatter(&[[1., 2.]; 20], 4), [[1., 2.]]);
     }
 
     /// On a straight line along (3, 4) (unit (0.6, 0.8)) an error of (1, 0) mm: along it 0.6 mm (lagging), across it

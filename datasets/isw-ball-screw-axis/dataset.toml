@@ -10,6 +10,7 @@ license = "CC-BY-4.0"
 contributor = "ISW, University of Stuttgart (data published on DaRUS, doi:10.18419/darus-3003)"
 recorded = "2022-08"
 synthetic = false
+validation = "validation.toml"
 
 [machine]
 # The simulator's machine the recordings are replayed on (`sim-cli fit --dataset`).

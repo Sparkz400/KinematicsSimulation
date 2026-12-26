@@ -401,27 +401,86 @@ pub fn analyse_cycle_telling(
     views: bool,
     first: &mut dyn FnMut(CycleLoad),
 ) -> Result<CycleLoad, CommandError> {
+    analyse_and_record(sim, views, first, None)
+}
+
+/// Read the same second pass as record_cycle. A configured path instead
+/// records the actual trajectory, including the final rest. A tripped drive
+/// retains its diagnostic peaks but has no completed pass.
+pub fn analyse_cycle_recorded(
+    sim: &mut Sim,
+    views: bool,
+    first: &mut dyn FnMut(CycleLoad),
+) -> Result<(CycleLoad, Vec<Vec<f64>>), CommandError> {
+    let mut trace = PassRecording::new(sim);
+    let load = analyse_and_record(sim, views, first, Some(&mut trace))?;
+    if load.tripped {
+        trace.rows.clear();
+    } else if trace.interrupted {
+        return Err(CommandError { key: "error-drive-tripped" });
+    }
+    Ok((load, trace.rows))
+}
+
+struct PassRecording {
+    every: u64,
+    start: u64,
+    rows: Vec<Vec<f64>>,
+    interrupted: bool,
+}
+
+impl PassRecording {
+    fn new(sim: &Sim) -> Self {
+        Self { every: ((1e-3 / sim.dt).round() as u64).max(1), start: sim.step, rows: Vec::new(), interrupted: false }
+    }
+
+    fn observe(&mut self, sim: &Sim) {
+        let step = sim.step - self.start;
+        if step.is_multiple_of(self.every) {
+            let mut row = Vec::with_capacity(self.rows.last().map_or(0, Vec::len));
+            sim.sample(&mut row);
+            row[0] = step as f64 * sim.dt;
+            self.rows.push(row);
+        }
+    }
+}
+
+fn analyse_and_record(
+    sim: &mut Sim,
+    views: bool,
+    first: &mut dyn FnMut(CycleLoad),
+    trace: Option<&mut PassRecording>,
+) -> Result<CycleLoad, CommandError> {
     heavy("analyse_cycle");
     // Every sequential batch of cycles (searches, the sweeps below) goes through here: where a job is cancelled.
     check_cancelled();
+    // Static corners and the impact calculation evaluate other poses.
+    // Restore the starting inverse before the first controller step.
+    let kept = sim.machine.memory();
     let held_alone = held_alone(sim);
     let held = torque_at_rest(&*sim.machine);
     let impacts = impacts(sim);
+    sim.machine.set_memory(&kept);
     let first = &mut |load| {
         first(CycleLoad { held_alone: held_alone.clone(), held: held.clone(), impacts: impacts.clone(), ..load })
     };
-    let load = cycle_load(sim, views, first);
+    let load = cycle_load(sim, views, first, trace);
     load.map(|load| CycleLoad { held_alone, held, impacts, ..load })
 }
 
 /// How long a run waits for the cycle to repeat, simulated s: a cycle that takes longer is refused, never cut.
 pub(crate) const LONGEST_RUN_S: f64 = 3600.0;
 
-fn cycle_load(sim: &mut Sim, views: bool, first: &mut dyn FnMut(CycleLoad)) -> Result<CycleLoad, CommandError> {
+fn cycle_load(
+    sim: &mut Sim,
+    views: bool,
+    first: &mut dyn FnMut(CycleLoad),
+    mut trace: Option<&mut PassRecording>,
+) -> Result<CycleLoad, CommandError> {
     if let Some(points) = sim.plan_configured_path() {
         let points = points?;
         let unslowed = sim.unslowed_path(&points).map(|end| end + TRAJECTORY_REST_S);
-        return analyse_trajectory_with(sim, points, views).map(|load| CycleLoad { unslowed, ..load });
+        return trajectory_load(sim, points, views, trace).map(|load| CycleLoad { unslowed, ..load });
     }
     sim.command(Command::StartCycle)?;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
@@ -440,6 +499,9 @@ fn cycle_load(sim: &mut Sim, views: bool, first: &mut dyn FnMut(CycleLoad)) -> R
         // One cycle can take a minute: a job cancelled meanwhile does not run it to its end.
         if tally.steps.is_multiple_of(4096) {
             check_cancelled();
+        }
+        if let Some(record) = trace.as_mut() {
+            record.interrupted |= !sim.control.enabled() || sim.control.fault.is_some();
         }
         // The controller counts the passes: a cycle of one segment never changes its segment index.
         let now = sim.control.cycle_passes();
@@ -479,6 +541,9 @@ fn cycle_load(sim: &mut Sim, views: bool, first: &mut dyn FnMut(CycleLoad)) -> R
                 // the state after this step, so it leaves the step out.
                 let before = std::mem::replace(&mut tally, Tally::new(sim, views));
                 if passes == 2 {
+                    if let Some(record) = trace.as_mut() {
+                        record.start = sim.step;
+                    }
                     first(before.finish(sim, sim.time() - start));
                 }
                 start = sim.time();
@@ -490,6 +555,11 @@ fn cycle_load(sim: &mut Sim, views: bool, first: &mut dyn FnMut(CycleLoad)) -> R
         last = now;
         if sim.time() > LONGEST_RUN_S {
             return Err(CommandError { key: "error-cycle-timeout" });
+        }
+        if passes == 2
+            && let Some(record) = trace.as_mut()
+        {
+            record.observe(sim);
         }
         // A conveyor cycle ends where no part can be picked any more; a drive's trip (the fault reaction) also drops the motion.
         if sim.control.fault.is_none() && !sim.control.busy() && sim.control.enabled() {
@@ -531,6 +601,15 @@ pub fn analyse_trajectory_with(
     points: Vec<(f64, Vec<f64>)>,
     views: bool,
 ) -> Result<CycleLoad, CommandError> {
+    trajectory_load(sim, points, views, None)
+}
+
+fn trajectory_load(
+    sim: &mut Sim,
+    points: Vec<(f64, Vec<f64>)>,
+    views: bool,
+    mut trace: Option<&mut PassRecording>,
+) -> Result<CycleLoad, CommandError> {
     let end = points.last().map_or(0.0, |p| p.0) + TRAJECTORY_REST_S;
     let warm = sim.warm_start && !fed_back_rises(sim).is_empty();
     // Every pass starts from the machine's start state (a copy taken here), with the rises the previous one settled.
@@ -540,8 +619,24 @@ pub fn analyse_trajectory_with(
         let started_at = fed_back_rises(sim);
         sim.command(Command::Trajectory(points.clone()))?;
         let (mut tally, start) = (Tally::new(sim, views), sim.time());
+        if let Some(record) = trace.as_mut() {
+            record.start = sim.step;
+            record.rows.clear();
+        }
         while sim.time() - start < end {
+            if let Some(record) = trace.as_mut() {
+                record.observe(sim);
+            }
             sim.step();
+            if sim.step.is_multiple_of(4096) {
+                check_cancelled();
+            }
+            if let Some(record) = trace.as_mut() {
+                record.interrupted |= !sim.control.enabled() || sim.control.fault.is_some();
+                if let Some(key) = sim.pick_refused {
+                    return Err(CommandError { key });
+                }
+            }
             tally.step(sim);
         }
         let load = tally.finish(sim, end);
@@ -584,34 +679,56 @@ pub struct Comparison {
 }
 
 impl Comparison {
-    /// Peak and RMS of (on - off) of one signal over the rows both runs have. Where one pass is longer (an effect
-    /// that changes the timing, such as corner blending), the rest of it is not compared.
+    /// The matching samples on the first run's clock, in the time range both runs cover.
+    pub fn matches(&self) -> impl Iterator<Item = crate::trace::TimeMatch> + '_ {
+        let time = |row: &Vec<f64>| row.first().copied().unwrap_or(f64::NAN);
+        crate::trace::time_matches(self.on.iter().map(time), self.off.iter().map(time))
+    }
+
+    /// Peak and RMS of (on - off). Neither is defined without a shared sample.
     pub fn difference(&self, signal: usize) -> (f64, f64) {
-        let (mut peak, mut sum, mut n) = (0f64, 0.0, 0usize);
-        for (a, b) in self.on.iter().zip(&self.off) {
-            let d = a[signal] - b[signal];
-            (peak, sum, n) = (peak.max(d.abs()), sum + d * d, n + 1);
-        }
-        (peak, if n > 0 { (sum / n as f64).sqrt() } else { 0.0 })
+        let value = |row: &[f64]| row.get(signal).copied().unwrap_or(f64::NAN);
+        let errors = self.matches().map(|m| value(&self.on[m.row]) - m.value(|i| value(&self.off[i])));
+        let (rms, peak) = crate::trace::residual_stats(errors);
+        (peak, rms)
     }
 }
 
 /// Runs the configured cycle and keeps every signal once per millisecond over its second pass, as `analyse_cycle`
 /// measures it, with the time counted from the start of that pass.
 pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>, ConfigError> {
-    let mut sim = Sim::new(entry, cfg)?;
+    record_pass(Sim::new(entry, cfg)?)
+}
+
+fn record_pass(mut sim: Sim) -> Result<Vec<Vec<f64>>, ConfigError> {
     let refused = |e: CommandError| ConfigError::Invalid(e.key.into());
+    let mut record = PassRecording::new(&sim);
+    if let Some(points) = sim.plan_configured_path() {
+        let load = trajectory_load(&mut sim, points.map_err(refused)?, false, Some(&mut record)).map_err(refused)?;
+        if load.tripped || record.interrupted {
+            return Err(ConfigError::Part("error-drive-tripped", String::new()));
+        }
+        return Ok(record.rows);
+    }
     sim.command(Command::StartCycle).map_err(refused)?;
-    let every = ((1e-3 / sim.dt).round() as u64).max(1);
-    let (mut passes, mut last, mut start, mut rows, mut sample) =
-        (0, sim.control.cycle_passes(), None, Vec::new(), Vec::new());
+    let (mut passes, mut last) = (0, sim.control.cycle_passes());
     loop {
         sim.step();
+        if let Some(key) = sim.pick_refused {
+            return Err(ConfigError::Part(key, String::new()));
+        }
+        if sim.step.is_multiple_of(4096) {
+            check_cancelled();
+        }
+        // A trip may leave an empty or truncated pass. Neither can be used as a cycle.
+        if !sim.control.enabled() || sim.control.fault.is_some() {
+            return Err(ConfigError::Part("error-drive-tripped", String::new()));
+        }
         let now = sim.control.cycle_passes();
         if now != last {
             passes += 1;
             if passes == 2 {
-                start = Some(sim.step);
+                record.start = sim.step;
             } else if passes == 3 {
                 break;
             }
@@ -620,32 +737,29 @@ pub fn record_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Vec<f64>>,
         if sim.time() > LONGEST_RUN_S {
             return Err(refused(CommandError { key: "error-cycle-timeout" }));
         }
-        if let Some(first) = start.filter(|first| (sim.step - first) % every == 0) {
-            sim.sample(&mut sample);
-            sample[0] = (sim.step - first) as f64 * sim.dt;
-            rows.push(sample.clone());
-        }
-        // Tripped drives never finish the cycle.
-        if !sim.control.enabled() {
-            break;
+        if passes == 2 {
+            record.observe(&sim);
         }
     }
-    Ok(rows)
+    Ok(record.rows)
 }
 
 /// The cycle of `on` against that of `off`: both run on simulations of their own; they are expected to be of the same
 /// machine, with the same signals.
 pub fn compare_configs(entry: &MachineEntry, on: &Config, off: &Config) -> Result<Comparison, ConfigError> {
-    let signals = Sim::new(entry, on)?.signal_infos();
-    let (with, without) = if std::thread::available_parallelism().is_err() {
-        (record_cycle(entry, on), record_cycle(entry, off))
-    } else {
-        std::thread::scope(|scope| {
-            let with = scope.spawn(|| record_cycle(entry, on));
-            let without = record_cycle(entry, off);
-            (with.join().expect("a run of the cycle panicked"), without)
-        })
-    };
+    let (a, b) = (Sim::new(entry, on)?, Sim::new(entry, off)?);
+    let signals = a.signal_infos();
+    if signals != b.signal_infos() {
+        return Err(ConfigError::Part("error-comparison-signals", String::new()));
+    }
+    // A Sim is Send but not Sync. Each index moves out exactly one simulation.
+    let pair = [a, b].map(|sim| std::sync::Mutex::new(Some(sim)));
+    let mut runs = super::on_all_cores(2, |i| {
+        let sim = pair[i].lock().unwrap().take().unwrap();
+        record_pass(sim)
+    })
+    .into_iter();
+    let (with, without) = (runs.next().unwrap(), runs.next().unwrap());
     Ok(Comparison { signals, on: with?, off: without? })
 }
 

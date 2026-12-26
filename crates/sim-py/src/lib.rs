@@ -1637,12 +1637,15 @@ fn tuning(py: Python<'_>, config: &PyConfig, size: f64, amplitude: f64) -> PyRes
 /// or its measurement not valid). Crossover and phase margin are NaN where the loop has no gain crossover in the band
 /// (not measurable; "ok" is then the gain margin's alone), the CLI's empty cell.
 #[pyfunction]
-#[pyo3(signature = (config, *, bands=false))]
-fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict>> {
+#[pyo3(signature = (config, *, bands=false, all_poses=false))]
+fn margins(py: Python<'_>, config: &PyConfig, bands: bool, all_poses: bool) -> PyResult<Py<PyDict>> {
     let (entry, cfg) = (config.entry, config.cfg.clone());
     let motors: Vec<&'static str> = built(config)?.motors().iter().map(|m| m.id).collect();
     let runs = py
         .detach(|| {
+            if all_poses {
+                return sim_components::analysis::margin_sweep(entry, &cfg, &bounds(&cfg)?);
+            }
             let bounded = if bands { bounds(&cfg)? } else { Vec::new() };
             sim_components::analysis::velocity_loop_margins(entry, &cfg, &bounded)
         })
@@ -1659,7 +1662,10 @@ fn margins(py: Python<'_>, config: &PyConfig, bands: bool) -> PyResult<Py<PyDict
     out.set_item("gain_margin_db", column(py, rows.iter().map(|r| r.2.gain_margin_db)))?;
     out.set_item("peak_sensitivity", column(py, rows.iter().map(|r| r.2.peak_sensitivity)))?;
     out.set_item("peak_frequency_hz", column(py, rows.iter().map(|r| r.2.peak_frequency_hz)))?;
-    out.set_item("ok", PyArray1::from_vec(py, rows.iter().map(|r| r.2.stable()).collect()))?;
+    out.set_item("stable", PyArray1::from_vec(py, rows.iter().map(|r| r.2.stable()).collect()))?;
+    let targets = sim_components::tune::Targets::default();
+    let ok = rows.iter().map(|r| if all_poses { r.2.meets_targets(&targets) } else { r.2.stable() });
+    out.set_item("ok", PyArray1::from_vec(py, ok.collect()))?;
     Ok(out.unbind())
 }
 
@@ -1881,7 +1887,9 @@ fn sensitivity(py: Python<'_>, config: &PyConfig, delta: f64, groups: Option<Vec
 
 /// The position setpoints of a drive trace run through the simulator, as `sim-cli replay` runs them: per motor how far
 /// simulated torque and following error are from the measured ones (columns "motor", "torque_rms_nm",
-/// "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad"; N and m on a linear motor), and
+/// "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad" for rotary motors,
+/// "force_rms_n", "force_peak_n", "following_error_rms_m", "following_error_peak_m" for linear motors).
+/// On mixed machines both sets are present with NaN where inapplicable. The result also includes
 /// "overlay": measured and simulated
 /// torque, speed and following error side by side ({"time": ..., "motor.<id>.<quantity>_measured": ..., ...}).
 /// `map_file` maps a vendor export, as for `fit`.
@@ -1889,7 +1897,7 @@ fn sensitivity(py: Python<'_>, config: &PyConfig, delta: f64, groups: Option<Vec
 #[pyo3(signature = (config, *, trace_file, map_file=None))]
 fn replay(py: Python<'_>, config: &PyConfig, trace_file: PathBuf, map_file: Option<PathBuf>) -> PyResult<Py<PyDict>> {
     let (entry, cfg) = (config.entry, config.cfg.clone());
-    let (ids, measured, simulated) = py
+    let (ids, linear, measured, simulated) = py
         .detach(|| -> Result<_, String> {
             let tr = texts(entry);
             let machine = (entry.build)(&cfg).map_err(|e| tr.tr_arg(e.key(), e.detail()).to_string())?;
@@ -1897,15 +1905,20 @@ fn replay(py: Python<'_>, config: &PyConfig, trace_file: PathBuf, map_file: Opti
             let simulated = sim_components::trace::replay(entry, &cfg, &measured)
                 .map_err(|e| tr.tr_arg(e.key, &e.detail).to_string())?;
             let ids: Vec<&'static str> = machine.motors().iter().map(|m| m.id).collect();
-            Ok((ids, measured, simulated))
+            let linear: Vec<_> = (0..ids.len()).map(|k| machine.motor_linear(k)).collect();
+            Ok((ids, linear, measured, simulated))
         })
         .map_err(PyValueError::new_err)?;
     let found = sim_components::trace::differences(&measured, &simulated);
     let out = PyDict::new(py);
     out.set_item("motor", ids.clone())?;
-    let names = ["torque_rms_nm", "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad"];
-    for (k, name) in names.iter().enumerate() {
-        out.set_item(*name, column(py, found.iter().map(|d| d[k])))?;
+    for l in [false, true].into_iter().filter(|l| linear.contains(l)) {
+        for (k, name) in sim_components::trace::residual_names(l).into_iter().enumerate() {
+            out.set_item(
+                name,
+                column(py, found.iter().zip(&linear).map(|(d, &own)| if own == l { d[k] } else { f64::NAN })),
+            )?;
+        }
     }
     let overlay = PyDict::new(py);
     overlay.set_item("time", PyArray1::from_vec(py, measured.time.clone()))?;
@@ -1941,10 +1954,17 @@ fn compare(py: Python<'_>, config: &PyConfig, effect: &str, signals: Option<Vec<
             .collect::<PyResult<_>>()?,
     };
     let out = PyDict::new(py);
-    out.set_item("time", column(py, found.on.iter().map(|row| row[0])))?;
+    let matches: Vec<_> = found.matches().collect();
+    out.set_item("matched_samples", matches.len())?;
+    out.set_item("on_samples", found.on.len())?;
+    out.set_item("off_samples", found.off.len())?;
+    out.set_item("time", column(py, matches.iter().map(|at| found.on[at.row][0])))?;
     for &i in &chosen {
-        out.set_item(format!("{}.on", found.signals[i].id), column(py, found.on.iter().map(|row| row[i])))?;
-        out.set_item(format!("{}.off", found.signals[i].id), column(py, found.off.iter().map(|row| row[i])))?;
+        out.set_item(format!("{}.on", found.signals[i].id), column(py, matches.iter().map(|at| found.on[at.row][i])))?;
+        out.set_item(
+            format!("{}.off", found.signals[i].id),
+            column(py, matches.iter().map(|at| at.value(|j| found.off[j][i]))),
+        )?;
     }
     let differences = PyDict::new(py);
     let apart: Vec<(f64, f64)> = chosen.iter().map(|&i| found.difference(i)).collect();

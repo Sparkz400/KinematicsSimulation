@@ -439,6 +439,60 @@ pub fn front(found: &[Candidate]) -> Vec<bool> {
     out
 }
 
+/// Complete, passing alternatives by installed mass, supply energy, cycle
+/// time and (only with a price list) price. The score is a tie-breaker
+/// for viewing the Pareto set: maximum relative shortfall over its ranges.
+/// Each distinct part combination stays visible even when figures tie.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Alternative {
+    pub index: usize,
+    pub regret: f64,
+}
+
+pub fn alternatives(found: &[Candidate], priced: bool) -> Vec<Alternative> {
+    let mut ids = Vec::new();
+    let mut rows = Vec::new();
+    for (index, c) in found.iter().enumerate().filter(|(_, c)| c.passes()) {
+        let Some(f) = &c.figures else { continue };
+        let mut row = vec![c.cost, f.energy_j, f.cycle_s];
+        if priced {
+            let Some(price) = c.price else { continue };
+            if price < 0. {
+                continue;
+            }
+            row.push(price);
+        }
+        if c.cost > 0. && f.cycle_s > 0. && row.iter().all(|v| v.is_finite()) {
+            ids.push(index);
+            rows.push(row);
+        }
+    }
+    let front = crate::analysis::non_dominated_indices(&rows);
+    if front.is_empty() {
+        return Vec::new();
+    }
+    let ranges: Vec<_> = (0..rows[0].len())
+        .map(|j| {
+            front
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &i| (lo.min(rows[i][j]), hi.max(rows[i][j])))
+        })
+        .collect();
+    let mut shortlist = Vec::new();
+    for (row, &index) in rows.iter().zip(&ids) {
+        if front.iter().any(|&i| rows[i] == *row) {
+            let regret = row
+                .iter()
+                .zip(&ranges)
+                .map(|(&x, &(lo, hi))| if hi == lo { 0. } else { (x - lo) / (hi - lo) })
+                .fold(0., f64::max);
+            shortlist.push(Alternative { index, regret });
+        }
+    }
+    shortlist.sort_by(|a, b| a.regret.total_cmp(&b.regret));
+    shortlist
+}
+
 /// The gear ratio at which a motor of rotor inertia `rotor` accelerates a pure inertia `load` (at the gearbox output)
 /// with the least torque: the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m), the classic optimum.
 pub fn optimum_ratio(load: f64, rotor: f64) -> f64 {
@@ -946,6 +1000,45 @@ mod tests {
         rank_by(&mut found, &parse_ranking("cost=1,energy=1").unwrap());
         assert_eq!(costs(&found), [20.0, 10.0, 30.0]);
         assert_eq!(front(&found), [true, true, false]);
+    }
+
+    #[test]
+    fn only_a_price_list_can_make_a_price_tradeoff() {
+        let candidate = |mass, energy, time, price| Candidate {
+            cost: mass,
+            price,
+            result: Some((
+                test_load(),
+                vec![Verdict { check: "motor-peak", motor: Some(0), value: 0.5, limit: 1., ok: true }],
+            )),
+            figures: Some(Figures { energy_j: energy, cycle_s: time, ..Figures::default() }),
+            ..Candidate::default()
+        };
+        let mut found = vec![
+            candidate(1., 3., 1., Some(10.)),
+            candidate(2., 2., 1., Some(10.)),
+            candidate(3., 1., 1., Some(10.)),
+            candidate(3., 3., 2., Some(1.)),
+            candidate(2., 2., 1., None),
+            candidate(1., f64::NAN, 1., Some(1.)),
+            candidate(1., 1., 1., Some(1.)),
+        ];
+        found[6].result.as_mut().unwrap().1[0].ok = false;
+        // The middle alternative gives up (2-1)/(3-1) = 1/2 of both
+        // variable objectives. Equal time never incurs a penalty.
+        let plain = alternatives(&found, false);
+        assert_eq!(plain.iter().map(|a| a.index).collect::<Vec<_>>(), [1, 4, 0, 2]);
+        assert_eq!(plain[0].regret, 0.5);
+        // The slower one is now the cheapest, one duplicate lacks a price.
+        let priced = alternatives(&found, true);
+        assert_eq!(priced.iter().map(|a| a.index).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        assert!(alternatives(&[], true).is_empty());
+    }
+    #[test]
+    fn a_candidate_needs_actual_checks() {
+        let c = Candidate { result: Some((test_load(), Vec::new())), ..Candidate::default() };
+        assert!(!c.passes());
+        assert!(!catalog::ElementCandidate::default().passes());
     }
 
     /// A small motor that passes a time-optimal cycle by being slower is not the equal of a bigger one that keeps the time:

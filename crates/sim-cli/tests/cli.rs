@@ -117,6 +117,171 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
     assert_eq!(cli(&["verdicts", entry.id, "--no-such-option"]).status.code(), Some(2));
 }
 
+/// The full campaign keeps unavailable sensor faults and reports the
+/// individual brake and clock faults. No scenario issues a safety release.
+#[test]
+fn fault_campaign_preserves_refusals_and_baseline() {
+    let run = cli(&["faults", one_belt_axis().id, "--campaign", "--category", "1"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    for marker in [
+        ",reference,",
+        "brake,stuck_open,",
+        "brake,engages_late,",
+        "fieldbus,plc_jitter,",
+        "fieldbus,frame_jitter,",
+        "encoder_freeze,",
+        "error-fault-needs-",
+    ] {
+        assert!(out.contains(marker), "{marker} in {out}");
+    }
+    assert!(out.lines().all(|l| !l.ends_with(",ok")));
+}
+
+#[test]
+fn evidence_keeps_a_failed_check_its_units_and_its_numerical_error_together() {
+    let entry = fewest_bounds();
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("verdict-evidence.toml");
+    let file = path.to_str().unwrap();
+    // The settling error of this moving axis is nonzero. A 1 pm
+    // tolerance has to fail, even if other checks have missing ratings.
+    let run = cli(&["verdicts", entry.id, "--evidence", file, "--set", "ratings.settling_tolerance_m=1e-12"]);
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
+    let report: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+    assert_eq!(report["status"].as_str(), Some("failed"));
+    assert!(report["date"].is_str());
+    assert_eq!(report["empirical_validation"].as_str(), Some("not_evaluated"));
+    assert_eq!(report["scope"].as_str(), Some("nominal"));
+    assert!(report["not_judged"].is_array() && report["unbounded"].is_array());
+    assert_eq!(report["config_sha256"].as_str().unwrap().len(), 64);
+    let rows = report["verdict"].as_array().unwrap();
+    assert_eq!(rows.len(), text(&run.stdout).lines().count() - 1);
+    let v = rows.iter().find(|row| row["check"].as_str() == Some("settling")).unwrap();
+    assert_eq!(v["result"].as_str(), Some("FAIL"));
+    assert_eq!(v["limit"].as_float(), Some(1e-12));
+    assert!(v["value"].as_float().unwrap() > 1e-12);
+    assert!(v["numerical_error"].as_float().unwrap() >= v["sampling_error"].as_float().unwrap());
+    assert!(v["unit"].is_str() && v["limit_source"].is_str());
+    for more in [&["--out", file][..], &["--bands", "--worst"]] {
+        let mut args = vec!["verdicts", entry.id, "--evidence", file];
+        args.extend(more);
+        assert_eq!(cli(&args).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn bundled_evidence_dates_the_manifest_and_compares_the_verdicts() {
+    let dir = own_folder("evidence");
+    let path = dir.join("run");
+    let out = path.to_str().unwrap();
+    let made = cli(&["bundle", out, "verdicts", fewest_bounds().id, "--evidence", "record.toml"]);
+    assert!(matches!(made.status.code(), Some(0 | 1)), "{}", text(&made.stderr));
+    let read = |file: &str| std::fs::read_to_string(path.join(file)).unwrap().parse::<toml::Table>().unwrap();
+    assert!(read("bundle.toml")["date"].is_str());
+    let file = "results/record.toml";
+    let mut record = read(file);
+    assert!(!record.contains_key("date"));
+    let again = cli(&["rerun", out]);
+    assert!(again.status.success() && text(&again.stdout).contains("record.toml,same,0,"), "{}", text(&again.stdout));
+    record.insert("status".into(), "edited".into());
+    std::fs::write(path.join(file), record.to_string()).unwrap();
+    let tampered = cli(&["rerun", out]);
+    assert_eq!(tampered.status.code(), Some(1));
+    assert!(text(&tampered.stdout).contains("record.toml,different,"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn balance_file_reports_both_residuals_and_the_momentum_origin() {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("balance.csv");
+    let run = cli(&["analyze", one_belt_axis().id, "--balance", path.to_str().unwrap()]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = std::fs::read_to_string(path).unwrap();
+    for id in ["total,,J,", "electrical,,J,", "momentum_change,x,N s,", "external_impulse,rz,N m s,"] {
+        assert!(out.contains(id), "{out}");
+    }
+}
+
+/// Ambiguous scope must not silently discard a category or corner.
+#[test]
+fn gear_envelope_refuses_conflicting_requests() {
+    let id = fewest_bounds().id;
+    for args in [
+        vec!["stop", id, "--gear-envelope", "--category", "0"],
+        vec!["stop", id, "--corners", "x,y"],
+        vec!["margins", id, "--corners", "x,y"],
+    ] {
+        assert_eq!(cli(&args).status.code(), Some(2));
+    }
+}
+
+/// The first-order study gives a signed effect for each input and refuses
+/// integer or unknown inputs, or a correlation outside [-1,1].
+#[test]
+fn uncertainty_requires_explicit_continuous_inputs() {
+    let entry = fewest_bounds();
+    let run = cli(&[
+        "uncertainty",
+        entry.id,
+        "--sigma",
+        "drive.velocity_kp_nm_s_rad=0.00001",
+        "--sigma",
+        "drive.kv_1_s=0.01",
+        "--correlation",
+        "drive.velocity_kp_nm_s_rad,drive.kv_1_s=-0.5",
+    ]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    assert!(out.contains("cycle_s,s,") && out.contains(",linearised") && out.contains("margin:"), "{out}");
+    for input in ["sim.substeps=1", "unknown=1", "drive.kv_1_s=-1"] {
+        assert_eq!(cli(&["uncertainty", entry.id, "--sigma", input]).status.code(), Some(2));
+    }
+    assert_eq!(
+        cli(&[
+            "uncertainty",
+            entry.id,
+            "--sigma",
+            "drive.kv_1_s=1",
+            "--sigma",
+            "drive.velocity_kp_nm_s_rad=0.01",
+            "--correlation",
+            "drive.velocity_kp_nm_s_rad,drive.kv_1_s=1.1"
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+}
+
+/// The requested number of substeps overrides the tagged file. Inventory lists individual
+/// coordinates, including a zero, with no silent collapse into the first.
+#[test]
+fn inventory_is_of_the_resolved_inputs() {
+    let entry = fewest_bounds();
+    let run = cli(&["inventory", entry.id, "--set", "sim.substeps=7"]);
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let out = text(&run.stdout);
+    assert!(out.contains("sim.substeps,7,set,") && out.contains("start.pose[0],"), "{out}");
+}
+
+/// The finest fixed mesh must be one of 4, 8, 16, 32 times the specified
+/// two substeps. No unresolved check can pass. Near-zero relative tolerance
+/// is intentionally much finer than the encoder floor.
+#[test]
+fn refinement_target_is_checked_and_reported_for_every_row() {
+    let entry = fewest_bounds();
+    for invalid in ["0", "-1", "1", "NaN"] {
+        assert_eq!(cli(&["numerics", entry.id, "--converge", invalid]).status.code(), Some(2));
+    }
+    let run = cli(&["numerics", entry.id, "--set", "sim.substeps=2", "--converge", "1e-10"]);
+    let out = text(&run.stdout);
+    assert_eq!(run.status.code(), Some(1), "{out} {}", text(&run.stderr));
+    let rows = out.lines().skip(1).map(|l| l.split(',').collect::<Vec<_>>()).collect::<Vec<_>>();
+    assert!(!rows.is_empty() && rows.iter().all(|r| r.len() == 12 && r[9] == "64"), "{out}");
+    assert!(rows.iter().any(|r| r[11] == "unresolved"));
+    assert!(rows.iter().all(|r| r[11] == "within" || r[4] != "ok"));
+}
+
 /// `verdicts --numerics` gives every check its numerical error, `numerics` every figure's too, and a pass by less than
 /// that (half a thousandth, where an encoder's count alone may be worth one) is "undecided": exit code 1. Without it the
 /// error stream says that nobody looked.
@@ -1170,7 +1335,17 @@ fn a_trace_from_run_replays_onto_itself_and_fits_its_own_config() {
         for (k, motor) in summary.iter().enumerate() {
             // Per motor the overlay has measured and simulated torque, speed and following error.
             let largest = |column: usize| rows.iter().map(|r| r[1 + 6 * k + column].abs()).fold(0.0, f64::max);
-            let value = |column: usize| motor[column].parse::<f64>().unwrap();
+            // Mixed machines have two sets of four columns. Only the matching units may have a value.
+            let offset = if motor.len() == 9 {
+                let linear = sim.machine.motor_linear(k);
+                let unused = if linear { 1..5 } else { 5..9 };
+                assert!(motor[unused].iter().all(String::is_empty));
+                if linear { 4 } else { 0 }
+            } else {
+                assert_eq!(motor.len(), 5);
+                0
+            };
+            let value = |column: usize| motor[column + offset].parse::<f64>().unwrap();
             for (rms, peak, measured) in [(value(1), value(2), largest(0)), (value(3), value(4), largest(4))] {
                 assert!(
                     rms < 0.005 * measured && peak < 0.05 * measured,
@@ -2155,7 +2330,7 @@ fn compare(entry: &'static sim_core::MachineEntry) {
         assert_eq!(lines.len(), 1 + found.on.len().min(found.off.len()));
         let (on, off) = (&found.on[100], &found.off[100]);
         let (t, p) = (place(&torque), place(&position));
-        assert_eq!(lines[101], format!("{:.4},{:.9e},{:.9e},{:.9e},{:.9e}", on[0], on[t], off[t], on[p], off[p]));
+        assert_eq!(lines[101], format!("{},{:.9e},{:.9e},{:.9e},{:.9e}", on[0], on[t], off[t], on[p], off[p]));
         let (peak, rms) = found.difference(t);
         let written = std::fs::read_to_string(&differences).unwrap();
         assert_eq!(written.lines().nth(1).unwrap(), format!("{torque},{torque_unit},{peak:.6e},{rms:.6e}"));
@@ -3431,6 +3606,12 @@ fn a_project_goes_from_the_folder_to_the_offer() {
     let none = cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy()]);
     assert_eq!(none.status.code(), Some(2), "no variant is chosen");
     fine(&["project", "status", &folder, "B", "chosen"]);
+    let history = fine(&["project", "history", &folder]);
+    assert!(history.contains(r#"input,"Light, small",B,"#) && history.contains(",3.5,,"), "{history}");
+    assert_eq!(history.lines().filter(|l| l.starts_with("change,")).count(), 3);
+    let reversed = fine(&["project", "history", &folder, "B"]);
+    assert!(reversed.contains(",mass.payload_kg,3.5,"));
+    assert_eq!(cli(&["project", "history", &folder, "unknown"]).status.code(), Some(2));
     cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy(), "--lang", "de"]);
     let offer = std::fs::read_to_string(dir.join("o.html")).unwrap();
     assert!(offer.contains("Angebot") && offer.contains("1FK2104-5AK") && offer.contains("unvollständig"));
@@ -3580,13 +3761,20 @@ fn the_commissioning_commands_do_their_work() {
 
     let plan = cli(&["measure", first, "--plan", &file("runs")]);
     assert!(plan.status.success(), "{}", text(&plan.stderr));
-    // The shorter run alone, for both: how well a match does is tested where it is computed.
+    // A copy of the shorter run cannot serve as its own check.
     let (way, trace, new) = (file("runs/check-tool.csv"), file("check.csv"), file("new.toml"));
     // Driven empty, as the instructions say.
     let heavier = ["--set", "mass.carriage_kg=5", "--set", "effects.payload=false"];
     let ran = cli(&[&["run", first], &heavier[..], &["--trajectory", &way, "--out", &trace]].concat());
     assert!(ran.status.success(), "{}", text(&ran.stderr));
-    let matched = cli(&["measure", first, "--trace", &trace, "--check", &trace, "--write", &new]);
+    let reused = cli(&["measure", first, "--trace", &trace, "--check", &trace, "--write", &new]);
+    assert_eq!(reused.status.code(), Some(2));
+    assert!(!std::path::Path::new(&new).exists());
+    let fit = file("training.csv");
+    let training = file("runs/fit-tool.csv");
+    let ran = cli(&[&["run", first], &heavier[..], &["--trajectory", &training, "--out", &fit]].concat());
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let matched = cli(&["measure", first, "--trace", &fit, "--check", &trace, "--write", &new]);
     assert_judged(&matched);
     let config = sim_core::Config::parse(&std::fs::read_to_string(&new).unwrap()).unwrap();
     assert!((config.f64("mass.carriage_kg").unwrap() - 5.0).abs() < 0.05, "{}", text(&matched.stdout));
@@ -3882,4 +4070,39 @@ fn a_report_holds_full_physics_and_what_it_was_made_with() {
         assert!(page.contains(part), "{part}");
     }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn channel_contract_checks_every_column_before_opening_output() {
+    let dir = std::env::temp_dir().join(format!("sim-channels-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let map = dir.join("signals.toml");
+    let file = map.to_string_lossy();
+    let id = MACHINES[1].id;
+    let run = |flag: &str, every: &str| cli(&["run", id, "--time", "0.003", "--every", every, flag, &file]);
+    let first = run("--channels", "16");
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let mut contract = std::fs::read_to_string(&map).unwrap().parse::<toml::Table>().unwrap();
+    assert_eq!(contract["period_s"].as_float().unwrap(), contract["step_s"].as_float().unwrap() * 16.);
+    let header = contract["signal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            assert_eq!(row["column"].as_integer().unwrap(), i as i64);
+            format!("{}[{}]", row["id"].as_str().unwrap(), row["unit"].as_str().unwrap())
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    assert_eq!(text(&first.stdout).lines().next().unwrap(), header);
+    let same = run("--expect-channels", "16");
+    assert!(same.status.success() && first.stdout == same.stdout);
+    assert_eq!(run("--expect-channels", "8").status.code(), Some(2));
+    contract.get_mut("signal").unwrap().as_array_mut().unwrap()[1]["unit"] = toml::Value::String("invalid".into());
+    std::fs::write(&map, toml::to_string(&contract).unwrap()).unwrap();
+    let bad = run("--expect-channels", "16");
+    assert!(bad.stdout.is_empty() && bad.status.code() == Some(2) && text(&bad.stderr).contains("signal[1]"));
+    std::fs::remove_file(map).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }

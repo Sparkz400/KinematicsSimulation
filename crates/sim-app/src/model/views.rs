@@ -209,10 +209,10 @@ impl Model {
     /// scene and the body around it (`ability::body`). `None` for a machine that has none there. Worked out anew where
     /// the pose has moved by a thousandth (of a metre or a radian).
     pub fn ability(&self, time: Option<f64>, quantity: sim_components::ability::Quantity) -> Option<Arc<Ability>> {
-        let last = self.history.len().checked_sub(1)?;
-        let row = self.history.get(time.map_or(last, |t| self.history.first_at(t).min(last)))?;
+        let time = time.unwrap_or(self.history.back()?[0]);
         let at = |id: &str| self.session.signals.iter().position(|s| s.id == format!("axis.{id}.position"));
-        let pose: Vec<f64> = self.session.axes.iter().map(|a| Some(row[at(a.id)?])).collect::<Option<_>>()?;
+        let pose: Vec<f64> =
+            self.session.axes.iter().map(|a| self.history.value_at(time, at(a.id)?)).collect::<Option<_>>()?;
         let drives = self.drives()?;
         {
             let cache = self.cache();
@@ -626,9 +626,8 @@ impl Model {
     /// (`insight::band_runs`); the answer comes with `poll`.
     pub fn trace_bands(&mut self) {
         let (entry, config) = (self.entry, self.config.clone());
-        self.insight.band_job = Some(Job::spawn(move |progress| {
-            let runs =
-                crate::insight::band_runs(entry, &config, progress).map_err(|e| (e.key(), e.detail().to_string()));
+        self.insight.band_job = Some(Job::spawn(move |_| {
+            let runs = crate::insight::band_runs(entry, &config).map_err(|e| (e.key(), e.detail().to_string()));
             runs.map(|runs| (config, runs))
         }));
     }
@@ -670,7 +669,7 @@ impl Model {
     }
 
     /// Per motor the operating points of the bounds runs (speed in the unit chosen, torque), for the cloud on the
-    /// torque-speed view, at most about `most` per motor (every n-th, thinned before they are scaled); empty before the
+    /// torque-speed view, at most `most` per motor (thinned before they are scaled); empty before the
     /// bounds were run.
     pub fn band_points(&self, most: usize) -> Vec<Vec<[f64; 2]>> {
         let Some((_, runs)) = &self.insight.band_runs else { return Vec::new() };
@@ -679,8 +678,11 @@ impl Model {
             .enumerate()
             .map(|(k, points)| {
                 let rpm = self.motor_speed_scale(k);
-                let every = points.len().div_ceil(most).max(1);
-                points.iter().step_by(every).map(|[w, t]| [w * rpm, *t]).collect()
+                let mut scaled = sim_components::charts::scatter(points, most);
+                for p in &mut scaled {
+                    p[0] *= rpm;
+                }
+                scaled
             })
             .collect()
     }

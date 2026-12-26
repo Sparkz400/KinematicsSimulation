@@ -274,7 +274,7 @@ impl Mechanism for Slide {
                 parts.push(Part::new("rack", shape, at, [0.4, 0.4, 0.42]));
                 let wheel = Shape::Cylinder { radius, length: 0.025 };
                 let centre = [x, y, z + radius];
-                parts.push(Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6]).turned(-turn));
+                parts.push(Part::new("pinion-gear", wheel, centre, [0.55, 0.55, 0.6]).pinion(r.teeth).turned(-turn));
                 let at = [x, y + 0.013, z + radius];
                 draw::motor(&mut parts, unit, &draw::UPRIGHT, at);
                 let plug = unit.plug(&draw::UPRIGHT, at);

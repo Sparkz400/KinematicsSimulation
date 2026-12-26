@@ -17,7 +17,10 @@ pub struct CadWork {
     /// When it was read: another reading of the same file is drawn anew.
     pub read: std::time::Instant,
     pub model: step::Model,
+    pub matches: cad_machine::mates::Matches,
     pub plan: Plan,
+    /// Explicit choice before replacing a plan when a file changes.
+    pub replacement: Option<Box<CadWork>>,
     /// How far each joint is moved in the view, to see whether it turns the right things the right way.
     pub at: Vec<f64>,
     /// The solid and the face of it clicked last.
@@ -33,11 +36,13 @@ pub enum CadAction {
     /// The view shows the file, or the machine again.
     Show(bool),
     Close,
+    Replace(bool),
     /// The plan as the tab now has it.
     Plan(Plan),
     Move(Vec<f64>),
     /// The face picked becomes a joint, the next one out from the base.
     AddJoint,
+    Inspect(usize, usize),
     RemoveJoint(usize),
     /// The middle of the face picked is the tool's point.
     Tool,
@@ -58,8 +63,10 @@ pub fn read(file: &str) -> Result<CadWork, Message> {
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| (e.key, e.detail))?;
     let mut work = CadWork {
         read: std::time::Instant::now(),
+        matches: cad_machine::mates::find(&model, step::TOLERANCE_M),
         model,
         plan: Plan { up: 2, ..Plan::default() },
+        replacement: None,
         at: Vec::new(),
         picked: None,
         stand_in: Scene::default(),
@@ -71,10 +78,14 @@ pub fn read(file: &str) -> Result<CadWork, Message> {
 impl CadWork {
     /// Reading the same solids again keeps what was already picked from them.
     pub fn keep(&mut self, old: CadWork) {
-        let names = |m: &step::Model| m.solids.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
-        if names(&self.model) == names(&old.model) {
+        // Repeated part names can belong to distinct instances. Do not
+        // silently transfer joint origins across a geometry revision.
+        if self.model.solids == old.model.solids {
             (self.plan, self.at) = (old.plan, old.at);
             self.frame();
+        } else if old.plan != (Plan { up: 2, ..Plan::default() }) {
+            let next = std::mem::replace(self, old);
+            self.replacement = Some(Box::new(next));
         }
     }
 
@@ -161,6 +172,20 @@ impl Model {
                 }
             }
             CadAction::Move(at) => work.at = at,
+            CadAction::Replace(accept) => {
+                if let Some(next) = work.replacement.take()
+                    && accept
+                {
+                    *work = *next;
+                }
+            }
+            CadAction::Inspect(s, f) => {
+                if work.model.solids.get(s).and_then(|b| b.faces.get(f)).is_some() {
+                    work.picked = Some((s, f));
+                    self.views.cad_shown = true;
+                    self.views.line_shown = false;
+                }
+            }
             CadAction::AddJoint => {
                 let Some(joint) = work.picked_joint() else {
                     return self.messages.push(("ui-cad-no-axis", String::new()));

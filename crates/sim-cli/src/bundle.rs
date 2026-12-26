@@ -11,12 +11,16 @@ use toml::Value;
 
 /// The options of a command that name a file or folder it writes, beside `--out`, `--write` and `--report`.
 const WRITES: &[(&str, &[&str])] = &[
-    ("analyze", &["--points", "--breakdown", "--budget"]),
+    ("analyze", &["--points", "--breakdown", "--budget", "--balance"]),
     ("compare", &["--differences"]),
     ("identify", &["--overlay"]),
     ("learn", &["--table"]),
     ("measure", &["--plan"]),
     ("optimise", &["--pareto"]),
+    ("run", &["--channels"]),
+    ("verdicts", &["--evidence"]),
+    ("search", &["--alternatives"]),
+    ("why", &["--responses"]),
 ];
 /// Commands that would write outside the bundle or run another one.
 const NOT_BUNDLED: [&str; 4] = ["bundle", "rerun", "upgrade", "project"];

@@ -3,10 +3,12 @@
 //! which needs none.
 
 use crate::model::Message;
+use bevy::math::Vec4;
 use sim_components::analysis::{Progress, threads};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::sync_channel;
 
@@ -41,32 +43,62 @@ impl Timing {
 pub struct Exposure {
     size: [u32; 2],
     /// Per pixel red, green and blue as they cover it, and how much of it is covered.
-    sum: Vec<[f32; 4]>,
+    sum: Vec<Vec4>,
     pub taken: usize,
 }
 
 impl Exposure {
     pub fn new(size: [u32; 2]) -> Self {
-        Self { size, sum: vec![[0.0; 4]; size[0] as usize * size[1] as usize], taken: 0 }
+        Self { size, sum: Vec::new(), taken: 0 }
     }
 
     pub fn size(&self) -> [u32; 2] {
         self.size
     }
 
+    /// A single opaque sample is already encoded. Reuse its allocation
+    /// and discard GPU row padding in place. At 4K this avoids the 126.6
+    /// MiB float accumulator and a second 31.6 MiB image.
+    pub fn capture(&mut self, mut pixels: Vec<u8>, samples: usize, clear: bool) -> Option<Vec<u8>> {
+        if samples == 1 && !clear {
+            let (width, height) = (4 * self.size[0] as usize, self.size[1] as usize);
+            let stride = pixels.len() / height;
+            assert!(stride >= width && stride * height == pixels.len());
+            if width != stride {
+                for y in 1..height {
+                    pixels.copy_within(y * stride..y * stride + width, y * width);
+                }
+                pixels.truncate(width * height);
+            }
+            for p in pixels.as_chunks_mut::<4>().0 {
+                p[3] = 255;
+            }
+            return Some(pixels);
+        }
+        self.add(&pixels);
+        (self.taken == samples).then(|| self.develop(clear))
+    }
+
     /// A picture as the graphics card gives it: 8 bits for each of red, green, blue and alpha, its rows padded to equal
     /// lengths.
     pub fn add(&mut self, pixels: &[u8]) {
-        let linear: [f32; 256] = std::array::from_fn(|v| to_linear(v as f32 / 255.0));
+        static LINEAR: OnceLock<[f32; 256]> = OnceLock::new();
+        let linear = LINEAR.get_or_init(|| std::array::from_fn(|v| to_linear(v as f32 / 255.0)));
         let (width, height) = (self.size[0] as usize, self.size[1] as usize);
         let row = pixels.len() / height;
+        assert!(row >= 4 * width && row * height == pixels.len());
+        self.sum.resize(width * height, Vec4::ZERO);
+        let first = self.taken == 0;
         in_bands(&mut self.sum, width, |y, band| {
             for (sums, from) in band.chunks_mut(width).zip(pixels[y * row..].chunks(row)) {
                 for (sum, p) in sums.iter_mut().zip(from.as_chunks::<4>().0) {
-                    sum[0] += linear[p[0] as usize];
-                    sum[1] += linear[p[1] as usize];
-                    sum[2] += linear[p[2] as usize];
-                    sum[3] += f32::from(p[3]) / 255.0;
+                    let sample = Vec4::new(
+                        linear[p[0] as usize],
+                        linear[p[1] as usize],
+                        linear[p[2] as usize],
+                        f32::from(p[3]) / 255.,
+                    );
+                    *sum = if first { sample } else { *sum + sample };
                 }
             }
         });
@@ -78,7 +110,12 @@ impl Exposure {
     pub fn develop(&mut self, clear: bool) -> Vec<u8> {
         // Finer than the darkest step of 8 bits.
         const FINE: usize = 1 << 14;
-        let scale: Vec<u8> = (0..=FINE).map(|i| (from_linear(i as f32 / FINE as f32) * 255.0).round() as u8).collect();
+        static SCALE: OnceLock<Vec<u8>> = OnceLock::new();
+        let scale = SCALE
+            .get_or_init(|| (0..=FINE).map(|i| (from_linear(i as f32 / FINE as f32) * 255.0).round() as u8).collect());
+        if self.taken == 0 {
+            return [0, 0, 0, if clear { 0 } else { 255 }].repeat(self.size[0] as usize * self.size[1] as usize);
+        }
         let whole = 1.0 / self.taken.max(1) as f32;
         let width = self.size[0] as usize;
         let mut out = vec![[0u8; 4]; self.sum.len()];
@@ -91,7 +128,7 @@ impl Exposure {
                 *out = [color(0), color(1), color(2), (covered.min(1.0) * 255.0).round() as u8];
             }
         });
-        self.sum.fill([0.0; 4]);
+        // The first sample of the next frame overwrites every channel.
         self.taken = 0;
         out.into_flattened()
     }
@@ -121,9 +158,8 @@ pub fn shoot(
         });
         let mut writes = true;
         let mut take = |pixels: Vec<u8>| {
-            exposure.add(&pixels);
-            if exposure.taken == timing.samples {
-                writes &= developed.send(exposure.develop(clear)).is_ok();
+            if let Some(frame) = exposure.capture(pixels, timing.samples, clear) {
+                writes &= developed.send(frame).is_ok();
                 progress.done.fetch_add(1, Relaxed);
             }
             writes
@@ -156,13 +192,7 @@ pub fn from_linear(v: f32) -> f32 {
 
 /// `work` on bands of rows of a picture at once, each with the number of its first row.
 pub fn in_bands<T: Send>(picture: &mut [T], width: usize, work: impl Fn(usize, &mut [T]) + Sync) {
-    let rows = (picture.len() / width.max(1)).div_ceil(threads().max(1)).max(1);
-    std::thread::scope(|scope| {
-        for (k, band) in picture.chunks_mut(rows * width).enumerate() {
-            let work = &work;
-            scope.spawn(move || work(k * rows, band));
-        }
-    });
+    sim_components::analysis::in_rows(picture, width, work);
 }
 
 /// Saves a picture `size` wide and high of 8 bits each of red, green, blue and alpha as a PNG file, whole or not at all.
@@ -362,6 +392,26 @@ mod tests {
         assert!((timing.time(5, 0) - timing.time(4, 7) - step).abs() < 1e-12);
         let half = Timing { open: 0.5, ..timing };
         assert!((half.time(1, 0) - half.time(0, 7) - 4.5 * step).abs() < 1e-12, "shut for half of it");
+    }
+
+    #[test]
+    fn one_sample_reuses_the_readback_and_preserves_every_srgb_level() {
+        let mut film = Exposure::new([16, 16]);
+        let mut raw = Vec::new();
+        for y in 0..16 {
+            for x in 0..16 {
+                let k = y * 16 + x;
+                raw.extend([k, 255 - k, k, 91]);
+            }
+            raw.extend([88; 16]);
+        }
+        let mut reference = Exposure::new([16, 16]);
+        reference.add(&raw);
+        let address = raw.as_ptr();
+        let direct = film.capture(raw, 1, false).unwrap();
+        assert_eq!(direct.as_ptr(), address);
+        assert!(film.sum.is_empty());
+        assert_eq!(direct, reference.develop(false));
     }
 
     /// A white bar that crosses a black pixel for a quarter of the time leaves a quarter of white's light, which the screen

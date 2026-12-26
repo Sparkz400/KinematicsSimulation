@@ -45,6 +45,29 @@ pub fn see(
 }
 
 impl Seen {
+    /// The nearest visible point sets the roundness for the entire sweep.
+    /// For an inscribed n-gon the maximum silhouette error is r(1-cos(pi/n)).
+    /// Limit that error to 0.2 px up to the close-up cap. Use a fine mesh
+    /// in an export, where the view's size says nothing about the output.
+    pub fn sides(&self, points: &[Vec3], radius: f32) -> usize {
+        if self.pixel <= 0.0 {
+            return 48;
+        }
+        let depth = if self.parallel {
+            1.0
+        } else {
+            points.iter().map(|&p| (p - self.eye).dot(self.ahead)).fold(f32::INFINITY, f32::min)
+        };
+        let pixel = depth * self.pixel;
+        // Upper bounds rounded outwards for 8, 14 and 24 sides.
+        for (sides, error) in [(8, 0.07613), (14, 0.02508), (24, 0.00856)] {
+            if radius * error <= 0.2 * pixel {
+                return sides;
+            }
+        }
+        48
+    }
+
     /// The least width of a line at `at`, m.
     fn least(&self, at: Vec3) -> f32 {
         let pixel = self.pixel * if self.parallel { 1.0 } else { (at - self.eye).dot(self.ahead).max(0.0) };
@@ -63,7 +86,14 @@ impl Seen {
             return (Vec3::ONE, 1.0);
         }
         // What is wide one way (a strip, a sheet) is not fainter for it: it is seen from that side too.
-        (size.map(|s| if s > 0.0 { (least / s).max(1.0) } else { 1.0 }), (middle / least).min(1.0))
+        // Ease the change over four pixels of projected length. Crossing
+        // the cut-off used to make a thin short segment pop in all at once.
+        let t = ((long / least - LONG) / 4.0).clamp(0.0, 1.0);
+        let width = t * t * (3.0 - 2.0 * t) * least;
+        if width == 0.0 {
+            return (Vec3::ONE, 1.0);
+        }
+        (size.map(|s| if s > 0.0 { (width / s).max(1.0) } else { 1.0 }), (middle / width).min(1.0))
     }
 
     /// The radius a round line through `at` is drawn with, and how much of it is to be seen.
@@ -76,6 +106,19 @@ impl Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_detail_uses_the_near_end_and_caps_macro_views() {
+        let seen = Seen { eye: Vec3::ZERO, ahead: Vec3::Z, pixel: 0.001, parallel: false };
+        // At 2 m a 4 mm radius covers 2 px. Even the octagon is
+        // within 2(1-cos(22.5°))=0.1523 px. At 1 m it needs 14 sides.
+        let points = [Vec3::Z * 2., Vec3::Z];
+        assert_eq!(seen.sides(&points[..1], 0.004), 8);
+        assert_eq!(seen.sides(&points, 0.004), 14);
+        assert_eq!(seen.sides(&points, 0.018), 24);
+        assert_eq!(seen.sides(&points, 0.05), 48);
+        assert_eq!(Seen::default().sides(&points, 0.004), 48);
+    }
 
     /// From 20 m, looked at under 45 degrees on 1000 pixels, a pixel is 2 * 20 * tan 22.5 degrees / 1000 = 16.57 mm, told apart
     /// as 1.1^-43 = 16.60 mm, 1.5 of them 24.90 mm. A beam of 45 x 70 mm stays as it is; a rod of 10 mm is drawn 2.490 times as

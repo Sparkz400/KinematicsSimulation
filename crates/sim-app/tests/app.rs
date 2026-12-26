@@ -2818,6 +2818,7 @@ fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
     weak.iter().for_each(|(path, value)| model.set_param(path, toml::Value::Float(*value)));
     model.run_analysis(Analysis::Cycle);
     wait_for_jobs(&mut model);
+    assert!(model.runs.is_empty(), "{}: interrupted cycle was archived", entry.id);
     assert_eq!(
         model.messages.iter().filter(|m| m.0 == "ui-analysis-tripped").count(),
         1,
@@ -5240,6 +5241,24 @@ fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_l
     assert!(model.workspace_slice(41).is_some());
 }
 
+#[test]
+fn operating_points_keep_single_sample_extremes_on_both_axes() {
+    let mut model = Model::new(MACHINES[0], "en");
+    let mut points = vec![[0.0, 0.0]; 8000];
+    points[1] = [3.0, 99.0];
+    points[3] = [-87.0, 4.0];
+    points[5] = [71.0, 5.0];
+    points[7] = [1.0, -93.0];
+    let runs = sim_app::insight::BandRuns { runs: 1, traces: vec![], points: vec![points] };
+    model.insight.band_runs = Some((model.config.clone(), runs));
+    let all = model.band_points(usize::MAX);
+    let thin = model.band_points(4000);
+    assert!(thin[0].len() <= 4000);
+    for i in [1, 3, 5, 7] {
+        assert!(thin[0].contains(&all[0][i]), "lost {:?}", all[0][i]);
+    }
+}
+
 /// The bands over the cycle's traces on the machine with the fewest bounds, all but one of its bounds closed to the
 /// config's own value, so that two runs are left (the kept bound at its low and at its high value): at each millisecond
 /// the band is the lower and the higher of the two runs' traces, recorded here by hand as the analysis records a cycle,
@@ -5296,11 +5315,21 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     assert_eq!(plots.len(), runs.traces.len());
     let (_, _, stretches) = plots.iter().find(|(title, ..)| title.contains("Torque")).unwrap();
     assert!(stretches.len() <= sim_app::model::BAND_BUCKETS && stretches.iter().all(|s| s[2] <= s[3]));
-    // Thinned before scaling: every n-th point of the whole cloud, n = ceil(len / 100).
+    // The sample drawn still contains paired speed and torque at the extremes of both runs.
     let (all, thin) = (model.band_points(usize::MAX), model.band_points(100));
     assert!(all[0].len() > 100 && thin[0].len() <= 100);
-    let every = all[0].len().div_ceil(100);
-    assert!(thin[0].iter().enumerate().all(|(i, p)| *p == all[0][i * every]));
+    assert!(thin[0].iter().all(|p| all[0].contains(p)));
+    let speed = signals.iter().position(|s| s.id == torque.signal.id.replace(".torque", ".speed")).unwrap();
+    for run in [&low_run, &high_run] {
+        for column in [speed, i] {
+            for sign in [-1.0, 1.0] {
+                let peak = run.iter().map(|r| r[column] * sign).fold(f64::NEG_INFINITY, f64::max);
+                assert!(run.iter().any(
+                    |r| r[column] * sign == peak && all[0].contains(&[r[speed] * model.motor_speed_scale(0), r[i]])
+                ));
+            }
+        }
+    }
 }
 
 /// A kept run without setpoint signals has only the drives' following error as its tool error: the comparison table
@@ -5587,4 +5616,60 @@ fn every_change_of_the_run_store_changes_its_version() {
     changed(&store, "remove");
     store.clear();
     changed(&store, "clear");
+}
+
+/// A 2 s braking cycle returns 12 J at the shaft. With 2 J of winding
+/// loss the grid receives 10 J. A 0 J net cycle has no percentage scale.
+#[test]
+fn braking_energy_does_not_draw_a_negative_bar_or_divide_by_zero() {
+    let mut model = Model::new(MACHINES[1], "en");
+    model.set_paused(true);
+    model.run_analysis(Analysis::Cycle);
+    wait_for_analysis(&mut model);
+    let load = &mut model.cycle_report.as_mut().unwrap().0;
+    load.duration = 2.;
+    let budget = load.budget.as_mut().unwrap();
+    budget.supply = -10.;
+    budget.shaft_work = -12.;
+    let row = |id: &str, energy| sim_components::analysis::BudgetRow {
+        id: id.to_string(),
+        owner_key: "budget-supply".into(),
+        quantity_key: "budget-unaccounted".into(),
+        energy,
+    };
+    budget.rows = vec![row("copper.A", 2.), row("energy.load", -12.)];
+    let [first, second, third] = model.budget_flows().unwrap();
+    let sum = |c: &[(String, f64)]| c.iter().map(|(_, e)| e).sum::<f64>();
+    assert!(first.iter().chain(&second).chain(&third).all(|(_, e)| *e >= 0.));
+    assert_eq!([sum(&first), sum(&second), sum(&third)], [12., 12., 0.]);
+    model.cycle_report.as_mut().unwrap().0.budget.as_mut().unwrap().supply = 0.;
+    assert_eq!(model.budget_table().unwrap()[1][2], "–");
+}
+
+/// Compare the app's delivered samples to the integration clock behind
+/// run --every. No UI pacing or wall time enters the comparison.
+#[test]
+fn app_channel_contract_matches_the_base_clock_on_every_machine() {
+    for &entry in MACHINES {
+        let cfg = entry.config();
+        let mut runner = Runner::new(entry, &cfg).unwrap();
+        let mut model = sim_components::Sim::new(entry, &cfg).unwrap();
+        let stride = (1e-3 / model.dt).round().max(1.0) as u64;
+        let signals = runner.sim.signal_infos();
+        assert_eq!(signals, model.signal_infos());
+        let contract = sim_components::provenance::channels(entry, &cfg, &signals, runner.sim.dt, stride).unwrap();
+        let mut events = Vec::new();
+        runner.advance(4.0 * contract["period_s"].as_float().unwrap(), &mut events);
+        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None });
+        let mut row = Vec::new();
+        for _ in 0..4 {
+            for _ in 0..stride {
+                model.step();
+            }
+            model.sample(&mut row);
+            assert_eq!(row.len(), signals.len());
+            assert_eq!(samples.next(), Some(&row), "{}", entry.id);
+        }
+        assert!(samples.next().is_none());
+    }
 }

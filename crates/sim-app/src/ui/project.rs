@@ -59,7 +59,7 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
         };
         let checks = |i: usize| match &opened.checked[i].facts {
             Err(_) => tr("ui-project-not-run"),
-            Ok(facts) => tr(if facts.passed() { "project-met" } else { "project-not-met" }),
+            Ok(facts) => tr(met_key(facts.judgement())),
         };
         let mut rows = vec![
             row(String::new(), &|i| project.variants[i].name.clone()),
@@ -100,6 +100,17 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             for (v, c) in project.variants.iter().zip(&opened.checked) {
                 match &c.facts {
                     Err(e) => drop(ui.colored_label(ink(over_limit()), tr("ui-project-not-run")).on_hover_text(e)),
+                    Ok(facts) if facts.judgement().is_none() => {
+                        let texts = sim_machines::translations(model.lang, v.entry);
+                        let why = facts
+                            .not_judged
+                            .iter()
+                            .filter(|n| n.is_gap())
+                            .map(|n| format!("{} · {}", n.check, n.text(&texts)))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ui.colored_label(ink(noted()), tr("project-open")).on_hover_text(why);
+                    }
                     Ok(facts) if facts.passed() => drop(ui.colored_label(ink(passing()), tr("project-met"))),
                     Ok(facts) => {
                         let tr = sim_machines::translations(model.lang, v.entry);
@@ -145,10 +156,34 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
             ui.end_row();
         });
     });
+    if project.variants.len() > 1 {
+        let base = &project.variants[0].name;
+        egui::CollapsingHeader::new(format!("{} · {base}", tr("ui-project-differences"))).show(ui, |ui| match &opened
+            .differences
+        {
+            Ok(all) => {
+                for (v, diffs) in project.variants.iter().zip(all).skip(1) {
+                    ui.collapsing(format!("{} → {} ({})", base, v.name, diffs.len()), |ui| {
+                        for d in diffs {
+                            ui.monospace(format!(
+                                "{}   {} → {}",
+                                d.key,
+                                d.before.as_deref().unwrap_or("∅"),
+                                d.after.as_deref().unwrap_or("∅")
+                            ));
+                        }
+                    });
+                }
+            }
+            Err(e) => {
+                ui.colored_label(ink(noted()), e);
+            }
+        });
+    }
     if !project.changes.is_empty() {
         ui.add_space(6.0);
         ui.strong(tr("ui-project-changes"));
-        for change in project.changes.iter().rev().take(20) {
+        for change in project.changes.iter().rev() {
             ui.add(Label::new(format!("{}  {}", change.date, change.text)).wrap());
         }
     }

@@ -143,7 +143,8 @@ impl Arm {
             let radius = self.racks[k].as_ref().map_or(0.03, |(r, ..)| r.radius());
             let tooth = -side.signum() * full[0] / radius;
             let wheel = Part::new("pinion-gear", Shape::Cylinder { radius, length: 0.03 }, [0.0; 3], [0.55, 0.55, 0.6]);
-            out.push(wheel.facing(draw::facing([0.0, 0.0, 1.0], [1.0, 0.0, 0.0])).turned(tooth));
+            let teeth = self.racks[k].as_ref().map_or(0.0, |(r, ..)| r.teeth);
+            out.push(wheel.pinion(teeth).facing(draw::facing([0.0, 0.0, 1.0], [1.0, 0.0, 0.0])).turned(tooth));
             out.last_mut().unwrap().pos = add(place, [0.0, 0.0, -0.045]);
             draw::motor(out, m, &rot, place);
             m.plug(&rot, place)

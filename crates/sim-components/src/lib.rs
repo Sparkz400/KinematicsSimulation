@@ -97,6 +97,7 @@ pub mod stepper;
 mod stepper_foc;
 pub mod stop;
 pub mod strength;
+pub mod study;
 pub mod switches;
 pub mod synthesis;
 pub mod task;
@@ -104,6 +105,7 @@ pub mod tolerances;
 pub mod trace;
 pub mod transmission;
 pub mod tune;
+pub mod uncertainty;
 pub mod wear;
 pub mod why;
 

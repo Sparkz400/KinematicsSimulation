@@ -140,6 +140,9 @@ pub fn columns(text: &str, names: &[String]) -> Result<Vec<Vec<f64>>, TraceError
 
 /// Refuses times that do not rise, naming the first data row (1 = the row under the header) that does not.
 pub fn rising(time: &[f64]) -> Result<(), TraceError> {
+    if let Some(i) = time.iter().position(|t| !t.is_finite()) {
+        return Err(TraceError { key: "error-import-time", detail: format!("row {}: {} s", i + 1, time[i]) });
+    }
     match time.windows(2).position(|p| !(p[1] > p[0])) {
         Some(i) => Err(TraceError {
             key: "error-import-time",
@@ -150,6 +153,19 @@ pub fn rising(time: &[f64]) -> Result<(), TraceError> {
 }
 
 impl Trace {
+    /// Public callers can construct a trace without going through the CSV reader.
+    pub(crate) fn validate(&self, motors: usize) -> Result<(), TraceError> {
+        rising(&self.time)?;
+        let fits = |v: &Vec<f64>| v.len() == self.time.len() && v.iter().all(|x| x.is_finite());
+        if self.motors.len() != motors
+            || self.motors.iter().any(|m| ![&m.setpoint, &m.angle, &m.speed, &m.torque].into_iter().all(fits))
+            || self.tool_rates.iter().flatten().any(|v| !v.is_empty() && !fits(v))
+        {
+            return Err(TraceError { key: "error-trace-shape", detail: String::new() });
+        }
+        Ok(())
+    }
+
     /// Reads a trace whose columns are named like the simulator's signals: `time` and per motor
     /// `motor.<id>.angle_setpoint`, `.angle`, `.speed` and `.torque`. So a file written by a run is a trace.
     pub fn parse(text: &str, motors: &[MotorInfo]) -> Result<Self, TraceError> {
@@ -270,6 +286,7 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
         return Err(TraceError { key: "error-trace-short", detail: String::new() });
     }
     let machine = (entry.build)(&crate::catalog::resolve(entry, &cfg)?)?;
+    trace.validate(machine.motors().len())?;
     let pose_of = |angles: &[f64]| {
         let mut pose = vec![0.0; machine.axes().len()];
         machine.forward(angles, &mut pose);
@@ -338,7 +355,8 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
     // commanded at once and row 0 is the machine at rest.
     let offset = if run_up == 0 { 0.0 } else { span + step };
     // The rate columns are the controller's: behind a fieldbus's delay the drives' positions come later.
-    let rated = !delayed && trace.tool_rates.len() == from.len() && trace.tool_rates.iter().all(|r| r[0].len() == rows);
+    let rated =
+        !delayed && trace.tool_rates.len() == from.len() && trace.tool_rates.iter().flatten().all(|v| v.len() == rows);
     // A run's own file played from its start meets the held rows at its own ticks only, with their rates: as it is.
     let kept = |i: &usize| i % cycle == phase || (run_up == 0 && (rated || *i == 1));
     points.extend((1..rows).filter(kept).map(|i| {
@@ -443,19 +461,87 @@ fn fornberg(z: f64, x: &[f64]) -> Vec<[f64; 3]> {
     c
 }
 
-/// Per motor how far a replay is from its trace: RMS and peak of the difference of the torques, then of the
-/// following errors.
-pub fn differences(measured: &Trace, simulated: &Trace) -> Vec<[f64; 4]> {
-    let apart = |(m, s): (&MotorTrace, &MotorTrace)| {
-        let (torque, error) =
-            (difference(&m.torque, &s.torque), difference(&m.following_error(), &s.following_error()));
-        [torque.0, torque.1, error.0, error.1]
-    };
-    measured.motors.iter().zip(&simulated.motors).map(apart).collect()
+/// A timestamp in the first recording and its enclosing samples in the second.
+#[derive(Clone, Copy, Debug)]
+pub struct TimeMatch {
+    pub row: usize,
+    left: usize,
+    right: usize,
+    weight: f64,
 }
 
-/// Measured and simulated torque, speed and following error side by side, per motor named in `ids`, one line
-/// per row of the trace, as CSV with a header.
+impl TimeMatch {
+    pub fn value(self, at: impl Fn(usize) -> f64) -> f64 {
+        let a = at(self.left);
+        if self.left == self.right { a } else { a + self.weight * (at(self.right) - a) }
+    }
+}
+
+/// Linear interpolation on the first clock, strictly within the intersection.
+/// Validate both clocks before emitting the first pair. Never use a
+/// neighbouring sample for an exact match (that neighbour may be missing).
+pub fn time_matches(
+    a: impl Iterator<Item = f64> + Clone,
+    b: impl Iterator<Item = f64> + Clone,
+) -> impl Iterator<Item = TimeMatch> {
+    fn valid(mut clock: impl Iterator<Item = f64>) -> bool {
+        let mut previous = f64::NEG_INFINITY;
+        clock.all(|t| {
+            let ok = t.is_finite() && t > previous;
+            previous = t;
+            ok
+        })
+    }
+    let valid = valid(a.clone()) && valid(b.clone());
+    let a = a.take(if valid { usize::MAX } else { 0 });
+    let mut b = b.enumerate().peekable();
+    let mut previous = None;
+    a.enumerate().filter_map(move |(row, t)| {
+        while b.peek().is_some_and(|&(_, time)| time < t) {
+            previous = b.next();
+        }
+        let &(right, end) = b.peek()?;
+        if end == t {
+            return Some(TimeMatch { row, left: right, right, weight: 0.0 });
+        }
+        let (left, start) = previous?;
+        (start < t && t < end).then(|| TimeMatch { row, left, right, weight: (t - start) / (end - start) })
+    })
+}
+
+fn sample(column: &[f64], i: usize) -> f64 {
+    column.get(i).copied().unwrap_or(f64::NAN)
+}
+
+/// Column names and tolerance keys in the coordinates of the actual motor.
+pub fn residual_names(linear: bool) -> [&'static str; 4] {
+    if linear {
+        ["force_rms_n", "force_peak_n", "following_error_rms_m", "following_error_peak_m"]
+    } else {
+        ["torque_rms_nm", "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad"]
+    }
+}
+
+/// Per motor the torque and following error residuals (RMS and absolute peak)
+/// at the measured timestamps covered by the replay.
+pub fn differences(measured: &Trace, simulated: &Trace) -> Vec<[f64; 4]> {
+    let apart = |a: &[f64], b: &[f64]| {
+        let matches = time_matches(measured.time.iter().copied(), simulated.time.iter().copied());
+        residual_stats(matches.map(|m| sample(a, m.row) - m.value(|i| sample(b, i))))
+    };
+    measured
+        .motors
+        .iter()
+        .zip(&simulated.motors)
+        .map(|(m, s)| {
+            let torque = apart(&m.torque, &s.torque);
+            let error = apart(&m.following_error(), &s.following_error());
+            [torque.0, torque.1, error.0, error.1]
+        })
+        .collect()
+}
+
+/// Measured and simulated torque, speed and following error side by side over the common time range.
 pub fn overlay_csv(ids: &[&str], measured: &Trace, simulated: &Trace) -> String {
     let names = ["torque", "speed", "following_error"];
     let header: Vec<String> =
@@ -463,11 +549,14 @@ pub fn overlay_csv(ids: &[&str], measured: &Trace, simulated: &Trace) -> String 
     let mut out = format!("time,{}\n", header.join(","));
     let pairs = || measured.motors.iter().zip(&simulated.motors);
     let errors: Vec<(Vec<f64>, Vec<f64>)> = pairs().map(|(m, s)| (m.following_error(), s.following_error())).collect();
-    for (row, time) in measured.time.iter().enumerate() {
+    for at in time_matches(measured.time.iter().copied(), simulated.time.iter().copied()) {
+        let time = measured.time[at.row];
         let values: Vec<String> = pairs()
             .zip(&errors)
             .flat_map(|((m, s), (m_error, s_error))| {
-                [m.torque[row], s.torque[row], m.speed[row], s.speed[row], m_error[row], s_error[row]]
+                [(&m.torque, &s.torque), (&m.speed, &s.speed), (m_error, s_error)]
+                    .into_iter()
+                    .flat_map(move |(a, b)| [sample(a, at.row), at.value(|i| sample(b, i))])
             })
             .map(|v| format!("{v:.9e}"))
             .collect();
@@ -476,15 +565,77 @@ pub fn overlay_csv(ids: &[&str], measured: &Trace, simulated: &Trace) -> String 
     out
 }
 
-/// RMS and peak of the difference between two columns.
+/// RMS and peak over the common prefix of two time-aligned columns.
 pub fn difference(a: &[f64], b: &[f64]) -> (f64, f64) {
-    let squares: f64 = a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum();
-    ((squares / a.len().max(1) as f64).sqrt(), a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max))
+    residual_stats(a.iter().zip(b).map(|(a, b)| a - b))
+}
+
+/// No overlap or an invalid residual gives two NaNs, since neither statistic can establish agreement.
+pub(crate) fn residual_stats(errors: impl Iterator<Item = f64>) -> (f64, f64) {
+    let (mut squares, mut peak, mut count) = (0.0, 0.0_f64, 0usize);
+    for error in errors {
+        if !error.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
+        squares += error * error;
+        peak = peak.max(error.abs());
+        count += 1;
+    }
+    if count == 0 {
+        return (f64::NAN, f64::NAN);
+    }
+    ((squares / count as f64).sqrt(), peak)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_clock_invalidates_the_entire_comparison() {
+        for bad in [[0., 0.], [1., 0.], [0., f64::INFINITY], [0., f64::NAN]] {
+            let good = [0., 1.];
+            assert_eq!(super::time_matches(good.into_iter(), bad.into_iter()).count(), 0);
+            assert_eq!(super::time_matches(bad.into_iter(), good.into_iter()).count(), 0);
+        }
+    }
+
+    #[test]
+    fn shifted_trace_and_export_share_only_the_two_interpolated_samples() {
+        let trace = |time: Vec<f64>, values: Vec<f64>| Trace {
+            time,
+            motors: vec![MotorTrace {
+                setpoint: values.clone(),
+                angle: vec![0.; values.len()],
+                speed: values.clone(),
+                torque: values,
+            }],
+            tool_rates: vec![],
+        };
+        let a = trace(vec![0., 1., 2., 3.], vec![99., 5., 4., 99.]);
+        let b = trace(vec![0.5, 2.5], vec![1., 5.]);
+        // 2t gives 2 and 4, so residuals are 3 and 0, RMS sqrt(9/2).
+        assert_eq!(differences(&a, &b), [[4.5_f64.sqrt(), 3., 4.5_f64.sqrt(), 3.]]);
+        let csv = overlay_csv(&["a"], &a, &b);
+        assert_eq!(csv.lines().count(), 3);
+        assert!(csv.lines().nth(1).unwrap().starts_with("1.000000000e0,5.000000000e0,2.000000000e0,"));
+        let missing = trace(vec![4., 5.], vec![0., 1.]);
+        assert!(differences(&a, &missing)[0].iter().all(|n| n.is_nan()));
+        assert_eq!(overlay_csv(&["a"], &a, &missing).lines().count(), 1);
+    }
+
+    #[test]
+    fn trace_error_uses_only_pairs_and_needs_valid_observations() {
+        // Differences 3 and -4 give RMS sqrt((9 + 16) / 2), peak 4 in either order.
+        let (a, b) = ([4.0, 1.0, 8.0], [1.0, 5.0]);
+        let expected = (12.5_f64.sqrt(), 4.0);
+        assert_eq!(difference(&a, &b), expected);
+        assert_eq!(difference(&b, &a), expected);
+        for missing in [&[][..], &[f64::NAN], &[f64::INFINITY]] {
+            let (rms, peak) = difference(&a, missing);
+            assert!(rms.is_nan() && peak.is_nan());
+        }
+    }
 
     /// A jerk-limited start, a row every millisecond: jerk 1000 m/s³ for 13.5 ms, then none (the step lies between rows
     /// 13 and 14). Every row's speed and acceleration are the curve's own: a = j min(t, T), v = j t² / 2 up to T and

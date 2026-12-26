@@ -140,3 +140,19 @@ fn the_view_moves_the_links_as_the_machine_does() {
         assert!((seen - is).abs() < 1e-12, "{seen} {is}");
     }
 }
+
+/// Positive principal moments are insufficient. For a finite distribution
+/// Ixx + Iyy - Izz = 2 ∫ z² dm cannot be negative. [1,1,3] violates this
+/// even though the inertia tensor is positive definite.
+#[test]
+fn cad_rejects_nonphysical_inertias_and_nonfinite_mass() {
+    let mut solid = model("block").solids.remove(0);
+    assert!(solid.closed);
+    let load = |s: &step::Solid, m| sim_machines::cad_machine::inertial(s, Weight::Mass(m));
+    assert!(load(&solid, f64::INFINITY).is_err());
+    solid.inertia = [[1., 0., 0.], [0., 1., 0.], [0., 0., 3.]];
+    assert!(load(&solid, 2.).is_err());
+    // The same impossible tensor turned by 45 degrees about y.
+    solid.inertia = [[2., 0., 1.], [0., 1., 0.], [1., 0., 2.]];
+    assert!(load(&solid, 2.).is_err());
+}

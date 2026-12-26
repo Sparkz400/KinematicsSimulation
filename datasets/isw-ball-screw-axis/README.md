@@ -103,3 +103,21 @@ What came out is in docs/validation.md, "Against measured data".
 - The constant-speed run was recorded in June 2022, the S-profile and the sine in August. The linear drive's
   compensation force (`F_des_LDD`) runs in all three, but shows in the motor torque on the sine only (0.0078 N m per N;
   below 0.003 on the other two).
+
+## Reproduce the replay diagnostics
+
+From the repository root with Python 3.11 or newer and a built CLI, choose a new output directory.
+
+```text
+python tools/validate_replay.py datasets/isw-ball-screw-axis --cli target/release/sim-cli --plots isw-plots
+```
+
+On Windows use the executable ending in `.exe`. Omit `--plots` for JSON only. The optional `--lang de` changes the
+SVG captions. Each file covers the full recording, the protocol's selected window or the last 100 replay samples.
+The case number follows `validation.toml`, the column number is the measured column in the overlay (time is zero).
+Plots keep each group's first, last, lowest and highest samples. Statistics use all pairs in that interval.
+
+The protocol checks the CSV header, units, finite data and raw clock before mapping. The simulated signal comes
+from the CLI. The Python program recomputes the signed residuals and summary statistics independently. Both
+original and replay clocks are reported. The setpoint shift and resampling change the number of comparable rows.
+Do not interpret the last 100 samples as a separate holding experiment. The protocol is retrospective.

@@ -7,6 +7,7 @@
 
 mod bands;
 mod cycle;
+mod impulse;
 mod jobs;
 mod judge;
 mod life;
@@ -18,6 +19,7 @@ mod tally;
 
 pub use bands::*;
 pub use cycle::*;
+pub use impulse::*;
 pub use jobs::*;
 pub use judge::*;
 pub use life::*;

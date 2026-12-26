@@ -10,6 +10,7 @@ license = "CC-BY-4.0"                # suggested; also CC0-1.0, CC-BY-SA-4.0, OD
 contributor = "anonymous"            # an organisation, or "anonymous"; no person's name, no e-mail
 recorded = "2026-11"                 # year and month only
 synthetic = false                    # true only for data a simulator made
+# validation = "validation.toml"      # optional versioned replay protocol, one role per mapped trace
 
 [machine]
 kind = "single belt axis"            # what the motor drives

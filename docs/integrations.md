@@ -200,7 +200,10 @@ is in here.
 | `cad` | "CAD file…" | `cad` | `export_cad` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
+| `inventory` | — batch export of individual inputs | — use the CLI for the full input inventory | — no bulk inventory tool |
+| `component` | — evaluates a study file | — invoke the CLI with the study file | — no study file input |
 | `numerics` | "Check the cycle", "numerical error" | `numerics` | `check_sizing` |
+| `uncertainty` | — needs an explicit covariance model | — invoke the CLI with the correlations | — no covariance input |
 | `sensitivity` | "Sensitivity" | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | "Measure step and frequency response" | `step` | `loop_response` |
 | `bode` | "Measure step and frequency response" | `bode` | `loop_response` |

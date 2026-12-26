@@ -169,6 +169,15 @@ impl LoopMargins {
     }
 }
 
+impl LoopMargins {
+    /// The same acceptance rule as tuning. Stability alone is insufficient.
+    pub fn meets_targets(&self, targets: &crate::tune::Targets) -> bool {
+        self.stable()
+            && (self.phase_margin_deg.is_nan() || self.phase_margin_deg >= targets.phase_margin_deg)
+            && self.gain_margin_db >= targets.gain_margin_db
+    }
+}
+
 /// Margins from an open-loop response, between neighbouring points interpolated linearly in log |L| and in the
 /// unwrapped phase. Points too far apart (more than 180 degrees of phase between them) can miss a sharp resonance.
 /// A point without a measurement (NaN) makes the margins not valid (and NaN).
@@ -328,7 +337,20 @@ pub fn refinement(points: &[(f64, [f64; 2])]) -> Vec<f64> {
             // The turn is the angle of b / a, the change of magnitude that of |b| / |a|.
             let turn = (a[0] * b[1] - a[1] * b[0]).atan2(a[0] * b[0] + a[1] * b[1]).to_degrees().abs();
             let change = 20.0 * (b[0].hypot(b[1]) / a[0].hypot(a[1])).log10().abs();
-            ((turn > REFINE_TURN_DEG || change > REFINE_GAIN_DB) && fb / fa > REFINE_CLOSEST).then(|| (fa * fb).sqrt())
+            // The projection of -1 onto the chord can lie closer to
+            // instability than either end, even for equal gains and a
+            // small turn. Check the interior minimum of |1+L| when its
+            // reciprocal (sensitivity) would exceed unity.
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let (x, y) = (1. + a[0], a[1]);
+            let length2 = dx * dx + dy * dy;
+            let dot = -(x * dx + y * dy);
+            let near = dot > 0. && dot < length2 && (x * dy - y * dx).abs() < length2.sqrt();
+            ((near || turn > REFINE_TURN_DEG || change > REFINE_GAIN_DB)
+                && fa > 0.
+                && fb.is_finite()
+                && fb / fa > REFINE_CLOSEST)
+                .then(|| fa.sqrt() * fb.sqrt())
         })
         .collect()
 }
@@ -502,7 +524,7 @@ pub fn velocity_loop_margins(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
-    margins_of(entry, cfg, bounds, true)
+    margins_of(entry, cfg, bounds, true, None, &[])
 }
 
 /// `velocity_loop_margins` without the margin across the play (`play_margin_db` NaN), which is told and not judged and
@@ -513,7 +535,49 @@ pub fn judged_loop_margins(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
-    margins_of(entry, cfg, bounds, false)
+    margins_of(entry, cfg, bounds, false, None, &[])
+}
+
+/// All cycle poses with the payload at arrival, each at nominal and at both
+/// ends of each individual bound. Repeat without friction as the tuner does.
+/// Only one pose's response histories need to be resident at a time.
+pub fn margin_sweep(
+    entry: &MachineEntry,
+    cfg: &Config,
+    bounds: &[(String, f64, f64)],
+) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+    margin_cases(entry, cfg, bounds, &[], true)
+}
+
+/// As `margin_sweep` plus simultaneous corners selected by name. With
+/// `play_report=false` skip only the unjudged play margin, still checking
+/// hammering in each case.
+pub fn margin_cases(
+    entry: &MachineEntry,
+    cfg: &Config,
+    bounds: &[(String, f64, f64)],
+    crossed: &[String],
+    play_report: bool,
+) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
+    let mut out = Vec::new();
+    let off = crate::tune::without_friction(cfg)?;
+    for (prefix, config) in std::iter::once(("", cfg)).chain(off.as_ref().map(|c| ("friction=off ", c))) {
+        for (index, (pose, payload)) in margin_states(config)?.into_iter().enumerate() {
+            check_cancelled();
+            let at = at_pose(config, &pose, payload)?;
+            let name = pose_name(&pose, payload);
+            for (bound, margins) in margins_of(entry, &at, bounds, play_report, Some(index), crossed)? {
+                out.push((format!("{prefix}{name} {bound}").trim_end().to_owned(), margins));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn pose_name(pose: &[f64], payload: bool) -> String {
+    let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
+    let off = if payload { "" } else { " effects.payload=false" };
+    format!("start.pose=[{}]{off}", text.join(" "))
 }
 
 fn margins_of(
@@ -521,22 +585,26 @@ fn margins_of(
     cfg: &Config,
     bounds: &[(String, f64, f64)],
     told: bool,
+    only_pose: Option<usize>,
+    crossed: &[String],
 ) -> Result<Vec<(String, Vec<LoopMargins>)>, ConfigError> {
     let resolved = &crate::catalog::resolve(entry, cfg)?;
     let (bounds, cfg) = (&followed(cfg, resolved, bounds), resolved);
     let mut runs = vec![(String::new(), cfg.clone())];
-    let (poses, payloads) = (margin_poses(cfg)?, margin_payloads(cfg)?);
-    for (pose, &payload) in poses.iter().zip(&payloads).skip(1) {
-        let text: Vec<String> = pose.iter().map(|x| format!("{x}")).collect();
-        let off = if payload { "" } else { " effects.payload=false" };
-        runs.push((format!("start.pose=[{}]{off}", text.join(" ")), at_pose(cfg, pose, payload)?));
-    }
-    for (path, low, high) in bounds {
-        for value in [low, high] {
-            let mut changed = cfg.clone();
-            set_bounded(&mut changed, path, *value)?;
-            runs.push((format!("{path}={value:?}"), changed));
+    if only_pose.is_none() {
+        for (pose, payload) in margin_states(cfg)?.into_iter().skip(1) {
+            runs.push((pose_name(&pose, payload), at_pose(cfg, &pose, payload)?));
         }
+    }
+    let pose_count = runs.len();
+    for case in super::endpoint_cases(bounds, crossed)? {
+        let mut changed = cfg.clone();
+        let mut keys = Vec::new();
+        for (path, value) in case {
+            set_bounded(&mut changed, &path, value)?;
+            keys.push(format!("{path}={value:?}"));
+        }
+        runs.push((keys.join(" "), changed));
     }
     let configs: Vec<Config> = runs.iter().map(|(_, c)| c.clone()).collect();
     let play = cfg.bool("effects.gearbox_backlash").unwrap_or(false);
@@ -644,7 +712,7 @@ fn margins_of(
         .into_iter()
         .enumerate()
         .map(|(run, (name, _))| {
-            let pose = if run < poses.len() { run } else { 0 };
+            let pose = only_pose.unwrap_or(if run < pose_count { run } else { 0 });
             let margins = (0..motors).map(|motor| LoopMargins {
                 hammering: starts[run].hammering.get(motor).copied().flatten().map(|h| Hammering { pose, ..h }),
                 ..measured[as_measured[run * motors + motor]].0
@@ -825,6 +893,16 @@ fn hammering_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L=-1 +/- 0.1i at 100 and 121 Hz. Equal absolute values and a
+    /// turn of 2 atan(0.1)=11.42° hide the chord through -1 and its
+    /// sensitivity maximum. The next measurement belongs at sqrt(12100).
+    #[test]
+    fn near_nyquist_a_small_turn_can_hide_a_resonance() {
+        let extra = refinement(&[(100., [-1., 0.1]), (121., [-1., -0.1])]);
+        assert_eq!(extra, [110.]);
+        assert!(refinement(&[(100., [1., 0.1]), (121., [1., -0.1])]).is_empty());
+    }
 
     /// The refinement finds a sharp resonance that the 60 points of the loop measurement miss. Two masses on a spring,
     /// the motor's J1 = 1e-4 kg m², the load's J2 = 3e-4 kg m², k = 300 N m/rad, a damper c = 0.003 N m s/rad between

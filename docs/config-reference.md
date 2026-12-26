@@ -766,7 +766,7 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `current_delay_cycles` | T E S | cycles | Current-loop cycles between computing the voltage and it acting. Whole number, 0 to 1000 | estimate | `drive_delay` |
 | `velocity_delay_cycles` | T E S | cycles | Velocity-loop cycles between computing the torque setpoint and it acting | estimate | `drive_delay` |
 | `kv_1_s` | T E S | 1/s | Position gain Kv | choice | always |
-| `velocity_kp_nm_s_rad` | T E S | N m s/rad | Velocity loop gain Kp. 0.037 in T (0.04 until 22 November 2026, when the margins over the cycle's poses found 33.0° with friction off at [0.1, 0.05]), 0.025 in S (tuned with `sim-cli margins --bands` for at least 35° phase and 6 dB gain margin in every bounds run, with friction as configured and off; 0.08 before, which left T 12° and S 1°), 0.45 in E (tuned the same way: at least 48.8° and 9.36 dB, with friction off 40.6° and 8.61 dB, re-run 21 November 2026; 0.6 before, 29.6° and 5.8 dB). Stated for the rotor, gearbox and masses the config has as numbers; a part by name retunes it from there (see [`[parts]`](#parts)) | choice | always |
+| `velocity_kp_nm_s_rad` | T E S | N m s/rad | Velocity loop gain Kp. 0.029 in T (0.037 before 26 December 2026, when the combined belt and gear bounds were checked at every pose and load, minimum 35.55° and 9.31 dB), 0.025 in S (tuned with `sim-cli margins --bands` for at least 35° phase and 6 dB gain margin in every bounds run, with friction as configured and off; 0.08 before, which left T 12° and S 1°), 0.45 in E (tuned the same way: at least 48.8° and 9.36 dB, with friction off 40.6° and 8.61 dB, re-run 21 November 2026; 0.6 before, 29.6° and 5.8 dB). Stated for the rotor, gearbox and masses the config has as numbers; a part by name retunes it from there (see [`[parts]`](#parts)) | choice | always |
 | `velocity_tn_s` | T E S | s | Velocity loop integral time Tn | choice | always |
 | `velocity_feedforward_factor` | T E S | factor | Weight of the velocity feedforward | choice | `velocity_feedforward` |
 | `torque_feedforward_factor` | T E S | factor | Weight of the torque feedforward | choice | `torque_feedforward` |
@@ -1582,9 +1582,11 @@ The hexapod's config ([`machine-hexapod/default.toml`](../crates/machine-hexapod
 ball screw axis (`[parts]`, `[effects]`, `[thermal]`, `[thermal_feedback]`, `[profile]`, `[sim]`, `[screw]`, `[gearbox]`
 here a coupling of ratio 1, `[motor]`, `[drive]`, `[ratings]`, `[bounds]`, `[start]`, `[[cycle.segment]]`) with the same
 meanings; one motor, coupling, screw and drive per leg, all alike. The screw is a 25 x 10 (`lead_m` 0.01, `length_m`
-0.35, estimates, bounded as the axis's); `drive.velocity_kp_nm_s_rad` 0.36 (tuned with `sim-cli margins hexapod`: 112.5 Hz, 102.1 degrees, 8.72 dB, since 22 December 2026, so that the screw's
-least damping keeps 6 dB without friction, where 0.4 kept 5.5 at the start pose; with 0.4, on 21 November, with the
-screw's damping and its stiffness at the nut: 127.7 Hz, 100.0 degrees, 7.78 dB, across the bounds at least 90.1 degrees and 7.48 dB, the same on 28 November, at the poses the cycle stops at without the payload at least 86.0 degrees and 7.64 dB; 145 Hz, 89 degrees, 10.6 dB before: the coupling's damper bridging its own spring, not the screw's too, 60e59797, and the screw's stiffness at the nut, ddd3bbc9); `profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
+0.35, estimates, bounded as the axis's); `drive.velocity_kp_nm_s_rad` 0.32. On 26 December the minimum over
+2,124 motor checks was 57.62° and 6.96 dB. The sweep includes each bound, the eight combinations of axial damping,
+nut stiffness and platform mass, cycle stop poses, and runs with and without friction. At the previous gain of 0.36,
+leg 5 gave 5.03 dB when three low limits coincided. The nominal dwell error rose from 1.273 to 1.405 µm.
+`profile.vertical_axis` "z". The tool pose, `start.pose` and the targets are x, y, z (m), rx,
 ry, rz (rad, a rotation vector); `[axis.x]`, `[axis.y]`, `[axis.z]` take `max_velocity_m_s`, `max_acceleration_m_s2`,
 `max_jerk_m_s3` (0.2, 3, 100, estimates), `[axis.rx]`, `[axis.ry]`, `[axis.rz]` the same in rad (0.8, 10, 400,
 estimates). Its own effect: `rotor_gyroscopic` (off as shipped, since on it moves the default cycle's peak torques by up to 0.034 %; each leg's rotor, spinning along its leg, turns with it and pushes the platform by the couple F = J i q' (u × u') / L at its joint, which does no work; off, the spin is in the frame's momentum only; a config without the key has it off). Effects as on the ball screw axis: `joint_elasticity` (each leg's coupling, screw, nut and bearings
@@ -1657,7 +1659,7 @@ has the tables of the delta picker D3 for its drives (`[parts]`, `[effects]`, `[
 `[profile]`, `[sim]`, `[joint]` for each crank's bearing and stops, `[gearbox]`, `[motor]`, `[drive]`, `[ratings]`,
 `[bounds]`, `[base]`, `[brake]`) with the same meanings; one motor, gearbox and drive per crank, all alike: the
 1FT2104-5AF on an S210 6SL3210-5HE10-8UF0 and the SP100-04-50 (ratio 50, 106570 N m/rad, 0.54 kg cm² at the input,
-catalogue; backlash 2.25 arcmin, estimate). `drive.velocity_kp_nm_s_rad` 0.10 (tuned with `sim-cli margins hexapod-rotary --bands`: 44.7° and 10.7 dB at the start pose, 36.6° and 9.1 dB with the friction and the drag off, over the poses the cycle stops at at least 36.1° and 9.0 dB, 25 December 2026), `velocity_tn_s` 0.05; `profile.vertical_axis` "z". The tool pose, `start.pose` and the
+catalogue; backlash 2.25 arcmin, estimate). `drive.velocity_kp_nm_s_rad` 0.090 (37.19° and 9.75 dB minimum over 4512 rows of the single bounds and joint extremes of gearbox damping, crank inertia and platform mass, 26 December 2026), `velocity_tn_s` 0.05; `profile.vertical_axis` "z". The tool pose, `start.pose` and the
 targets are x, y, z (m), rx, ry, rz (rad, a rotation vector), as on the hexapod; `[axis.x]` to `[axis.z]` 0.3 m/s,
 4 m/s², 40 m/s³, `[axis.rx]` to `[axis.rz]` 0.6 rad/s, 5 rad/s², 100 rad/s³ (estimates; the linear jerk reaches the acceleration in
 0.1 s, a swing of the platform's lowest mode on the gearboxes, some 10 Hz). `joint.min_angle_deg`,

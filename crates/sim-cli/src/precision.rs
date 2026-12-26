@@ -6,6 +6,54 @@ use sim_components::learn::{Settings, Source, analysed, learn as run};
 use sim_core::Translations;
 use std::io::Write;
 
+/// Local standard uncertainty. Source sigmas are explicit in the command
+/// and therefore in the result provenance and rerunnable bundle.
+pub(super) fn uncertainty(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let (entry, cfg) = machine_and_config(args)?;
+    let bad = |s: &str| Failure("cli-error-bad-argument", s.to_string());
+    let mut inputs = Vec::new();
+    for spec in args.options("--sigma") {
+        let (key, v) = spec.split_once('=').ok_or_else(|| bad(spec))?;
+        inputs.push((key.to_owned(), v.parse::<f64>().map_err(|_| bad(spec))?));
+    }
+    if inputs.is_empty() {
+        return Err(bad("--sigma"));
+    }
+    let mut pairs = Vec::new();
+    for spec in args.options("--correlation") {
+        let (keys, v) = spec.split_once('=').ok_or_else(|| bad(spec))?;
+        let (a, b) = keys.split_once(',').ok_or_else(|| bad(spec))?;
+        let index = |key| inputs.iter().position(|(name, _)| name == key).ok_or_else(|| bad(spec));
+        pairs.push((index(a)?, index(b)?, v.parse::<f64>().map_err(|_| bad(spec))?));
+    }
+    let rows = sim_components::uncertainty::study(entry, &cfg, &inputs, &pairs)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "result,unit,nominal,standard_uncertainty,input,sigma,dy_per_sigma,slope_change,curvature,status")
+        .map_err(io)?;
+    for row in rows {
+        let name = super::project::field(&row.name);
+        let unit = super::project::field(&row.unit);
+        let y = row.nominal.map(|x| x.to_string()).unwrap_or_default();
+        if let Some(e) = row.estimate {
+            let mut rank: Vec<usize> = (0..inputs.len()).collect();
+            rank.sort_by(|&a, &b| e.effect[b].abs().total_cmp(&e.effect[a].abs()));
+            for i in rank {
+                let key = super::project::field(&inputs[i].0);
+                writeln!(
+                    out,
+                    "{name},{unit},{y},{},{key},{},{},{},{},linearised",
+                    e.standard, inputs[i].1, e.effect[i], e.change[i], e.curvature[i]
+                )
+                .map_err(io)?;
+            }
+        } else {
+            writeln!(out, "{name},{unit},{y},,,,,,,unresolved").map_err(io)?;
+        }
+    }
+    eprintln!("{}", tr.tr("cli-uncertainty-note"));
+    out.flush().map_err(io)
+}
+
 /// `error-budget <machine>`: what the tool's error is made of at the cycle's worst stop and in the worst moment of its moves
 /// (`sim_components::error_budget`), a row per cause; the largest causes in words on the error stream.
 pub(super) fn error_budget(args: &Args, tr: &Translations) -> Result<(), Failure> {

@@ -42,7 +42,7 @@ pub struct Part {
     pub visual: bool,
     /// Of a motor: its positive torque turns the shaft against `angle` (`draw::motor`).
     pub reversed: bool,
-    /// Of a belt: how far apart its teeth are, m; 0 where nothing says so. Set by the simulation from the config
+    /// Of a belt or pinion: how far apart its teeth are, m; 0 where nothing says so. Set by the simulation from the config
     /// (`belt.tooth_pitch_m`), or by a machine that knows it otherwise.
     pub pitch: f32,
     /// How warm the part is above its surroundings, K, inside and at its surface, where that is simulated: a motor's
@@ -83,6 +83,20 @@ impl Part {
         let (angle, rot) = (0.0, UPRIGHT);
         Self { id, shape, pos, angle, rot, color, highlight, heat, visual, reversed, warmth, stress, pitch }
     }
+    /// Transverse pitch on the pitch circle, also for helical pinions.
+    /// No indexing marks on an unknown or fractional tooth count.
+    pub fn pinion(mut self, teeth: f64) -> Self {
+        if let Shape::Cylinder { radius, .. } = self.shape
+            && teeth >= 2.0
+            && teeth.fract() == 0.0
+            && radius.is_finite()
+            && radius > 0.0
+        {
+            self.pitch = (std::f64::consts::TAU * radius / teeth) as f32;
+        }
+        self
+    }
+
     pub fn turned(mut self, angle: f64) -> Self {
         self.angle = angle;
         self

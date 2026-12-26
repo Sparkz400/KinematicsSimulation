@@ -752,12 +752,15 @@ impl Counts {
     /// Every check judged, and every one passed (within the bounds too, and by more than the numerical error, where these
     /// were run).
     pub fn clean(&self) -> bool {
-        self.fail + self.fail_within_bounds + self.not_judged + self.undecided == 0
+        self.pass > 0 && self.fail + self.fail_within_bounds + self.not_judged + self.undecided == 0
     }
 
     /// "All 24 checks pass", "22 pass, 2 not judged", "3 of 24 fail, 1 not judged" and so on.
     pub fn text(&self, tr: &Translations) -> String {
         let judged = self.pass + self.fail + self.fail_within_bounds + self.undecided;
+        if judged == 0 && self.not_judged == 0 {
+            return tr.tr("report-undecided").to_string();
+        }
         if self.clean() {
             return tr.tr_arg("verdicts-all-pass", &judged.to_string());
         }
@@ -847,6 +850,9 @@ mod tests {
     #[test]
     fn the_counts_never_say_all_pass_with_a_check_not_judged() {
         let tr = en();
+        let none = Counts::of(&[], false, 0);
+        assert!(!none.clean(), "{}", none.text(&tr));
+        assert_ne!(none.text(&tr), "All 0 checks pass");
         let passes: Vec<Band> = (0..22).map(|_| band("motor-peak", 0.5, 1.0, true)).collect();
         assert_eq!(Counts::of(&passes, false, 0).text(&tr), "All 22 checks pass");
         assert_eq!(Counts::of(&passes, false, 2).text(&tr), "22 pass, 2 not judged");

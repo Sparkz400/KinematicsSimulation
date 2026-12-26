@@ -320,14 +320,51 @@ fn the_default_cycle_keeps_its_figures() {
         0.00012180611358120349,
         0.0004465278758969297,
     ];
-    assert_figures("hexapod-rotary", &cycle_figures(&ENTRY), &BEFORE, 1e-3);
+    // 26 December 2026: 0.090 instead of 0.10 to preserve phase margin
+    // without payload or friction. Keep the earlier cycle at its own
+    // gain and the same tolerance on each of the 30 figures.
+    let mut previous = ENTRY.config();
+    previous.set_text("drive.velocity_kp_nm_s_rad=0.10").unwrap();
+    assert_figures("hexapod-rotary", &cycle_figures(previous), &BEFORE, 1e-3);
+    const RETUNED: [f64; 30] = [
+        2.2899482608643544,
+        1.0306684226592655,
+        55.315950458532726,
+        18.40402369098838,
+        2.6582315303764297,
+        0.9598472071131173,
+        60.32625785418205,
+        23.54088528500724,
+        2.4632245043413996,
+        0.987411578421718,
+        56.775617892433395,
+        15.043304696324466,
+        2.4186391588512195,
+        0.9480181481563008,
+        50.29972557088902,
+        14.89106627800271,
+        2.024076926689809,
+        0.9196029496816995,
+        51.84669688765366,
+        17.10551505031188,
+        1.8664062096030312,
+        0.8567323102385926,
+        46.09307165679865,
+        13.579414275105872,
+        0.0008238068026541766,
+        0.00024109593803426578,
+        0.0008238068026541766,
+        0.000425210870733535,
+        0.00012176079553422529,
+        0.000425210870733535,
+    ];
+    assert_figures("hexapod-rotary", &cycle_figures(ENTRY.config()), &RETUNED, 1e-3);
 }
 
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
-fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = entry.config();
-    let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+fn cycle_figures(cfg: sim_core::Config) -> Vec<f64> {
+    let mut sim = sim_components::Sim::new(&ENTRY, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =
         load.motors.iter().flat_map(|m| [m.peak_torque, m.rms_torque, m.energy_in, m.energy_regenerated]).collect();

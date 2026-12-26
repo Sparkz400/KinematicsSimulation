@@ -33,8 +33,22 @@ pub enum Quality {
     /// through several bodies in its right order.
     #[default]
     Medium,
-    /// With softer shadows, drawn at twice the size, and the machine mirrored in the floor.
+    /// With softer shadows, drawn at 1.5 times each dimension, and the machine mirrored in the floor.
     High,
+}
+
+fn effective(state: &State) -> Quality {
+    if state.adaptive.reduced
+        && state.overlays.adaptive
+        && state.overlays.quality == Quality::High
+        && !state.model.paused
+        && state.posed.is_none()
+        && !live::on(state)
+    {
+        Quality::Medium
+    } else {
+        state.overlays.quality
+    }
 }
 
 impl Quality {
@@ -86,7 +100,7 @@ pub fn suit_card(card: Option<Res<RenderAdapterInfo>>, mut state: ResMut<State>)
 
 /// The background's colour, which the floor fades into.
 pub fn backdrop(light: bool) -> Color {
-    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(58, 67, 79) }
+    if light { Color::linear_rgb(0.98, 1.03, 1.10) } else { Color::srgb_u8(34, 45, 59) }
 }
 
 /// The floor's material: Bevy's own, with the machine's mirror image over it.
@@ -206,13 +220,16 @@ pub fn studio(light: bool) -> Image {
         (Vec3::new(-1.0, 0.1, 0.5), Vec2::new(0.05, 0.6), 8.0),
         (Vec3::new(1.0, 0.25, 0.25), Vec2::new(0.13, 0.5), 8.0),
     ];
-    let (room, bounce) = if light { (0.42, 0.3) } else { (0.1, 0.16) };
+    // Prepare each softbox once, not six times for every cubemap texel.
+    let boxes = boxes.map(|(towards, half, lamp)| {
+        let normal = towards.normalize();
+        let across = normal.cross(Vec3::Y).normalize_or(Vec3::X);
+        (normal, across, across.cross(normal), half, lamp)
+    });
+    let (room, bounce) = if light { (0.42, 0.30) } else { (0.065, 0.13) };
     cubemap(128, |d| {
         let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
-        for (towards, half, lamp) in boxes {
-            let normal = towards.normalize();
-            let across = normal.cross(Vec3::Y).normalize_or(Vec3::X);
-            let up = across.cross(normal);
+        for (normal, across, up, half, lamp) in boxes {
             let facing = d.dot(normal);
             if facing > 0.0 {
                 let p = d / facing;
@@ -222,8 +239,9 @@ pub fn studio(light: bool) -> Image {
                 bright += lamp * middle * edge(x, half.x) * edge(y, half.y);
             }
         }
-        // The softboxes a hair cool, the room neutral.
-        [bright * 0.985, bright, bright * 1.02]
+        // The floor bounces neutral light. The overhead softbox is cool.
+        let sky = 0.045 * d.y.max(0.0);
+        [bright * (1.0 - sky), bright, bright * (1.0 + sky)]
     })
 }
 
@@ -401,8 +419,10 @@ pub fn light_rooms(
 /// display scale of 200 % twice as many, or the lines were half as wide there.
 pub fn line_widths(lines: &mut GizmoConfigStore, scale: f32) {
     lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * scale;
+    lines.config_mut::<measure::OnTop>().0.line.width = 3.0 * scale;
     lines.config_mut::<PathGizmos>().0.line.width = 5.0 * scale;
-    lines.config_mut::<PlanLine>().0.line.width = 7.0 * scale;
+    lines.config_mut::<TrailEdge>().0.line.width = 5.5 * scale;
+    lines.config_mut::<PlanLine>().0.line.width = 8.5 * scale;
 }
 
 /// The 3D view's picture as large as the panels leave it room (`State::view_rect`), and the mirror's half as large.
@@ -427,7 +447,12 @@ pub fn fit_picture(
         if state.posed.is_some() || (state.overlays.steady && state.overlays.can_steady()) || live::on(&state) {
             1.0
         } else {
-            state.overlays.quality.oversize()
+            let quality = effective(&state);
+            if quality == Quality::Medium && state.overlays.quality == Quality::High && state.adaptive.scaled {
+                0.8
+            } else {
+                quality.oversize()
+            }
         };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
@@ -457,8 +482,7 @@ pub fn follow_mirror(
     let (from, lens) = view.into_inner();
     let (mut transform, mut projection, mut camera) = mirror.into_inner();
     let floor = state.floor.map(|(_, middle, _)| middle.y);
-    let on =
-        state.overlays.quality == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
+    let on = effective(&state) == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
     if camera.is_active != on {
         camera.is_active = on;
     }
@@ -491,7 +515,7 @@ fn sun_from(aside: Vec2) -> Transform {
 /// sharp where its part stands on the floor and soft further up.
 pub fn sway(state: Res<State>, mut lamps: Query<(&DirectionalLight, &mut Transform), With<Lamp>>) {
     let Some(posed) = &state.posed else { return };
-    let count = state.overlays.quality.lamps();
+    let count = effective(&state).lamps();
     let all = (posed.of.max(1) * count) as f32;
     let mut main = lamps.iter_mut().filter(|(light, _)| light.shadow_maps_enabled);
     for i in 0..count {
@@ -517,6 +541,9 @@ pub struct SetFor {
     live: bool,
     /// How far shadows reach, in m, in steps of a quarter, so that a zoom does not set the lamps up again every frame.
     reach: i32,
+    posed: bool,
+    contact_size: f32,
+    floor_y: f32,
     /// The round of floor that is lit (`Mirrored::pool`).
     pool: [f32; 4],
 }
@@ -542,12 +569,12 @@ pub fn light_stage(
     stage: Res<Stage>,
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
-    old: Query<Entity, With<Lamp>>,
+    old: Query<(Entity, &DirectionalLight), With<Lamp>>,
     (mut floors, mut solids): (ResMut<Assets<FloorMaterial>>, ResMut<Assets<StandardMaterial>>),
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
 ) {
-    let (quality, light, ortho) = (state.overlays.quality, state.panels.light, state.overlays.ortho);
+    let (quality, light, ortho) = (effective(&state), state.panels.light, state.overlays.ortho);
     let size = state.bounds.map_or(1.0, |(low, high)| (high - low).length());
     let away =
         state.seen.as_ref().unwrap_or(&state.orbit).distance + if ortho { ortho_back(state.bounds) } else { 0.0 };
@@ -562,6 +589,9 @@ pub fn light_stage(
         steady: state.overlays.steady && state.overlays.can_steady() && state.posed.is_none(),
         live: live::on(&state),
         reach: (shadows.max(0.1).ln() / 1.25f32.ln()).ceil() as i32,
+        posed: state.posed.is_some(),
+        contact_size: size.min(3.0),
+        floor_y: middle.y,
         // In the hall the floor goes on to its walls and beyond.
         pool: if state.overlays.around.hall {
             [middle.x, middle.z, 0.8 * FLOOR, FLOOR]
@@ -572,11 +602,13 @@ pub fn light_stage(
     if *last == Some(now) {
         return;
     }
-    *last = Some(now);
+    let previous = last.replace(now);
+    let same_lamps = previous.is_some_and(|p| {
+        p.quality == quality && p.light == light && p.live == now.live && p.ortho == ortho && p.posed == now.posed
+    });
     let far = 1.25f32.powi(now.reach);
 
     // The lamps: a wide one is several, each a share of the light, all over a disc as wide as a softbox.
-    old.iter().for_each(|lamp| commands.entity(lamp).despawn());
     let (map, cascades) = match quality {
         // A picture is no smaller for a smaller window.
         _ if state.posed.is_some() => (4096, 2),
@@ -584,7 +616,9 @@ pub fn light_stage(
         // One map of 4096: near by a tenth coarser than the first of two of 2048 was, further off finer, and half the views.
         Quality::Medium | Quality::High => (4096, 1),
     };
-    commands.insert_resource(DirectionalLightShadowMap { size: map });
+    if previous.is_none_or(|p| (p.quality == Quality::Low && !p.posed) != (quality == Quality::Low && !now.posed)) {
+        commands.insert_resource(DirectionalLightShadowMap { size: map });
+    }
     let shadow: CascadeShadowConfig = CascadeShadowConfigBuilder {
         num_cascades: cascades,
         first_cascade_far_bound: 0.45 * far,
@@ -593,70 +627,100 @@ pub fn light_stage(
         ..default()
     }
     .build();
-    let [(.., sun, color), (behind, _, rim, rim_color)] = lamps(light);
-    // One lamp as wide as the softbox, which the ray tracer takes as it is.
-    let disc = SunDisk { angular_size: 2.0 * LAMP, ..SunDisk::OFF };
-    let count = if now.live { 1 } else { quality.lamps() };
-    for i in 0..count {
-        let aside = if count == 1 { Vec2::ZERO } else { on_disc(i, count as f32) * LAMP };
+    if same_lamps {
+        // Keep shadow views and temporal history across zoom steps. The
+        // rear fill light has no cascades. Reuse the lights on a change
+        // to the floor, blur or temporal smoothing as well.
+        if previous.is_some_and(|p| p.reach != now.reach) {
+            for (id, lamp) in &old {
+                if lamp.shadow_maps_enabled {
+                    commands.entity(id).insert(shadow.clone());
+                }
+            }
+        }
+        if previous.is_some_and(|p| SetFor { reach: now.reach, ..p } == now) {
+            return;
+        }
+    } else {
+        old.iter().for_each(|(lamp, _)| commands.entity(lamp).despawn());
+        let [(.., sun, color), (behind, _, rim, rim_color)] = lamps(light);
+        // One lamp as wide as the softbox, which the ray tracer takes as it is.
+        let disc = SunDisk { angular_size: 2.0 * LAMP, ..SunDisk::OFF };
+        let count = if now.live { 1 } else { quality.lamps() };
+        for i in 0..count {
+            let aside = if count == 1 { Vec2::ZERO } else { on_disc(i, count as f32) * LAMP };
+            commands.spawn((
+                Lamp,
+                DirectionalLight {
+                    illuminance: sun / count as f32,
+                    shadow_maps_enabled: !now.live,
+                    contact_shadows_enabled: quality != Quality::Low && !ortho && !now.live,
+                    color,
+                    ..default()
+                },
+                shadow.clone(),
+                disc.clone(),
+                sun_from(aside),
+            ));
+        }
+        // The room fills the shade; the back light only rims the edges.
         commands.spawn((
             Lamp,
-            DirectionalLight {
-                illuminance: sun / count as f32,
-                shadow_maps_enabled: !now.live,
-                contact_shadows_enabled: quality != Quality::Low && !ortho && !now.live,
-                color,
-                ..default()
-            },
-            shadow.clone(),
-            disc.clone(),
-            sun_from(aside),
+            DirectionalLight { illuminance: rim, color: rim_color, ..default() },
+            disc,
+            Transform::from_translation(behind).looking_at(Vec3::ZERO, Vec3::Y),
         ));
     }
-    // The room fills the shade; the back light only rims the edges.
-    commands.spawn((
-        Lamp,
-        DirectionalLight { illuminance: rim, color: rim_color, ..default() },
-        disc,
-        Transform::from_translation(behind).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-
-    // What is worked out from the picture is made for perspective and goes without it.
-    let mut world = commands.entity(*camera);
-    world
+    // A changed pool position does not change screen-space camera passes.
+    if previous.is_none_or(|p| {
+        !same_lamps || p.blur != now.blur || p.steady != now.steady || p.contact_size != now.contact_size || now.live
+    }) {
+        // What is worked out from the picture is made for perspective and goes without it.
+        let mut world = commands.entity(*camera);
+        world
         .remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows, TemporalAntiAliasing, MotionBlur)>();
-    world.insert(Skybox { image: Some(stage.skies[usize::from(light)].clone()), brightness: SKY, ..default() });
-    match quality {
-        Quality::Low => world.insert(Fxaa::default()),
-        Quality::Medium => {
-            world.insert((Smaa { preset: SmaaPreset::High }, Bloom { intensity: 0.06, ..Bloom::NATURAL }))
-        }
-        Quality::High => {
-            world.insert((Smaa { preset: SmaaPreset::Ultra }, Bloom { intensity: 0.08, ..Bloom::NATURAL }))
-        }
-    };
-    if now.blur {
-        world.insert(MotionBlur { shutter_angle: motion::SHUTTER, samples: motion::SAMPLES });
-    }
-    if now.steady {
-        world.remove::<(Smaa, Fxaa)>().insert(TemporalAntiAliasing::default());
-    }
-    if now.live {
-        let floor =
-            live::Room { pool: now.pool.into(), backdrop: backdrop(light).to_linear().to_vec4(), floor: middle.y };
-        world.insert((live::eye(quality), floor));
-    } else {
-        world.remove::<(live::Eye, live::Room)>();
-    }
-    if quality != Quality::Low && !ortho && !now.live {
-        let quality_level = match quality {
-            Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
-            _ => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+        world.insert(Skybox { image: Some(stage.skies[usize::from(light)].clone()), brightness: SKY, ..default() });
+        match quality {
+            Quality::Low => world.insert(Fxaa::default()),
+            Quality::Medium => {
+                world.insert((Smaa { preset: SmaaPreset::High }, Bloom { intensity: 0.06, ..Bloom::NATURAL }))
+            }
+            Quality::High => {
+                world.insert((Smaa { preset: SmaaPreset::Ultra }, Bloom { intensity: 0.08, ..Bloom::NATURAL }))
+            }
         };
-        world.insert((
-            ScreenSpaceAmbientOcclusion { quality_level, ..default() },
-            ContactShadows { linear_steps: 12, thickness: 0.01 * size.min(3.0), length: 0.04 * size.min(3.0) },
-        ));
+        if now.blur {
+            world.insert(MotionBlur { shutter_angle: motion::SHUTTER, samples: motion::SAMPLES });
+        }
+        if now.steady {
+            world.remove::<(Smaa, Fxaa)>().insert(TemporalAntiAliasing::default());
+        }
+        if now.live {
+            let floor =
+                live::Room { pool: now.pool.into(), backdrop: backdrop(light).to_linear().to_vec4(), floor: middle.y };
+            world.insert((live::eye(quality), floor));
+        } else {
+            world.remove::<(live::Eye, live::Room)>();
+        }
+        if quality != Quality::Low && !ortho && !now.live {
+            let quality_level = match quality {
+                Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
+                _ => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+            };
+            world.insert((
+                ScreenSpaceAmbientOcclusion { quality_level, ..default() },
+                // Keep the contact band short on fine assemblies. More samples
+                // for close inspection, without raising the moving medium cost.
+                ContactShadows {
+                    linear_steps: if quality == Quality::High { 20 } else { 12 },
+                    thickness: 0.006 * size.min(3.0),
+                    length: 0.034 * size.min(3.0),
+                },
+            ));
+        }
+    }
+    if previous.is_some_and(|p| p.light == light && p.quality == quality && p.pool == now.pool) {
+        return;
     }
     clear.0 = backdrop(light);
     if let Some(mut stand) = solids.get_mut(&stage.stand) {
@@ -668,12 +732,13 @@ pub fn light_stage(
     if let Some(mut floor) = floors.get_mut(&stage.floor) {
         floor.base.base_color = floor_colour(light);
         (floor.extension.backdrop, floor.extension.pool) = (backdrop(light).to_linear().to_vec4(), now.pool.into());
-        floor.extension.strength = if quality == Quality::High { Vec4::new(0.16, 0.012, 0.0, 0.0) } else { Vec4::ZERO };
+        floor.extension.strength =
+            if quality == Quality::High { Vec4::new(0.145, 0.009, 0.0, 0.0) } else { Vec4::ZERO };
     }
 }
 
 fn floor_colour(light: bool) -> Color {
-    if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.21, 0.235, 0.27) }
+    if light { Color::srgb(0.66, 0.68, 0.71) } else { Color::srgb(0.165, 0.192, 0.23) }
 }
 
 /// Sorts what is see-through pixel by pixel, where such bodies stand in one another: drawn one body after the other, the

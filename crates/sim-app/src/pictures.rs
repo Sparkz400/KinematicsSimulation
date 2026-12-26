@@ -6,16 +6,19 @@
 //!     --run-ignored only -E 'test(=pictures::every_machine_from_two_sides)'
 //! ```
 //!
-//! `SIM_PICTURES_OF` leaves the others out, `SIM_PICTURES_AT` is the simulated second of the cycle (1 without it),
+//! `SIM_PICTURES_OF` leaves the others out, `SIM_PICTURES_AT` is the simulated second of the cycle (1 without it).
+//! An active tool camera writes a synchronized `.inset.png` next to the main view.
 //! `SIM_PICTURES_NEAR=motor:1:4` looks at the second motor from four times as near, `SIM_PICTURES_SET=a.b=1;c.d=2` sets
 //! config values first, and `SIM_PICTURES_SHOW` switches the view's own (`show`). `SIM_PICTURES_EXPORT` makes each side's
 //! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
 //! marks), `traced` (by the ray tracer, `SIM_PICTURES_PATHS=256` paths a pixel) or `film` (half a second of it as PNG files),
 //! `SIM_PICTURES_SIZE=3840x2160` as large. `SIM_PICTURES_FRAMES=600` tells instead how long so many frames of the moving
-//! machine take in a window of 2560 x 1440, as fast as the graphics card draws them; run it with `--cargo-profile
+//! machine take. Set SIM_PICTURES_TIMING_ONLY=1 to skip the PNG readback for these measurements.
+//! The benchmark runs in a window of 2560 x 1440 (override with `SIM_PICTURES_WINDOW=3840x2160`). Run with `--cargo-profile
 //! release` and nothing else at work.
 
 use super::*;
+mod visual;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::render::RenderPlugin;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
@@ -87,19 +90,40 @@ mod spans {
 
 struct Studio(App);
 
+use crate::frames::frame_times;
+
+#[test]
+fn frame_times_use_the_middle_pair_and_the_nearest_rank() {
+    // Of 1 to 20 ms, half fall on either side of 10.5 ms; 19 of 20 finish within 19 ms.
+    let times: Vec<_> = (1..=20).map(f64::from).collect();
+    assert_eq!(frame_times(&times), (10.5, 19.0, 20.0));
+    assert_eq!(frame_times(&times[..1]), (1.0, 1.0, 1.0));
+    let times: Vec<_> = (1..=101).map(f64::from).collect();
+    assert_eq!(frame_times(&times), (51.0, 96.0, 100.0));
+}
+
 impl Studio {
     fn of(model: Model, timed: bool) -> Self {
         let window: (u32, u32) = if timed { (2560, 1440) } else { (1800, 1000) };
+        let window = std::env::var("SIM_PICTURES_WINDOW").map_or(window, |size| {
+            let (w, h) = size.split_once('x').expect("WIDTHxHEIGHT");
+            (w.parse().unwrap(), h.parse().unwrap())
+        });
+        println!("window {}x{}", window.0, window.1);
         let window = Window { resolution: window.into(), ..default() };
         let mut app = App::new();
-        app.add_plugins(
-            DefaultPlugins
-                .build()
-                .disable::<WinitPlugin>()
-                .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
-                .set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
-                .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() }),
-        );
+        // The global logger (and the timing layer) outlives the first app.
+        static LOGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let plugins = DefaultPlugins
+            .build()
+            .disable::<WinitPlugin>()
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() });
+        app.add_plugins(if LOGGING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            plugins.disable::<bevy::log::LogPlugin>()
+        } else {
+            plugins.set(bevy::log::LogPlugin { custom_layer: spans::layer, ..default() })
+        });
         add_app(&mut app, model);
         if timed {
             app.add_plugins(RenderDiagnosticsPlugin);
@@ -138,13 +162,28 @@ impl Studio {
             state.seen == Some(state.orbit)
         });
         (0..12).for_each(|_| self.0.update());
+        if std::env::var_os("SIM_PICTURES_TIMING_ONLY").is_some() && std::env::var_os("SIM_PICTURES_FRAMES").is_some() {
+            return;
+        }
+        // The inset is a separate image composited by the UI. Capture
+        // both cameras in the same frame and never save a dormant view.
+        let inset = path.with_extension("inset.png");
         let world = self.0.world_mut();
         let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone();
-        let RenderTarget::Image(picture) = target else { panic!("the view is drawn into the window") };
+        let (camera, tool) =
+            world.query_filtered::<(&Camera, &RenderTarget), With<ToolCamera>>().single(world).unwrap();
+        let tool = camera.is_active.then(|| tool.clone());
+        let both = tool.is_some();
         let _ = std::fs::remove_file(path);
         // With its scale: a target of another scale is another one, which nobody draws.
-        world.spawn(Screenshot(RenderTarget::Image(picture))).observe(save_to_disk(std::path::PathBuf::from(path)));
-        self.until("the picture", |_| path.is_file());
+        // The observer outlives this call and owns its destination.
+        let destination = path.to_path_buf();
+        world.spawn(Screenshot(target)).observe(save_to_disk(destination));
+        if let Some(tool) = tool {
+            let _ = std::fs::remove_file(&inset);
+            world.spawn(Screenshot(tool)).observe(save_to_disk(inset.clone()));
+        }
+        self.until("the picture", |_| path.is_file() && (!both || inset.is_file()));
         (0..3).for_each(|_| self.0.update());
     }
 
@@ -164,32 +203,86 @@ impl Studio {
         format!("{count} meshes, {} different, {triangles} triangles", known.len())
     }
 
+    /// The window includes panels. Report the actual 3D target and its
+    /// sampling scale outside the measured interval, also in timing-only runs.
+    fn report_target(&mut self, phase: &str) {
+        let world = self.0.world_mut();
+        let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap();
+        let RenderTarget::Image(picture) = target else { panic!("no 3D target") };
+        let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size();
+        println!("target {phase} {}x{} scale {:.3}", size.x, size.y, picture.scale_factor);
+    }
+
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
     /// own time for them, pass by pass, which other work on the processor does not change.
     fn pace(&mut self, count: usize) {
-        self.state().model.set_paused(false);
         let card = self.0.world().resource::<RenderDevice>().clone();
-        let mut frame = || {
+        // Camera setup and optional readback queue several unmetered frames.
+        // Account for their GPU work separately before starting the moving view.
+        let queued = std::time::Instant::now();
+        card.poll(PollType::wait_indefinitely()).unwrap();
+        println!("setup GPU wait {:.2} ms", queued.elapsed().as_secs_f64() * 1e3);
+        self.report_target("setup");
+        self.state().model.set_paused(false);
+        let frame = |app: &mut App| {
             let started = std::time::Instant::now();
-            self.0.update();
+            app.update();
             card.poll(PollType::wait_indefinitely()).unwrap();
             started.elapsed().as_secs_f64() * 1e3
         };
-        (0..60).for_each(|_| _ = frame());
+        let mut transition = None;
+        let warm: Vec<_> = (1..=60)
+            .map(|index| {
+                let time = frame(&mut self.0);
+                if transition.is_none() && self.state().adaptive.reduced {
+                    transition = Some(index);
+                }
+                time
+            })
+            .collect();
+        let reduced_at_start = self.state().adaptive.reduced;
+        self.report_target("start");
+        // A short benchmark must not report a screenshot readback as its worst UI frame.
+        // The UI's start-to-start samples end one frame earlier than the GPU waits.
+        self.0.world_mut().resource_mut::<frames::FrameTimes>().clear();
+        let t0 = self.state().model.scene.time;
+        let speed = self.state().model.speed;
         let started = std::time::Instant::now();
         spans::take();
-        let mut took: Vec<f64> = (0..count).map(|_| frame()).collect();
+        let mut took: Vec<f64> = (0..count).map(|_| frame(&mut self.0)).collect();
+        let elapsed = started.elapsed().as_secs_f64();
+        let progress = self.state().model.scene.time - t0;
+        self.report_target("end");
+        let lag = elapsed * speed - progress;
+        let (warming_late, warming_streak) = frames::late_frames(warm.iter().copied());
+        let (slowest, warming_max) = warm.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+        println!(
+            "warm-up: slowest frame {}, first reduced frame {transition:?}, frame times in ms {warm:.2?}",
+            slowest + 1
+        );
+        println!(
+            "warm-up: max {warming_max:.2} ms, over 1/60 s: {warming_late}/60, longest late streak {warming_streak}, reduced {reduced_at_start}"
+        );
+        let (late, streak) = frames::late_frames(took.iter().copied());
+        println!(
+            "wall {elapsed:.4} s, scene {progress:.4} s, requested {speed}x, lag {lag:.4} s, longest late streak {streak}, reduced {}",
+            self.state().adaptive.reduced
+        );
         let median = |of: &[f64]| {
             let mut of = of.to_vec();
             of.sort_by(f64::total_cmp);
-            of[of.len() / 2]
+            frame_times(&of).0
         };
         // Whether it gets slower as it runs.
         let quarters: Vec<String> = took.chunks(count.div_ceil(4)).map(|q| format!("{:.2}", median(q))).collect();
         took.sort_by(f64::total_cmp);
-        println!("frames: median {:.2} ms, 95 % within {:.2} ms", took[count / 2], took[count * 95 / 100]);
+        let (median, p95, p99) = frame_times(&took);
+        let worst = took[count - 1];
+        println!(
+            "frames: median {median:.2} ms, 95 % within {p95:.2} ms, 99 % within {p99:.2} ms, max {worst:.2} ms, over 1/60 s: {late}/{count}"
+        );
         println!("by quarters of the run: {} ms", quarters.join(", "));
-        println!("{}", frames::text(self.0.world().resource(), "newest frames, ms", &|key| key.to_string()));
+        println!("{}", frames::text(self.0.world().resource(), "UI start intervals, ms", &|key| key.to_string()));
         for (what, ms, calls) in spans::take().into_iter().take(45) {
             println!("{:9.3} ms {:6.1} x {what}", ms / count as f64, calls as f64 / count as f64);
         }
@@ -208,11 +301,12 @@ impl Studio {
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
 /// `ortho`, `light`, `stress`, `warmth`, `blur`, `steady`, `rays`, `low`, `medium`, `high`,
+/// `engagement`, `axial`, `inset=top`, `explode=motor:0,y,0.1` (offset in metres),
 /// `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
         let (what, value) = word.split_once('=').unwrap_or((word, ""));
-        let part = || {
+        let part = |value: &str| {
             let (id, nth) = value.split_once(':').unwrap_or((value, "0"));
             let id = parts.iter().map(|p| p.id).find(|p| *p == id).unwrap_or_else(|| panic!("no part {id}"));
             (id, nth.parse().unwrap())
@@ -224,8 +318,23 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
                 let axis = "xyz".find(axis).unwrap();
                 overlays.section = Some(section::Section { axis, at: at.parse().unwrap(), before });
             }
-            "only" => *shown = shown::Shown::alone(part()),
-            "hide" => shown.show(part(), false),
+            "only" => *shown = shown::Shown::alone(part(value)),
+            "hide" => shown.show(part(value), false),
+            "engagement" => overlays.engagement = true,
+            "axial" => overlays.axial = true,
+            "inset" => {
+                let views = ["oblique", "front", "right", "top"];
+                overlays.inset_view = views.iter().position(|v| *v == value).expect("inset view") as u8;
+                overlays.tool_view = true;
+            }
+            "explode" => {
+                let [key, axis, distance]: [&str; 3] =
+                    value.split(',').collect::<Vec<_>>().try_into().expect("part,axis,metres");
+                let axis = ["x", "y", "z"].iter().position(|v| *v == axis).expect("axis");
+                let metres: f64 = distance.parse().expect("offset in metres");
+                assert!(metres.is_finite());
+                overlays.explode = Some(mechanism::Explode { key: part(key), axis, metres });
+            }
             "xray" => overlays.xray = true,
             "forces" => overlays.forces = true,
             "travel" => overlays.travel = true,
@@ -247,17 +356,13 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
             "high" => overlays.quality = Quality::High,
+            "adaptive" => overlays.adaptive = true,
             _ => panic!("SIM_PICTURES_SHOW: {what}?"),
         }
     }
 }
 
-#[test]
-#[ignore = "draws on the graphics card; run by hand"]
-fn every_machine_from_two_sides() {
-    let env = |name: &str| std::env::var(name).ok();
-    let out = std::path::PathBuf::from(env("SIM_PICTURES").expect("SIM_PICTURES names the folder for the pictures"));
-    std::fs::create_dir_all(&out).unwrap();
+fn subjects() -> Vec<(String, Option<String>)> {
     let files = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines");
     let mut files: Vec<String> =
         std::fs::read_dir(files).unwrap().map(|f| f.unwrap().path().to_string_lossy().into_owned()).collect();
@@ -266,6 +371,16 @@ fn every_machine_from_two_sides() {
     let stem = |f: &str| std::path::Path::new(f).file_stem().unwrap().to_string_lossy().into_owned();
     let mut subjects: Vec<(String, Option<String>)> = MACHINES.iter().map(|m| (m.id.to_string(), None)).collect();
     subjects.extend(files.into_iter().map(|f| (format!("machines/{}.toml", stem(&f)), Some(f))));
+    subjects
+}
+
+#[test]
+#[ignore = "draws on the graphics card; run by hand"]
+fn every_machine_from_two_sides() {
+    let env = |name: &str| std::env::var(name).ok();
+    let out = std::path::PathBuf::from(env("SIM_PICTURES").expect("SIM_PICTURES names the folder for the pictures"));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut subjects = subjects();
     let wanted = env("SIM_PICTURES_OF");
     let wanted: Option<Vec<&str>> = wanted.as_deref().map(|w| w.split(',').collect());
     subjects.retain(|(name, _)| wanted.as_ref().is_none_or(|w| w.contains(&name.as_str())));
@@ -279,21 +394,50 @@ fn every_machine_from_two_sides() {
     });
     let sets: Vec<String> = env("SIM_PICTURES_SET").map_or(vec![], |s| s.split(';').map(str::to_string).collect());
     let (shows, export) = (env("SIM_PICTURES_SHOW"), env("SIM_PICTURES_EXPORT"));
-    let frames: Option<usize> = env("SIM_PICTURES_FRAMES").map(|n| n.parse().unwrap());
+    let frames =
+        env("SIM_PICTURES_FRAMES").map(|n| n.parse::<std::num::NonZeroUsize>().expect("positive frame count").get());
     let size = env("SIM_PICTURES_SIZE").unwrap_or("1920x1080".into());
     let size = size.split_once('x').map(|(w, h)| [w.parse().unwrap(), h.parse().unwrap()]).expect("WIDTHxHEIGHT");
+    let names = subjects.iter().map(|(name, _)| picture_name(name)).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(names.len(), subjects.len(), "a machine file would overwrite a built-in picture");
     for (name, file) in subjects {
+        let picture = picture_name(&name);
         let entry = MACHINES.iter().copied().find(|m| m.id == name).unwrap_or(MACHINES[0]);
-        let mut model = Model::new(entry, "en");
-        if let Some(file) = &file {
-            model.open_config(file);
-        }
+        // The interactive open runs in the background. A fixed pose or a
+        // parameter override must already refer to the requested machine.
+        let mut model = if let Some(file) = &file {
+            let opened = Model::of_start_file(file, "en");
+            assert_eq!(&opened.file, file, "could not load {file}");
+            opened
+        } else {
+            Model::new(entry, "en")
+        };
         model.set_at_start(&sets).unwrap();
+        assert!(at.is_finite() && at >= 0.0);
+        // Pausing a live model after constructing it can be several steps
+        // late. Even the smallest positive temperature rise changes the
+        // finish of a thermally highlighted part. Use the film clock for
+        // stills, and keep the live worker for motion and timing trials.
+        let paused = env("SIM_PICTURES_MOVING").is_none();
+        let fixed = paused && frames.is_none();
+        if fixed {
+            let (mut still, mut driver) = Model::of_sitting(model.sitting()).unwrap();
+            if at > 0.0 {
+                still.perform();
+            }
+            still.scene = driver.scene_at(at, still.exaggeration);
+            model = still;
+        } else if at == 0.0 {
+            model.set_paused(true);
+        }
+        println!("subject {picture}");
         let mut studio = Studio::of(model, frames.is_some());
         studio.until("the first scene", |s| s.state().bounds.is_some());
-        studio.state().model.set_paused(false);
-        studio.state().model.command(sim_components::Command::StartCycle);
-        studio.until("the cycle", |s| s.state().model.scene.time >= at);
+        if !fixed && at > 0.0 {
+            studio.state().model.set_paused(false);
+            studio.state().model.command(sim_components::Command::StartCycle);
+            studio.until("the cycle", |s| s.state().model.scene.time >= at);
+        }
         studio.state().model.set_paused(true);
         if let Some(words) = &shows {
             let mut state = studio.state();
@@ -307,18 +451,24 @@ fn every_machine_from_two_sides() {
             }
         }
         // For what only a moving machine has: motion blur, edges smoothed over time.
-        let paused = env("SIM_PICTURES_MOVING").is_none();
         studio.state().model.set_paused(paused);
         for (side, yaw, pitch) in SIDES {
-            let path = out.join(format!("{}-{side}.png", stem(&name)));
+            let path = out.join(format!("{picture}-{side}.png"));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
-            println!("{}: {}", path.display(), studio.counted());
+            if fixed && at == 0.0 {
+                assert_eq!(studio.state().drawn.time, 0.0, "{picture} advanced before capture");
+            }
+            if frames.is_some() && env("SIM_PICTURES_TIMING_ONLY").is_some() {
+                println!("{name}-{side}: {}", studio.counted());
+            } else {
+                println!("{}: {}", path.display(), studio.counted());
+            }
             if let Some(count) = frames {
                 studio.pace(count);
             }
             let Some(how) = &export else { continue };
-            let path = out.join(format!("{}-{side}-{how}.png", stem(&name)));
+            let path = out.join(format!("{picture}-{side}-{how}.png"));
             let what = match how.as_str() {
                 "traced" => {
                     shoot::What::Traced { at, paths: env("SIM_PICTURES_PATHS").map_or(256, |n| n.parse().unwrap()) }
@@ -369,5 +519,91 @@ fn ray_tracing_comes_and_goes() {
             live::on(&state),
             state.can_trace && state.overlays.rays && !state.overlays.ortho && state.overlays.section.is_none()
         );
+    }
+}
+
+/// A machine file and a registered machine can have the same stem.
+fn picture_name(name: &str) -> String {
+    name.strip_prefix("machines/")
+        .and_then(|f| f.strip_suffix(".toml"))
+        .map_or_else(|| name.to_owned(), |id| format!("file-{id}"))
+}
+
+#[test]
+fn picture_names_preserve_both_kinds_of_machine() {
+    assert_ne!(picture_name("axis"), picture_name("machines/axis.toml"));
+}
+
+/// Keep one real renderer and window model alive while cycling the registry.
+/// A fresh process per machine would hide retained meshes, textures or jobs.
+/// Run through tools/soak.ps1, which also samples process memory and handles.
+#[test]
+#[ignore = "wall-clock endurance test on a GPU"]
+fn repeated_machine_changes_in_one_renderer() {
+    use std::time::{Duration, Instant};
+    let read = |key: &str, default: usize| {
+        std::env::var(key).map_or(default, |v| v.parse::<std::num::NonZeroUsize>().expect("positive integer").get())
+    };
+    let seconds = Duration::from_secs(read("SIM_SOAK_SECONDS", 50) as u64);
+    let repeat = read("SIM_SOAK_ROUNDS", 4);
+    let selected = std::env::var("SIM_SOAK_OF").ok();
+    let machines = match selected.as_deref().filter(|s| !s.is_empty()) {
+        Some(ids) => ids
+            .split(',')
+            .map(|id| MACHINES.iter().copied().find(|m| m.id == id).expect("registered machine"))
+            .collect::<Vec<_>>(),
+        None => MACHINES[..read("SIM_SOAK_MACHINES", MACHINES.len())].to_vec(),
+    };
+    let machines = &machines[..];
+    sim_components::analysis::set_max_threads(2);
+    let start = Instant::now();
+    let mut studio = Studio::of(Model::new(machines[0], "en"), false);
+    let card = studio.0.world().resource::<RenderDevice>().clone();
+    println!(
+        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis"
+    );
+    for round in 1..=repeat {
+        for &entry in machines {
+            let switch = Instant::now();
+            if round > 1 || entry.id != machines[0].id {
+                switch_machine(&mut studio.state(), entry);
+            }
+            studio.until("load", |s| s.state().model.opening().is_none() && s.state().bounds.is_some());
+            assert_eq!(studio.state().model.entry.id, entry.id);
+            studio.state().overlays.planned = true;
+            studio.state().model.set_paused(false);
+            studio.state().model.command(Command::StartCycle);
+            studio.until("first sample", |s| s.state().model.scene.time > 0.0);
+            let load_ms = switch.elapsed().as_secs_f64() * 1e3;
+            let begin = Instant::now();
+            let mut took = Vec::new();
+            studio.state().model.run_analysis(Analysis::Cycle);
+            while begin.elapsed() < seconds {
+                let frame = Instant::now();
+                studio.0.update();
+                card.poll(PollType::wait_indefinitely()).unwrap();
+                took.push(frame.elapsed().as_secs_f64() * 1e3);
+                // Leave the GPU available for interactive work between samples.
+                std::thread::sleep(Duration::from_millis(80).saturating_sub(frame.elapsed()));
+            }
+            took.sort_by(f64::total_cmp);
+            let (median, p95, p99) = frame_times(&took);
+            let world = studio.0.world();
+            let model = &world.resource::<State>().model;
+            let scene = model.scene.time;
+            assert!(scene > 0. && scene.is_finite() && !model.history.is_empty(), "{}", entry.id);
+            println!(
+                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{}",
+                start.elapsed().as_secs_f64(),
+                entry.id,
+                took.len(),
+                took.last().unwrap(),
+                model.history.len(),
+                world.resource::<Assets<Mesh>>().len(),
+                world.resource::<Assets<Image>>().len(),
+                world.resource::<Assets<StandardMaterial>>().len(),
+                model.cycle_report.is_some()
+            );
+        }
     }
 }

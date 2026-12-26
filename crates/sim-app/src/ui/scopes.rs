@@ -210,8 +210,6 @@ fn title(ui: &mut Ui, scope: &Shown) {
 fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &mut Vec<Action>) {
     let tr = |key: &str| model.tr.tr(key).to_string();
     title(ui, scope);
-    let points =
-        |line: &Drawn| -> Vec<[f64; 2]> { line.trace.points.iter().map(|[t, v]| [*t, v * scope.scale]).collect() };
     let cursors = model.math.cursors;
     // The cursor under the pointer since the last frame: a drag takes it along in place of the plot.
     let grip = ui.id().with(("cursor", scope.id));
@@ -231,15 +229,26 @@ fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &
                 // Nothing finer than the line is wide shows, and along a dashed one less: each dash is a shape of its own.
                 let (wide, off) = if line.reference { (3.0, 2.0 * off) } else { (1.5, off) };
                 let count = f64::from(plot.response().rect.width()) / wide;
-                let mut points = columns(&line.trace.points, [seen.min()[0], seen.max()[0]], count, off);
-                points.iter_mut().for_each(|p| p[1] *= scope.scale);
-                shapes(plot, &points, line.color);
-                let drawn = Line::new(line.name.clone(), points).color(line.color);
-                plot.line(if line.reference {
-                    drawn.style(LineStyle::dashed_dense()).width(1.2)
-                } else {
-                    drawn.width(1.8)
-                });
+                let mut isolated = Vec::new();
+                let original = model.scope_detail(line.of, [seen.min()[0], seen.max()[0]]);
+                for segment in original.as_ref().unwrap_or(&line.trace).segments() {
+                    if let &[[t, v]] = segment {
+                        isolated.push([t, v * scope.scale]);
+                        continue;
+                    }
+                    let mut points = columns(segment, [seen.min()[0], seen.max()[0]], count, off);
+                    points.iter_mut().for_each(|p| p[1] *= scope.scale);
+                    shapes(plot, &points, line.color);
+                    let drawn = Line::new(line.name.clone(), points).color(line.color);
+                    plot.line(if line.reference {
+                        drawn.style(LineStyle::dashed_dense()).width(1.2)
+                    } else {
+                        drawn.width(1.8)
+                    });
+                }
+                if !isolated.is_empty() {
+                    plot.points(Points::new(line.name.clone(), isolated).color(line.color).radius(2.0));
+                }
             }
             // Unnamed, so that it stays out of the legend.
             if let Some(time) = timeline.time {
@@ -283,7 +292,23 @@ fn one(ui: &mut Ui, model: &Model, timeline: Timeline, scope: &Shown, actions: &
     {
         actions.push(Action::Timeline(Timeline { time: Some(at.x), playing: false, ..timeline }));
     }
-    let series = || scope.lines.iter().map(|line| (line.name.clone(), points(line), false)).collect();
+    let series = || {
+        scope
+            .lines
+            .iter()
+            .map(|line| {
+                // A break marker keeps one clipboard column and one legend entry per line.
+                let mut points = Vec::with_capacity(line.trace.points.len());
+                for segment in line.trace.segments() {
+                    if !points.is_empty() {
+                        points.push([f64::NAN; 2]);
+                    }
+                    points.extend(segment.iter().map(|[t, v]| [*t, v * scope.scale]));
+                }
+                (line.name.clone(), points, false)
+            })
+            .collect()
+    };
     save_menu_with(&drawn, model, &scope.title, &tr("ui-time"), series, actions, |ui, at, actions| {
         for (i, name) in CURSORS.into_iter().enumerate() {
             if ui.button(model.tr.tr_arg("ui-cursor-here", name)).clicked() {

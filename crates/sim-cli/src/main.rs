@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod bundle;
 mod design;
+mod evidence;
 mod help;
 mod line;
 mod practice;
@@ -97,13 +98,16 @@ const COMMON: [&str; 31] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 18] = [
+const FLAGS: [&str; 21] = [
+    "--campaign",
+    "--gear-envelope",
     "--faces",
     "--known-frame",
     "--curve",
     "--cycle",
     "--time-optimal",
     "--bands",
+    "--all-poses",
     "--numerics",
     "--worst",
     "--explain",
@@ -399,6 +403,8 @@ fn tell_not_finite<'a>(tr: &Translations, verdicts: impl IntoIterator<Item = &'a
 fn command_options(command: Option<&str>) -> &'static [&'static str] {
     match command {
         Some("run") => &[
+            "--channels",
+            "--expect-channels",
             "--move",
             "--cycle",
             "--trajectory",
@@ -411,6 +417,8 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--every",
         ],
         Some("stop") => &[
+            "--gear-envelope",
+            "--corners",
             "--category",
             "--points",
             "--path",
@@ -422,7 +430,9 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--report",
         ],
         Some("accuracy") => &["--points", "--repeats", "--dwell", "--bands", "--samples", "--seed", "--report"],
-        Some("analyze") => &["--trajectory", "--path", "--time-optimal", "--points", "--breakdown", "--budget"],
+        Some("analyze") => {
+            &["--trajectory", "--path", "--time-optimal", "--points", "--breakdown", "--budget", "--balance"]
+        }
         Some("sweep") => &["--from", "--to", "--count", "--amplitude"],
         Some("optimise") => &["--runs", "--nominal", "--pareto", "--worst", "--path", "--time-optimal"],
         Some("search") => &[
@@ -434,6 +444,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
             "--drives",
             "--rank-by",
             "--prices",
+            "--alternatives",
             "--part",
             "--weights",
             "--robust",
@@ -442,19 +453,29 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         ],
         Some("transmission") => &["--key", "--from", "--to", "--count", "--gearboxes"],
         Some("compare-kinematics") => &["--machines", "--vendor", "--series", "--gearboxes", "--drives", "--rank-by"],
-        Some("verdicts") => {
-            &["--bands", "--samples", "--seed", "--worst", "--path", "--time-optimal", "--explain", "--numerics"]
-        }
-        Some("numerics") => &["--path", "--time-optimal"],
+        Some("verdicts") => &[
+            "--bands",
+            "--samples",
+            "--seed",
+            "--worst",
+            "--path",
+            "--time-optimal",
+            "--explain",
+            "--numerics",
+            "--evidence",
+        ],
+        Some("numerics") => &["--path", "--time-optimal", "--converge"],
+        Some("component") => &["--study"],
+        Some("uncertainty") => &["--sigma", "--correlation"],
         Some("sensitivity") => &["--delta", "--group", "--method", "--samples", "--seed", "--result"],
         Some("step") => &["--axis-index", "--size", "--time"],
         Some("bode") => &["--axis-index", "--from", "--to", "--count", "--amplitude"],
         Some("tuning") => &["--size", "--amplitude"],
-        Some("margins") => &["--bands"],
-        Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch"],
+        Some("margins") => &["--bands", "--all-poses", "--corners"],
+        Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch", "--bands", "--corners"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points", "--report"],
-        Some("faults") => &[],
+        Some("faults") => &["--campaign", "--points", "--category"],
         Some("diagnose") => &["--report"],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
@@ -487,7 +508,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("aas") => &["--shell", "--binary", "--fmi"],
         Some("parameters") => &["--family"],
         Some("report") => &["--bands", "--numerics", "--full-physics"],
-        Some("why") => &["--path", "--time-optimal"],
+        Some("why") => &["--path", "--time-optimal", "--responses"],
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
@@ -501,7 +522,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
-        Some("from-cad") => &["--faces", "--plan"],
+        Some("from-cad") => &["--faces", "--plan", "--mates-m"],
         Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
@@ -537,6 +558,50 @@ fn choose_catalogue(args: &Args) -> Result<(), Failure> {
 /// The machine, the text its config was read from with that file's name (`None`: its own), the config with the parts
 /// named and the one with every option in it.
 type Configured = (&'static MachineEntry, String, Option<String>, Config, Config);
+
+fn component(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::study;
+    let path = args.option("--study").ok_or(Failure("cli-error-missing-value", "--study".into()))?;
+    let text = read(path)?;
+    let (entry, cfg) = machine_and_config(args)?;
+    let mut sim = Sim::new(entry, &cfg)?;
+    let load = analyse_cycle_with(&mut sim, false).map_err(|e| Failure(e.key, String::new()))?;
+    tell_faults(tr, &load.faults, sim.machine.motors());
+    let signals = study::signals(&load, |i| sim.machine.motor_linear(i));
+    let rows = study::calculate(&text, &signals).map_err(|why| Failure("cli-error-component", why))?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "case,model,quantity,value,unit,formula,source,inputs,status").map_err(io)?;
+    for r in rows {
+        use project::field;
+        writeln!(
+            out,
+            "{},{},{},{},{},{},{},{},unvalidated",
+            field(&r.id),
+            field(&r.model),
+            r.quantity,
+            r.value,
+            field(r.unit),
+            field(r.formula),
+            field(&r.source),
+            field(&r.inputs)
+        )
+        .map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
+
+fn inventory(args: &Args) -> Result<(), Failure> {
+    let (entry, text, _, named, cfg) = text_and_configs(args)?;
+    let origins = sim_components::marks::Origins::new(entry, &text, &named, &cfg)?;
+    let mut out = output(args, "--out")?;
+    writeln!(out, "path,value,source,low,high,coverage").map_err(io)?;
+    for v in sim_components::provenance::inventory(&text, cfg.table(), Some(&origins)) {
+        let limits = v.bounds.map_or_else(|| ",".to_owned(), |[a, b]| format!("{a},{b}"));
+        writeln!(out, "{},{},{},{limits},{}", project::field(&v.path), v.value, v.source.id(), v.coverage())
+            .map_err(io)?;
+    }
+    out.flush().map_err(io)
+}
 
 fn text_and_configs(args: &Args) -> Result<Configured, Failure> {
     let ((entry, named), (_, cfg)) = (named_config(args)?, machine_and_config(args)?);
@@ -590,6 +655,9 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("sweep") => sweep(args, tr),
         Some("sensitivity") => sensitivity(args, tr),
         Some("verdicts") => verdicts(args, tr),
+        Some("inventory") => inventory(args),
+        Some("component") => component(args, tr),
+        Some("uncertainty") => precision::uncertainty(args, tr),
         Some("numerics") => numerics(args, tr),
         Some("search") => search(args, tr),
         Some("transmission") => transmission(args, tr),
@@ -608,7 +676,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("fit") => fit(args, tr),
         Some("identify") => identify(args, tr),
         Some("check-dataset") => check_dataset(args, tr),
-        Some("compare") => compare(args),
+        Some("compare") => compare(args, tr),
         Some("fmu") => fmu(args),
         Some("aas") => aas(args),
         Some("parameters") => parameters(args, tr),
@@ -749,7 +817,7 @@ fn names_part(assignment: &str) -> bool {
     assignment.trim_start().starts_with("parts.")
 }
 
-fn start(args: &Args, tr: &Translations) -> Result<Sim, Failure> {
+fn start(args: &Args, tr: &Translations) -> Result<(Sim, &'static MachineEntry, Config), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let mut sim = Sim::new(entry, &cfg)?;
     for v in &sim.limit_violations {
@@ -777,7 +845,7 @@ fn start(args: &Args, tr: &Translations) -> Result<Sim, Failure> {
     if let Some(command) = command {
         sim.command(command).map_err(|e| Failure(e.key, String::new()))?;
     }
-    Ok(sim)
+    Ok((sim, entry, cfg))
 }
 
 /// With `--path FILE` (and `--time-optimal`) of `verdicts`, `search` and `optimise`: the config with that path in place
@@ -988,40 +1056,51 @@ fn upgrade(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// of the trace. With `--tolerance NAME=LIMIT,...` (the names are the table's columns) the twin is judged instead: one
 /// row per motor and limit, `motor,quantity,value,limit,result`, exit code 1 where a value is above its limit.
 fn replay(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    const QUANTITIES: [&str; 4] =
-        ["torque_rms_nm", "torque_peak_nm", "following_error_rms_rad", "following_error_peak_rad"];
+    use sim_components::trace::residual_names;
+    let (entry, cfg) = machine_and_config(args)?;
+    let machine = (entry.build)(&cfg)?;
+    let motors = machine.motors().to_vec();
+    let linear: Vec<_> = (0..motors.len()).map(|k| machine.motor_linear(k)).collect();
+    let names: Vec<_> = [false, true].into_iter().filter(|l| linear.contains(l)).flat_map(residual_names).collect();
     let limits = match args.option("--tolerance") {
         None => None,
         Some(text) => {
             let bad = || Failure("cli-error-bad-argument", format!("--tolerance {text}"));
-            let mut limits = [None; 4];
+            let mut limits = std::collections::BTreeMap::new();
             for part in text.split(',') {
                 let (name, value) = part.split_once('=').ok_or_else(bad)?;
-                let at = QUANTITIES.iter().position(|q| *q == name.trim()).ok_or_else(bad)?;
-                limits[at] =
-                    Some(value.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(bad)?);
+                let name = name.trim();
+                let limit = value.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(bad)?;
+                if !names.contains(&name) || limits.insert(name, limit).is_some() {
+                    return Err(bad());
+                }
+            }
+            if linear.iter().any(|&l| !residual_names(l).iter().any(|n| limits.contains_key(n))) {
+                return Err(bad());
             }
             Some(limits)
         }
     };
-    let (entry, cfg) = machine_and_config(args)?;
-    let machine = (entry.build)(&cfg)?;
-    let motors = machine.motors().to_vec();
     let measured = load_trace(args, trace_file(args)?, &motors, tr)?.trace;
     let simulated = sim_components::trace::replay(entry, &cfg, &measured)?;
     match limits {
         None => {
-            println!("motor,torque_rms_nm,torque_peak_nm,following_error_rms_rad,following_error_peak_rad");
-            for (motor, d) in motors.iter().zip(differences(&measured, &simulated)) {
-                println!("{},{:.6e},{:.6e},{:.6e},{:.6e}", motor.id, d[0], d[1], d[2], d[3]);
+            println!("motor,{}", names.join(","));
+            for ((motor, &l), d) in motors.iter().zip(&linear).zip(differences(&measured, &simulated)) {
+                let own = residual_names(l);
+                let cells = names
+                    .iter()
+                    .map(|n| own.iter().position(|q| q == n).map(|k| format!("{:.6e}", d[k])).unwrap_or_default())
+                    .collect::<Vec<_>>();
+                println!("{},{}", motor.id, cells.join(","));
             }
         }
         Some(limits) => {
             println!("motor,quantity,value,limit,result");
-            for (motor, d) in motors.iter().zip(differences(&measured, &simulated)) {
-                for (q, name) in QUANTITIES.iter().enumerate() {
+            for ((motor, &l), d) in motors.iter().zip(&linear).zip(differences(&measured, &simulated)) {
+                for (q, name) in residual_names(l).into_iter().enumerate() {
                     // A difference that is not a number is no pass.
-                    if let Some(limit) = limits[q] {
+                    if let Some(&limit) = limits.get(name) {
                         println!("{},{name},{:.6e},{limit:.6e},{}", motor.id, d[q], judged(d[q] <= limit));
                     }
                 }
@@ -1847,7 +1926,8 @@ fn cell(names: &[&str]) -> String {
 /// (`catalog::search_elements`), one row each, those that pass first, the lightest at the top.
 fn search_part(args: &Args, kind: &str) -> Result<(), Failure> {
     // Of the motor search only: beside a part they would be left out without a word.
-    const MOTORS: [&str; 10] = [
+    const MOTORS: [&str; 11] = [
+        "--alternatives",
         "--vendor",
         "--series",
         "--gearboxes",
@@ -1930,12 +2010,48 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
     }
     rank_by(&mut found, &by);
+    if let Some(file) = args.option("--alternatives") {
+        if args.option("--out") == Some(file) {
+            return Err(Failure("cli-error-conflict", "--out --alternatives".into()));
+        }
+        let shortlist = sim_components::search::alternatives(&found, prices.is_some());
+        let mut out = output(args, "--alternatives")?;
+        writeln!(
+            out,
+            "rank,axis,motor,gearbox,drive,supply,installed_mass_kg,energy_j,cycle_s,price,max_normalized_gap,estimated"
+        )
+        .map_err(io)?;
+        for a in &shortlist {
+            let c = &found[a.index];
+            let f = c.figures.as_ref().unwrap();
+            let price = c.price.map_or(String::new(), |p| p.to_string());
+            writeln!(
+                out,
+                "{},{},{},{},{},{},{},{},{},{},{},{}",
+                a.index + 1,
+                project::field(&c.axis),
+                project::field(c.article),
+                project::field(&c.gearbox),
+                project::field(c.drive),
+                project::field(c.supply),
+                c.cost,
+                f.energy_j,
+                f.cycle_s,
+                price,
+                a.regret,
+                project::field(&f.estimated.join(" "))
+            )
+            .map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        eprintln!("{}", tr.tr_arg("cli-search-alternatives", &shortlist.len().to_string()));
+    }
     let on_front = front(&found);
     let robust = robust.map(|top| robust_ranking(entry, &cfg, &duties, &found, top));
     if let Some((_, changed)) = &robust {
         eprintln!("{}", tr.tr(if *changed { "cli-search-robust-changed" } else { "cli-search-robust-same" }));
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = sim_components::analysis::threads().min(found.len());
     let tried = found.iter().filter(|c| !c.article.is_empty());
     eprintln!(
         "{}",
@@ -2244,7 +2360,14 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     if args.flag("--explain") && args.flag("--bands") {
         return Err(Failure("cli-error-explain", String::new()));
     }
-    if args.flag("--numerics") && args.flag("--worst") {
+    let evidence = args.option("--evidence");
+    if let Some(path) = evidence
+        && args.option("--out").is_some_and(|csv| path == csv || path == format!("{csv}.source.toml"))
+    {
+        return Err(Failure("cli-error-bad-argument", path.to_string()));
+    }
+    let numerics = args.flag("--numerics") || evidence.is_some();
+    if numerics && args.flag("--worst") {
         return Err(Failure("cli-error-numerics", String::new()));
     }
     if args.flag("--worst") {
@@ -2304,7 +2427,6 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some(samples) => verdict_bands_sampled(entry, &cfg, &bounds(&cfg)?, samples, seed.unwrap_or(1) as u64)?,
         None => verdict_bands(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?,
     };
-    let numerics = args.flag("--numerics");
     if numerics {
         sim_components::numerics::study(entry, &cfg)?.mark(&mut bands);
     }
@@ -2376,7 +2498,20 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
             eprintln!("{}", tr.tr_arg("cli-verdicts-on-estimates", &resting.join(", ")));
         }
     }
-    out.flush().map_err(io)
+    out.flush().map_err(io)?;
+    if let Some(path) = evidence {
+        evidence::Evidence {
+            entry,
+            config: &cfg,
+            named: &named,
+            text: &text,
+            origins: &origins,
+            machine: &*machine,
+            motors: &ids,
+        }
+        .write(path, args, &bands, tr)?;
+    }
+    Ok(())
 }
 
 /// The order a figure closed in with, empty where it did not.
@@ -2392,24 +2527,52 @@ fn numerics(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let cfg = path_instead(args, entry, cfg)?;
     let machine = (entry.build)(&cfg)?;
     let id = |motor: Option<usize>| motor.map_or("", |k| machine.motors()[k].id);
-    let found = sim_components::numerics::study(entry, &cfg)?;
+    let relative = args.number("--converge")?;
+    let (found, steps) = if let Some(target) = relative {
+        sim_components::numerics::converge(entry, &cfg, target)?
+    } else {
+        (sim_components::numerics::study(entry, &cfg)?, 0)
+    };
     let mut out = output(args, "--out")?;
-    writeln!(out, "figure,motor,value,limit,result,error,sampling_error,order,unit").map_err(io)?;
+    let extra = if relative.is_some() { ",substeps,relative_target,accuracy" } else { "" };
+    writeln!(out, "figure,motor,value,limit,result,error,sampling_error,order,unit{extra}").map_err(io)?;
+    let accuracy = |value, n: &sim_components::numerics::Numerical| {
+        let Some(target) = relative else { return String::new() };
+        let status = if n.within(value, target) {
+            "within"
+        } else {
+            CHECK_FAILED.store(true, Ordering::Relaxed);
+            "unresolved"
+        };
+        format!(",{steps},{target},{status}")
+    };
     for f in &found.figures {
         let unit = f.unit(f.motor.is_some_and(|k| machine.motor_linear(k)));
         let (value, n) = (significant(f.value), &f.numerical);
-        writeln!(out, "{},{},{value},,,{:.1e},{:.1e},{},{unit}", f.id, id(f.motor), n.error, n.sampling, order(n))
-            .map_err(io)?;
-    }
-    for (v, n) in &found.checks {
+        let quality = accuracy(f.value, n);
         writeln!(
             out,
-            "{},{},{},{},{},{:.1e},{:.1e},{},{}",
+            "{},{},{value},,,{:.1e},{:.1e},{},{unit}{quality}",
+            f.id,
+            id(f.motor),
+            n.error,
+            n.sampling,
+            order(n)
+        )
+        .map_err(io)?;
+    }
+    for (v, n) in &found.checks {
+        let quality = accuracy(v.value, n);
+        let mut judged = *n;
+        judged.undecided |= relative.is_some_and(|t| !n.within(v.value, t));
+        writeln!(
+            out,
+            "{},{},{},{},{},{:.1e},{:.1e},{},{}{quality}",
             v.check,
             id(v.motor),
             significant(v.value),
             significant(v.limit),
-            decided(v.ok, Some(*n)),
+            decided(v.ok, Some(judged)),
             n.error,
             n.sampling,
             order(n),
@@ -2592,7 +2755,7 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let mut sim = Sim::new(entry, &cfg)?;
     // The effect views cost a machine evaluation per step: only when they are written.
-    let views = args.option("--breakdown").is_some() || args.option("--budget").is_some();
+    let views = ["--breakdown", "--budget", "--balance"].iter().any(|key| args.option(key).is_some());
     let load = match poses(args, &sim, &cfg, tr)? {
         Some(points) => analyse_trajectory_with(&mut sim, points, views),
         None => analyse_cycle_with(&mut sim, views),
@@ -2709,6 +2872,47 @@ fn analyze(args: &Args, tr: &Translations) -> Result<(), Failure> {
             }
             writeln!(out, "{},torque,{:.6e},{:.6e},{}", motor.id, m.peak_torque, m.rms_torque, units(k).0)
                 .map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+    }
+    if args.option("--balance").is_some() {
+        let mut out = output(args, "--balance")?;
+        writeln!(out, "quantity,axis,unit,value,limit,result").map_err(io)?;
+        let budget = load.budget.as_ref();
+        if let Some(b) = budget {
+            for (name, value, limit) in b.closure() {
+                let (bound, status) = if let Some(max) = limit.filter(|_| value.is_finite()) {
+                    (max.to_string(), judged(value.abs() <= max))
+                } else {
+                    CHECK_FAILED.store(true, Ordering::Relaxed);
+                    (String::new(), "undecided")
+                };
+                writeln!(out, "{name},,J,{value},{bound},{status}").map_err(io)?;
+            }
+        } else {
+            CHECK_FAILED.store(true, Ordering::Relaxed);
+            writeln!(out, "total,,J,,,unavailable").map_err(io)?;
+        }
+        let fixed = !cfg.bool("effects.base_compliance").unwrap_or(false);
+        if let Some(p) = budget.and_then(|b| b.impulse) {
+            let mount = p.to_support(fixed);
+            for (k, axis) in ["x", "y", "z", "rx", "ry", "rz"].into_iter().enumerate() {
+                let unit = if k < 3 { "N s" } else { "N m s" };
+                for (id, v) in [("momentum_change", p.change[k]), ("external_impulse", p.external[k])] {
+                    writeln!(out, "{id},{axis},{unit},{v},,integrated").map_err(io)?;
+                }
+                if let Some(j) = mount {
+                    writeln!(out, "support_impulse,{axis},{unit},{},,derived", j[k]).map_err(io)?;
+                    if k < 3 {
+                        writeln!(out, "first_moment_residual,{axis},kg m,{},,residual", p.first_residual[k])
+                            .map_err(io)?;
+                    }
+                } else {
+                    writeln!(out, "support_impulse,{axis},{unit},,,unavailable").map_err(io)?;
+                }
+            }
+        } else {
+            writeln!(out, "momentum_change,,,,,unavailable").map_err(io)?;
         }
         out.flush().map_err(io)?;
     }
@@ -2836,7 +3040,7 @@ fn tuning(args: &Args) -> Result<(), Failure> {
     writeln!(out, "axis,rise_time_s,overshoot,settling_time_s,bandwidth_hz").map_err(io)?;
     // The bandwidth needs the response up to its first point below -3 dB: measured a batch of frequencies at a time, as
     // many as there are processors, lowest first, up to the batch that has that point.
-    let batch = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let batch = sim_components::analysis::threads();
     for (i, axis) in axes.iter().enumerate() {
         let step = step_response(entry, &cfg, i, number(args, "--size", 0.001)?, 0.5)?;
         let mut response = Vec::new();
@@ -2853,6 +3057,10 @@ fn tuning(args: &Args) -> Result<(), Failure> {
     out.flush().map_err(io)
 }
 
+fn corner_keys(args: &Args) -> Vec<String> {
+    args.options("--corners").into_iter().flat_map(|s| s.split(',')).map(|s| s.trim().to_owned()).collect()
+}
+
 /// `margins <machine> [--bands]`: per motor the stability margins of its velocity loop (`velocity_loop_margins`), for
 /// the config as it is at each pose its cycle stops at (`margin_poses`; the start pose's run is named "") and with
 /// `--bands` with each value of `[bounds]` at its low and at its high bound at the start pose. With several poses each
@@ -2865,13 +3073,19 @@ fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::analysis::{bounds, velocity_loop_margins};
     let (entry, cfg) = machine_and_config(args)?;
     let motors = (entry.build)(&cfg)?.motors().to_vec();
-    let runs = velocity_loop_margins(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?;
+    let sweep = args.flag("--all-poses") || args.option("--corners").is_some();
+    let runs = if sweep {
+        sim_components::analysis::margin_cases(entry, &cfg, &bounds(&cfg)?, &corner_keys(args), true)?
+    } else {
+        velocity_loop_margins(entry, &cfg, &if args.flag("--bands") { bounds(&cfg)? } else { Vec::new() })?
+    };
     let mut out = output(args, "--out")?;
     writeln!(out, "run,motor,crossover_hz,phase_margin_deg,gain_margin_db,peak_sensitivity,peak_frequency_hz,play_margin_db,result")
         .map_err(io)?;
     for (run, margins) in &runs {
         for (motor, m) in motors.iter().zip(margins) {
-            let result = judged(m.stable());
+            let result =
+                judged(if sweep { m.meets_targets(&sim_components::tune::Targets::default()) } else { m.stable() });
             if let Some(h) = m.hammering {
                 let at = format!("{:.0} Hz, {:.2} N m", h.frequency_hz, h.torque_nm);
                 let run = if run.is_empty() { String::new() } else { format!("{run}, ") };
@@ -2895,7 +3109,11 @@ fn margins(args: &Args, tr: &Translations) -> Result<(), Failure> {
         }
     }
     // The poses' runs come first (`velocity_loop_margins`): where over them each margin is least.
-    let poses = runs.iter().take_while(|(run, _)| run.is_empty() || run.starts_with("start.pose=")).count();
+    let poses = if sweep {
+        runs.len()
+    } else {
+        runs.iter().take_while(|(run, _)| run.is_empty() || run.starts_with("start.pose=")).count()
+    };
     for (k, motor) in motors.iter().enumerate().filter(|_| poses > 1) {
         let least = |of: fn(&sim_components::analysis::LoopMargins) -> f64, unit: &str| {
             let (value, run) = runs[..poses]
@@ -2932,7 +3150,11 @@ fn tune(args: &Args, tr: &Translations) -> Result<(), Failure> {
         gain_margin_db: number(args, "--gain-margin", defaults.gain_margin_db)?,
         notch: !args.flag("--no-notch"),
     };
-    let tuned = sim_components::tune::velocity_loops(entry, &cfg, &targets)?;
+    let tuned = if args.flag("--bands") || args.option("--corners").is_some() {
+        sim_components::tune::robust_loops(entry, &cfg, &targets, &corner_keys(args))?
+    } else {
+        sim_components::tune::velocity_loops(entry, &cfg, &targets)?
+    };
     let mut out = output(args, "--out")?;
     writeln!(
         out,
@@ -3085,6 +3307,51 @@ fn study_report(
 fn faults(args: &Args) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let mut out = output(args, "--out")?;
+    if args.flag("--campaign") {
+        let category = stop_category(args, "--category")?;
+        let grid = args.whole("--points", 0, 0, 1000)?;
+        let scenarios = sim_components::stop::campaign(entry, &cfg, category, grid)?;
+        writeln!(out, "part,kind,triggers,max_time_s,max_distance,distance_unit,hard_stop,tripped,complete,result")
+            .map_err(io)?;
+        let unit = if (entry.build)(&cfg)?.axes().iter().any(|a| a.unit == "m") { "m" } else { "rad" };
+        for scenario in scenarios {
+            let part = project::field(&scenario.part);
+            let kind = &scenario.kind;
+            match scenario.outcome {
+                Err(e) => {
+                    let reason = project::field(&format!("{} {}", e.key(), e.detail()));
+                    writeln!(out, "{part},{kind},0,,,{unit},,,false,{reason}").map_err(io)?;
+                }
+                Ok(s) => {
+                    let hard = s.stops.iter().any(|p| p.hard_stop);
+                    let tripped = s.stops.iter().any(|p| p.tripped);
+                    let complete = s.whole && !s.stops.is_empty() && s.stops.iter().all(|p| p.ended);
+                    let status = if hard || tripped || s.verdicts.iter().any(|v| !v.ok) {
+                        "violation"
+                    } else if complete {
+                        "observed"
+                    } else {
+                        "incomplete"
+                    };
+                    let max = |f: fn(&sim_components::stop::Stop) -> f64| {
+                        s.stops.iter().map(f).max_by(f64::total_cmp).map(|v| v.to_string()).unwrap_or_default()
+                    };
+                    writeln!(
+                        out,
+                        "{part},{kind},{},{},{},{unit},{hard},{tripped},{complete},{status}",
+                        s.stops.len(),
+                        max(|p| p.time),
+                        max(|p| p.tool_distance)
+                    )
+                    .map_err(io)?;
+                }
+            }
+        }
+        return out.flush().map_err(io);
+    }
+    if args.option("--points").is_some() || args.option("--category").is_some() {
+        return Err(Failure("cli-error-bad-argument", "--campaign".into()));
+    }
     writeln!(out, "part\tkind\tresult").map_err(io)?;
     for row in sim_components::inject::fault_table(entry, &cfg)? {
         let result = row.refused.map_or("ok".to_string(), |(key, detail)| format!("{key}: {detail}"));
@@ -3111,7 +3378,7 @@ fn diagnose(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// obstacles, the error stream says what the motion keeps from them as planned before the run, and the least clearance
 /// and first contact of the run after it.
 fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
-    let mut sim = start(args, tr)?;
+    let (mut sim, entry, cfg) = start(args, tr)?;
     let not_negative = |name: &str| -> Result<Option<f64>, Failure> {
         let value = args.number(name)?;
         match value {
@@ -3127,8 +3394,39 @@ fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let disable_at = not_negative("--disable-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let stop_at = not_negative("--stop-at")?.map(|seconds| (seconds / sim.dt).round() as u64);
     let category = stop_category(args, "--stop-category")?;
+    let signals = sim.signal_infos();
+    if args.option("--channels").is_some() || args.option("--expect-channels").is_some() {
+        let map = sim_components::provenance::channels(entry, &cfg, &signals, sim.dt, every)?;
+        if let Some(path) = args.option("--expect-channels") {
+            let expected =
+                read(path)?.parse::<toml::Table>().map_err(|e| Failure("cli-error-channels", format!("{path} {e}")))?;
+            if expected != map {
+                let key = map
+                    .keys()
+                    .chain(expected.keys())
+                    .find(|k| map.get(*k) != expected.get(*k))
+                    .map_or("", String::as_str);
+                let mut detail = key.to_owned();
+                if key == "signal"
+                    && let Some(rows) = expected.get(key).and_then(toml::Value::as_array)
+                    && let Some(actual) = map.get(key).and_then(toml::Value::as_array)
+                    && let Some(i) = rows.iter().zip(actual).position(|(a, b)| a != b)
+                {
+                    detail = format!("signal[{i}] {}", signals[i].id);
+                }
+                return Err(Failure("cli-error-channels", format!("{path} {detail}")));
+            }
+        }
+        if let Some(path) = args.option("--channels") {
+            if args.option("--out") == Some(path) || args.option("--expect-channels") == Some(path) {
+                return Err(Failure("cli-error-bad-argument", path.to_string()));
+            }
+            let text = toml::to_string(&map).map_err(|e| Failure("cli-error-channels", e.to_string()))?;
+            write_file(path, text.as_bytes())?;
+        }
+    }
     let mut out = output(args, "--out")?;
-    let header: Vec<String> = sim.signal_infos().iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
+    let header: Vec<String> = signals.iter().map(|s| format!("{}[{}]", s.id, s.unit)).collect();
     writeln!(out, "{}", header.join(",")).map_err(io)?;
     let mut sample = Vec::new();
     for step in 0..=(seconds / sim.dt).round() as u64 {
@@ -3167,6 +3465,61 @@ fn stop_category(args: &Args, option: &str) -> Result<sim_components::StopCatego
 /// figure instead, the worst case within the bounds among them (`practice::study`).
 fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     use sim_components::stop::{Moment, Stop};
+    if args.flag("--gear-envelope") {
+        for option in ["--category", "--worst", "--samples", "--seed", "--report"] {
+            if args.flag(option) {
+                return Err(Failure("cli-error-conflict", format!("--gear-envelope {option}")));
+            }
+        }
+        let (entry, cfg) = machine_and_config(args)?;
+        let cfg = path_instead(args, entry, cfg)?;
+        let (_, named) = named_config(args)?;
+        let crossed = corner_keys(args);
+        let bounds = if args.flag("--bands") || !crossed.is_empty() {
+            sim_components::stop::stop_bounds(entry, &cfg)?
+        } else {
+            Vec::new()
+        };
+        let grid = args.whole("--points", 20, 0, 10_000)?;
+        let gears = sim_components::stop::gear_envelope(entry, &named, &cfg, grid, &bounds, &crossed)?;
+        let mut out = output(args, "--out")?;
+        writeln!(
+            out,
+            "motor,triggers,complete,category,trigger_s,after_s,peak_nm,limit_at_peak_nm,min_reserve_nm,settings,result"
+        )
+        .map_err(io)?;
+        let cell = |v: Option<f64>| v.map(|x| x.to_string()).unwrap_or_default();
+        if gears.is_empty() {
+            CHECK_FAILED.store(true, Ordering::Relaxed);
+            eprintln!("{}", tr.tr("cli-no-gear-peaks"));
+        }
+        for g in gears {
+            let result = g.passed().map(judged).unwrap_or_else(|| {
+                CHECK_FAILED.store(true, Ordering::Relaxed);
+                "undecided"
+            });
+            let keys = g.settings.iter().map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join(" ");
+            let peak = g
+                .peak
+                .map(|p| format!("{},{},{},{}", g.category, g.trigger_s, p.after, p.torque))
+                .unwrap_or_else(|| ",,,".into());
+            writeln!(
+                out,
+                "{},{},{},{peak},{},{},{},{result}",
+                g.motor,
+                g.triggers,
+                g.complete,
+                cell(g.limit_at_peak),
+                cell(g.reserve),
+                project::field(&keys)
+            )
+            .map_err(io)?;
+        }
+        return out.flush().map_err(io);
+    }
+    if args.option("--corners").is_some() {
+        return Err(Failure("cli-error-bad-argument", "--corners".into()));
+    }
     if args.flag("--worst") || args.flag("--bands") || args.option("--report").is_some() {
         return practice::study(args, Study::Stop(Some(stop_category(args, "--category")?)), tr);
     }
@@ -3175,9 +3528,19 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let category = stop_category(args, "--category")?;
     let points = args.whole("--points", 20, 0, 10_000)?;
     let study = sim_components::stop::study(entry, &cfg, category, points)?;
-    let axes = (entry.build)(&cfg)?.axes().to_vec();
+    let machine = (entry.build)(&cfg)?;
+    let axes = machine.axes();
+    let (_, named) = named_config(args)?;
+    let gears = sim_components::stop::gear_findings(&study, &named, &cfg, machine.motors())?;
     let mut out = output(args, "--out")?;
-    let distances: Vec<String> = axes.iter().map(|a| format!("{}_distance[{}]", a.id, a.unit)).collect();
+    let mut distances: Vec<String> = axes.iter().map(|a| format!("{}_distance[{}]", a.id, a.unit)).collect();
+    distances.extend(axes.iter().map(|a| format!("{}_trigger_rate[{}/s]", a.id, a.unit)));
+    distances.extend(["held_share[1]".to_string(), "brake_after[s]".to_string()]);
+    let gear_columns: Vec<_> = gears.iter().map(|g| machine.motors().iter().position(|m| m.id == g.of)).collect();
+    for gear in &gears {
+        distances.push(format!("{}_gearbox_peak[Nm]", gear.of));
+        distances.push(format!("{}_gearbox_peak_after[s]", gear.of));
+    }
     // As `stop::study` measures: over the axes in m, or over all of them where none is (then rad).
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     writeln!(
@@ -3188,9 +3551,20 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     )
     .map_err(io)?;
     let row = |s: &Stop, moment: String| {
-        let axes: Vec<String> = s.axis_distance.iter().map(|d| format!("{d:.6}")).collect();
+        let mut axes: Vec<String> = s.axis_distance.iter().map(|d| format!("{d:.6}")).collect();
+        axes.extend(s.trigger_rates.iter().map(|rate| rate.to_string()));
+        axes.push(s.held_share.to_string());
+        axes.push(s.brake_after.map(|v| v.to_string()).unwrap_or_default());
+        for &column in &gear_columns {
+            if let Some(peak) = column.and_then(|k| s.gear.get(k).copied().flatten()) {
+                axes.push(format!("{:.9e}", peak.torque));
+                axes.push(format!("{:.9e}", peak.after));
+            } else {
+                axes.extend([String::new(), String::new()]);
+            }
+        }
         format!(
-            "{moment},{:.4},{:.6},{:.4},{},{:.3},{},{:.2},{:.4},{},{}",
+            "{moment},{},{:.6},{},{},{:.3},{},{:.2},{:.4},{},{}",
             s.at,
             s.tool_distance,
             s.time,
@@ -3217,6 +3591,20 @@ fn stop(args: &Args, tr: &Translations) -> Result<(), Failure> {
     }
     if !study.whole {
         eprintln!("{}", tr.tr("stop-pass-cut"));
+    }
+    for gear in &gears {
+        if let (Some(limit), Some(ok)) = (gear.limit, gear.ok) {
+            let detail = format!(
+                "stop-gearbox-peak ({}): {} / {} N m {}",
+                gear.of,
+                significant(gear.value),
+                significant(limit),
+                judged(ok)
+            );
+            eprintln!("{}", tr.tr_arg("cli-stop-verdict", &detail));
+        } else {
+            eprintln!("{}", tr.tr_arg("stop-no-gear-limit", &gear.of));
+        }
     }
     for v in &study.verdicts {
         let result = judged(v.ok);
@@ -3481,7 +3869,7 @@ fn parts(args: &Args, tr: &Translations) -> Result<(), Failure> {
 /// `compare <machine> --effect NAME`: the cycle run with `effects.NAME` on and with it off (`compare_effect`). Writes
 /// every signal, or those `--signal ID` names (it may repeat), once per millisecond of the measured pass, on and off
 /// side by side; `--differences FILE` the peak and the RMS of on less off per signal.
-fn compare(args: &Args) -> Result<(), Failure> {
+fn compare(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let effect = args.option("--effect").ok_or(Failure("cli-error-missing-value", "--effect".into()))?;
     let found = sim_components::analysis::compare_effect(entry, &cfg, effect)?;
@@ -3499,11 +3887,26 @@ fn compare(args: &Args) -> Result<(), Failure> {
     let header: Vec<String> =
         chosen.iter().map(|&i| &found.signals[i]).map(|s| format!("{0}.on[{1}],{0}.off[{1}]", s.id, s.unit)).collect();
     writeln!(out, "time[s],{}", header.join(",")).map_err(io)?;
-    for (on, off) in found.on.iter().zip(&found.off) {
-        let cells: Vec<String> = chosen.iter().map(|&i| format!("{:.9e},{:.9e}", on[i], off[i])).collect();
-        writeln!(out, "{:.4},{}", on[0], cells.join(",")).map_err(io)?;
+    let mut matched = 0;
+    let mut span = [0.0; 2];
+    for at in found.matches() {
+        if matched == 0 {
+            span[0] = found.on[at.row][0];
+        }
+        span[1] = found.on[at.row][0];
+        matched += 1;
+        let on = &found.on[at.row];
+        let cells: Vec<String> =
+            chosen.iter().map(|&i| format!("{:.9e},{:.9e}", on[i], at.value(|j| found.off[j][i]))).collect();
+        writeln!(out, "{},{}", on[0], cells.join(",")).map_err(io)?;
     }
     out.flush().map_err(io)?;
+    if matched == 0 {
+        return Err(Failure("cli-no-overlap", String::new()));
+    }
+    let coverage =
+        format!("{matched} / {} (on), {} (off), {} … {} s", found.on.len(), found.off.len(), span[0], span[1]);
+    eprintln!("{}", tr.tr_arg("cli-compare-coverage", &coverage));
     if args.option("--differences").is_some() {
         let mut out = output(args, "--differences")?;
         writeln!(out, "signal,unit,peak_difference,rms_difference").map_err(io)?;

@@ -193,6 +193,47 @@ pub struct Inertial {
 }
 
 impl Inertial {
+    /// A finite body of positive mass. With x relative to the centre of mass,
+    /// Q = ∫ x xᵀ dm = ½ tr(I) Id − I must be positive semidefinite, even for
+    /// a non-diagonal inertia tensor. Allow rods, plates and point masses.
+    pub fn physically_possible(&self) -> bool {
+        if !(self.mass.is_finite()
+            && self.mass > 0.0
+            && self.com.iter().all(|v| v.is_finite())
+            && self.inertia.iter().flatten().all(|v| v.is_finite()))
+        {
+            return false;
+        }
+        let norm = self.inertia.iter().flatten().fold(0.0_f64, |a, v| a.max(v.abs()));
+        if norm == 0.0 {
+            return true;
+        }
+        // Dimensionless allowance for roundoff from meshing and rotations.
+        // Shift before testing the minors so even nearly singular tensors
+        // get the same tolerance on eigenvalues, not on their product.
+        const TOL: f64 = 1e-10;
+        let mut q = self.inertia.map(|row| row.map(|v| -v / norm));
+        let shift = TOL - 0.5 * (q[0][0] + q[1][1] + q[2][2]);
+        for i in 0..3 {
+            q[i][i] += shift;
+            if q[i][i] < 0.0 {
+                return false;
+            }
+            for j in 0..i {
+                if (q[i][j] - q[j][i]).abs() > TOL {
+                    return false;
+                }
+                let mean = 0.5 * (q[i][j] + q[j][i]);
+                q[i][j] = mean;
+                q[j][i] = mean;
+                if q[i][i] * q[j][j] < mean * mean {
+                    return false;
+                }
+            }
+        }
+        dot(q[0], cross(q[1], q[2])) >= 0.0
+    }
+
     /// A point mass at `com`.
     pub fn point(mass: f64, com: V3) -> Inertial {
         Inertial { mass, com, inertia: [[0.0; 3]; 3] }

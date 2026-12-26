@@ -129,6 +129,7 @@ pub fn design(part: &Part, parts: &[Part]) -> Design {
         Shape::Prism { .. } => cut_of(part),
         Shape::Screw { lead, .. } => Design::Screw(*lead as f32),
         Shape::Cylinder { .. } if is(part, &["motor"]) => Design::RoundMotor,
+        Shape::Cylinder { .. } if is(part, &["pinion"]) => Design::Round,
         Shape::Cylinder { .. } if is(part, &["gearbox", "gear"]) => Design::Gearbox,
         Shape::Cylinder { .. } if is(part, &["pulley", "idler"]) && size.y < 1.5 * size.x => {
             Design::Pulley(crate::belt::pitch_on(part, parts))
@@ -390,13 +391,13 @@ pub const MEANING: Finish =
 /// Anodised aluminium, silk matt; bright machined steel; what is ground, hardened and polished: rails, shafts, rods.
 const ANODISED: Finish = Finish {
     metallic: 1.0,
-    roughness: 0.52,
+    roughness: 0.46,
     reflectance: 0.5,
     grain: Grain::Brushed,
     metal: Some([ALUMINIUM[0] * OXIDE, ALUMINIUM[1] * OXIDE, ALUMINIUM[2] * OXIDE]),
 };
 const STEEL: Finish =
-    Finish { metallic: 1.0, roughness: 0.4, reflectance: 0.5, grain: Grain::Brushed, metal: Some(IRON) };
+    Finish { metallic: 1.0, roughness: 0.34, reflectance: 0.5, grain: Grain::Brushed, metal: Some(IRON) };
 /// A plate or a bed's top as the face mill leaves it, in the grey of steel. Rough and dark enough that the softbox does not
 /// burn a face that mirrors it out to white: its highlight is F D / 4 with D = 1 / (pi 0.66^4), 0.42 of F, about what a grey
 /// paint of 0.18 gives everywhere.
@@ -407,15 +408,18 @@ const MILLED: Finish = Finish {
     ..STEEL
 };
 const GROUND: Finish = Finish { roughness: 0.25, metal: Some(STAINLESS), ..STEEL };
-const RUBBER: Finish = Finish { metallic: 0.0, roughness: 0.82, reflectance: 0.3, grain: Grain::None, metal: None };
+// Render proxies only. The normal-incidence dielectric reflectance is
+// 0.16 * reflectance². An illustrative n = 1.5 gives ((n-1)/(n+1))² = 4%.
+const GLASS: Finish = Finish { metallic: 0.0, roughness: 0.085, reflectance: 0.5, grain: Grain::None, metal: None };
+const RUBBER: Finish = Finish { roughness: 0.81, reflectance: 0.36, grain: Grain::Cast, ..GLASS };
 pub const ROPE: Finish = Finish { metallic: 0.55, roughness: 0.62, reflectance: 0.5, grain: Grain::Laid, metal: None };
 /// A cable's sheath of matt polyurethane, and a hose of the same, smooth.
 pub const SHEATH: Finish =
-    Finish { metallic: 0.0, roughness: 0.55, reflectance: 0.45, grain: Grain::None, metal: None };
+    Finish { metallic: 0.0, roughness: 0.55, reflectance: 0.45, grain: Grain::Cast, metal: None };
 pub const TUBING: Finish = Finish { metallic: 0.0, roughness: 0.22, reflectance: 0.5, grain: Grain::None, metal: None };
 /// A drawn steel pipe, zinc-plated.
 pub const PIPE: Finish = Finish { grain: Grain::None, ..STEEL };
-const PLASTIC: Finish = Finish { metallic: 0.0, roughness: 0.5, reflectance: 0.45, grain: Grain::None, metal: None };
+const PLASTIC: Finish = Finish { roughness: 0.48, grain: Grain::Cast, ..GLASS };
 const MIRROR: Finish =
     Finish { metallic: 1.0, roughness: 0.06, reflectance: 0.5, grain: Grain::None, metal: Some(STAINLESS) };
 
@@ -468,6 +472,7 @@ pub fn finish(part: &Part, design: Design) -> Finish {
     let [r, g, b] = part.color;
     let dark = r.max(g).max(b) < 0.35;
     match design {
+        _ if is(part, &["glass"]) => GLASS,
         Design::Belt => RUBBER,
         Design::Line if is(part, &["hose"]) => TUBING,
         Design::Line if is(part, &["cable"]) => SHEATH,
@@ -483,7 +488,8 @@ pub fn finish(part: &Part, design: Design) -> Finish {
         _ if is(part, &["chain"]) => Finish { roughness: 0.75, reflectance: 0.15, ..PLASTIC },
         _ if is(part, &["payload", "tote", "box", "workpiece", "core"]) => PLASTIC,
         _ if is(part, &["material"]) && !grey(part) => PLASTIC,
-        _ if is(part, &["tile", "magnets", "bumper", "foot"]) => PLASTIC,
+        _ if is(part, &["bumper", "foot"]) => RUBBER,
+        _ if is(part, &["tile", "magnets"]) => PLASTIC,
         _ if is(part, &["roll"]) => Finish { roughness: 0.55, ..PLASTIC },
         _ if is(part, &["wafer"]) => MIRROR,
         // Large castings and welded frames are painted, whatever their colour.
@@ -880,6 +886,10 @@ mod tests {
         let belt = finish_of("belt", Shape::Segment { to: [1.0, 0.0, 0.0], width: 0.02 }, [0.08; 3]);
         assert!(belt.metallic == 0.0 && belt.roughness > 0.7);
         assert_eq!(MEANING.metallic, 0.0);
+        let glass = finish_of("sight-glass", bar(), [0.05; 3]);
+        assert_eq!(glass.metallic, 0.);
+        assert!((0.16 * glass.reflectance.powi(2) - 0.04).abs() < 1e-6);
+        assert!(glass.roughness < GROUND.roughness && STEEL.roughness < ANODISED.roughness);
     }
 
     /// What has a Euro container's footprint, 400 by 600 mm, is drawn as one, in a rack on its two angles; a load of 400 by

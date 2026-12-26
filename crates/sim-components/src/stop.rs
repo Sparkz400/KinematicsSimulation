@@ -22,11 +22,34 @@ pub enum Moment {
     Energy,
 }
 
+/// Largest absolute gearbox output torque, in N m, and seconds since the trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GearPeak {
+    pub torque: f64,
+    pub after: f64,
+}
+
+impl GearPeak {
+    fn observe(&mut self, torque: f64, after: f64) {
+        // Keep the first occurrence. An invalid sample invalidates the whole observation.
+        if self.torque.is_finite() && (!torque.is_finite() || torque.abs() > self.torque) {
+            self.torque = torque.abs();
+            self.after = after;
+        }
+    }
+}
+
 /// One stop: when it was triggered (s from the start of the run) and what it came to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stop {
     pub at: f64,
     pub moment: Moment,
+    /// Signed tool rates at the command, in axis units per second.
+    pub trigger_rates: Vec<f64>,
+    /// Fraction held by the controller at the command, including a partial grip.
+    pub held_share: f64,
+    /// First observed brake-on state after the command (s). Zero if already on.
+    pub brake_after: Option<f64>,
     /// How far the tool got from where it was at the trigger, over the axes in metres (over all axes on a machine without
     /// one), and each tool axis, in its unit: the farthest, not the path, so that ringing at the end does not add up.
     pub tool_distance: f64,
@@ -45,6 +68,8 @@ pub struct Stop {
     pub resistor_energy: f64,
     /// A drive tripped on DC link overvoltage and the machine coasted from then on.
     pub tripped: bool,
+    /// Per motor, None if the machine supplies no gearbox output torque.
+    pub gear: Vec<Option<GearPeak>>,
 }
 
 /// The stops of `study`, in the order of their moments, the index of the one with the longest tool distance, whether the
@@ -253,6 +278,8 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let slack = sim.machine.setpoint_slack();
     let shared = sim.control.drive_params().shared_dc_link;
     let start = sim.time();
+    let held_share = sim.control.payload_share();
+    let brake_after = sim.control.brake_engaged().then_some(0.0);
     // A stop the controller refuses (the drives already off or stopping) leaves the machine as it goes.
     let _ = sim.command(Command::Halt(category));
     let (mut pose, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
@@ -260,7 +287,41 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let braking = rate.iter().zip(&axes).filter(|(_, a)| a.max_acc > 0.0).map(|(v, a)| v.abs() / a.max_acc);
     let braking = braking.fold(0.0, f64::max);
     let horizon = (HORIZON_FACTOR * sim.control.stop_ramp_time().max(braking)).max(SHORTEST_HORIZON_S) + STANDING_S;
+    let signals = sim.machine.signal_infos();
+    let gear: Vec<_> = sim
+        .machine
+        .motors()
+        .iter()
+        .enumerate()
+        .filter_map(|(k, m)| {
+            let id = format!("gearbox.{}.output_torque", m.id);
+            signals.iter().position(|s| s.id == id && s.unit == "N m").map(|column| (k, column))
+        })
+        .collect();
+    let mut peaks = vec![None; sim.machine.motors().len()];
+    for &(k, _) in &gear {
+        peaks[k] = Some(GearPeak::default());
+    }
+    let (mut torque, mut values) = (Vec::new(), Vec::new());
+    let mut sample = |sim: &Sim, after: f64, peaks: &mut [Option<GearPeak>]| {
+        if gear.is_empty() {
+            return;
+        }
+        sim.machine_torque_into(&mut torque);
+        values.clear();
+        sim.machine.base_signals(&sim.state, &torque, &mut values);
+        for &(k, column) in &gear {
+            if let Some(peak) = &mut peaks[k] {
+                peak.observe(values.get(column).copied().unwrap_or(f64::NAN), after);
+            }
+        }
+    };
+    sample(sim, 0.0, &mut peaks);
     let mut result = Stop {
+        gear: peaks,
+        trigger_rates: rate.clone(),
+        held_share,
+        brake_after,
         at: start,
         moment,
         tool_distance: 0.0,
@@ -279,19 +340,28 @@ fn stop(sim: &mut Sim, at: &Snapshot, moment: Moment, category: StopCategory, sl
     let (mut steps, mut still) = (0u64, 0.0);
     let mut stands: Vec<Standstill> = slow.iter().map(|[v, window]| Standstill::new(*v, *window)).collect();
     let mut swings = false;
+    let mut away = vec![0.0; axes.len()];
     while still < STANDING_S && (steps as f64) * sim.dt < if swings { horizon.max(RINGING_HORIZON_S) } else { horizon }
     {
         sim.step();
         steps += 1;
         sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
-        let away: Vec<f64> = pose.iter().zip(&from).map(|(x, x0)| x - x0).collect();
+        sample(sim, steps as f64 * sim.dt, &mut result.gear);
+        if result.brake_after.is_none() && sim.control.brake_engaged() {
+            result.brake_after = Some(steps as f64 * sim.dt);
+        }
+        for ((delta, x), x0) in away.iter_mut().zip(&pose).zip(&from) {
+            *delta = x - x0;
+        }
         result.tool_distance = result.tool_distance.max(speed(&away));
         for (d, a) in result.axis_distance.iter_mut().zip(&away) {
             *d = d.max(a.abs());
         }
         if steps % every == 0 {
-            let change: Vec<f64> = rate.iter().zip(&last).map(|(v, l)| v - l).collect();
-            result.peak_deceleration = result.peak_deceleration.max(speed(&change) / (every as f64 * sim.dt));
+            for ((delta, v), l) in away.iter_mut().zip(&rate).zip(&last) {
+                *delta = v - l;
+            }
+            result.peak_deceleration = result.peak_deceleration.max(speed(&away) / (every as f64 * sim.dt));
             last.clone_from(&rate);
         }
         // Every axis is looked at, also behind one that moves: each keeps where it turned.
@@ -341,6 +411,9 @@ pub struct WorstCase {
     /// What was not as configured at the longest and at the farthest stop, and its value there.
     pub time_with: Vec<(String, f64)>,
     pub distance_with: Vec<(String, f64)>,
+    /// The two extrema may occur at different triggers and parameter values.
+    pub longest: Stop,
+    pub farthest: Stop,
 }
 
 /// What a stop depends on, with its bounds: the config's `[bounds]`, the brakes' delays among them where they are simulated
@@ -388,17 +461,31 @@ pub fn worst_case(
     let cfg = &crate::catalog::resolve(entry, cfg)?;
     let sim = Sim::new(entry, cfg)?;
     let bounds = stop_bounds(entry, cfg)?;
-    let figures = |stops: &[Stop]| -> ([f64; 2], bool) {
-        let most = |of: fn(&Stop) -> f64| stops.iter().map(of).fold(0.0, f64::max);
-        ([most(|s| s.time), most(|s| s.tool_distance)], stops.iter().all(|s| s.ended && !s.hard_stop))
+    let figures = |stops: &[Stop]| -> Result<([Stop; 2], bool), ConfigError> {
+        let most = |of: fn(&Stop) -> f64| {
+            stops
+                .iter()
+                .max_by(|a, b| of(a).total_cmp(&of(b)))
+                .cloned()
+                .ok_or_else(|| ConfigError::Invalid("stop-pass-cut".into()))
+        };
+        Ok(([most(|s| s.time)?, most(|s| s.tool_distance)?], stops.iter().all(|s| s.ended && !s.hard_stop)))
     };
-    let ([time, distance], ended) = figures(&nominal.stops);
+    let ([longest, farthest], ended) = figures(&nominal.stops)?;
     let ended = ended && nominal.whole;
-    let mut worst = WorstCase { time, distance, ended, time_with: Vec::new(), distance_with: Vec::new() };
-    let longest = nominal.stops.iter().max_by(|a, b| a.time.total_cmp(&b.time));
-    let (Some(longest), Some(farthest), true) = (longest, nominal.stops.get(nominal.worst), ended) else {
-        return Ok(worst);
+    let (time, distance) = (longest.time, farthest.tool_distance);
+    let mut worst = WorstCase {
+        time,
+        distance,
+        ended,
+        time_with: Vec::new(),
+        distance_with: Vec::new(),
+        longest: longest.clone(),
+        farthest: farthest.clone(),
     };
+    if !ended {
+        return Ok(worst);
+    }
     let mut moments: Vec<(u64, Moment)> =
         [longest, farthest].map(|s| ((s.at / sim.dt).round() as u64, s.moment)).to_vec();
     moments.sort_by_key(|m| m.0);
@@ -408,13 +495,14 @@ pub fn worst_case(
         changed.iter().try_for_each(|(path, v)| crate::analysis::set_bounded(&mut cfg, path, *v))?;
         Ok(cfg)
     };
-    let mut take = |[time, distance]: [f64; 2], ended: bool, changed: &[(String, f64)]| {
+    let mut take = |[longest, farthest]: [Stop; 2], ended: bool, changed: &[(String, f64)]| {
         worst.ended &= ended;
-        if time > worst.time {
-            (worst.time, worst.time_with) = (time, changed.to_vec());
+        if longest.time > worst.time {
+            (worst.time, worst.time_with, worst.longest) = (longest.time, changed.to_vec(), longest);
         }
-        if distance > worst.distance {
-            (worst.distance, worst.distance_with) = (distance, changed.to_vec());
+        if farthest.tool_distance > worst.distance {
+            (worst.distance, worst.distance_with, worst.farthest) =
+                (farthest.tool_distance, changed.to_vec(), farthest);
         }
     };
     let single = |run: usize| {
@@ -422,12 +510,12 @@ pub fn worst_case(
         [(path.clone(), if run.is_multiple_of(2) { *low } else { *high })]
     };
     let alone = crate::analysis::on_all_cores(2 * bounds.len(), |run| {
-        stops_at(entry, &with(&single(run))?, category, &moments).map(|(stops, _)| figures(&stops))
+        stops_at(entry, &with(&single(run))?, category, &moments).and_then(|(stops, _)| figures(&stops))
     });
     let alone = alone.into_iter().collect::<Result<Vec<_>, ConfigError>>()?;
     let mut corners: Vec<Vec<(String, f64)>> = Vec::new();
     for (figure, as_it_is) in [time, distance].into_iter().enumerate() {
-        let worse = |run: &usize| alone[*run].0[figure];
+        let worse = |run: &usize| if figure == 0 { alone[*run].0[0].time } else { alone[*run].0[1].tool_distance };
         let mut runs: Vec<usize> = (0..bounds.len())
             .map(|i| if worse(&(2 * i + 1)) > worse(&(2 * i)) { 2 * i + 1 } else { 2 * i })
             .filter(|run| worse(run) > as_it_is * (1.0 + 1e-9))
@@ -445,7 +533,7 @@ pub fn worst_case(
     let studies = crate::analysis::on_all_cores(corners.len(), |k| study(entry, &with(&corners[k])?, category, grid));
     for (corner, study) in corners.iter().zip(studies) {
         let study = study?;
-        let (most, ended) = figures(&study.stops);
+        let (most, ended) = figures(&study.stops)?;
         take(most, ended && study.whole, corner);
     }
     Ok(worst)
@@ -459,8 +547,21 @@ pub fn findings(
     grid: usize,
     worst: bool,
 ) -> Result<Findings, ConfigError> {
+    findings_named(entry, cfg, cfg, category, grid, worst)
+}
+
+/// The names before resolution identify the manufacturer's emergency-stop rating.
+pub(crate) fn findings_named(
+    entry: &MachineEntry,
+    named: &Config,
+    cfg: &Config,
+    category: StopCategory,
+    grid: usize,
+    worst: bool,
+) -> Result<Findings, ConfigError> {
     let study = study(entry, cfg, category, grid)?;
-    let machine = (entry.build)(&crate::catalog::resolve(entry, cfg)?)?;
+    let resolved = crate::catalog::resolve(entry, cfg)?;
+    let machine = (entry.build)(&resolved)?;
     let axes = machine.axes();
     let unit = if axes.iter().any(|a| a.unit == "m") { "m" } else { "rad" };
     let deceleration = if unit == "m" { "m/s²" } else { "rad/s²" };
@@ -485,11 +586,42 @@ pub fn findings(
         found.rows.push(Finding { limit: Some(link.limit), ok: Some(link.ok), ..row });
         found.rows.push(Finding::new("stop_resistor_energy", "", most(&|s| s.resistor_energy), "J"));
     }
+    for motor in gear_findings(&study, named, &resolved, machine.motors())? {
+        if motor.limit.is_none() {
+            found.note("stop-no-gear-limit", motor.of.clone());
+        }
+        if let Some(k) = machine.motors().iter().position(|m| m.id == motor.of)
+            && let Some((stop, peak)) = study.stops.iter().find_map(|s| {
+                let peak = s.gear.get(k).copied().flatten()?;
+                (peak.torque == motor.value).then_some((s, peak))
+            })
+        {
+            found.rows.push(Finding::new("stop_gearbox_trigger", &motor.of, stop.at, "s"));
+            found.rows.push(Finding::new("stop_gearbox_after", &motor.of, peak.after, "s"));
+        }
+        found.rows.push(motor);
+    }
+    let details = |found: &mut Findings, label: &str, stop: &Stop| {
+        found.rows.push(Finding::new("stop_trigger", label, stop.at, "s"));
+        found.rows.push(Finding::new("stop_held_share", label, stop.held_share, "1"));
+        if let Some(after) = stop.brake_after {
+            found.rows.push(Finding::new("stop_brake_after", label, after, "s"));
+        }
+        for (axis, rate) in axes.iter().zip(&stop.trigger_rates) {
+            let unit = if axis.unit == "m" { "m/s" } else { "rad/s" };
+            found.rows.push(Finding::new("stop_trigger_rate", format!("{label} {}", axis.id), *rate, unit));
+        }
+    };
+    if let Some(stop) = study.stops.get(study.worst) {
+        details(&mut found, "max-distance", stop);
+    }
     if worst {
         let case = worst_case(entry, cfg, category, grid, &study)?;
         let time = if case.ended { case.time } else { f64::NAN };
         found.rows.push(Finding::new("stopping_time", "worst-case", time, "s"));
         found.rows.push(judged(Finding::new("stopping_distance", "worst-case", case.distance, unit), case.ended));
+        details(&mut found, "worst-time", &case.longest);
+        details(&mut found, "worst-distance", &case.farthest);
         note_worst(&mut found, &case);
     }
     if !ended {
@@ -497,6 +629,226 @@ pub fn findings(
     }
     practice::assumed(&mut found, cfg, STANDSTILL);
     Ok(found)
+}
+
+/// A single-fault stop comparison against the same machine and stop
+/// settings. Refusals (e.g. no holding brake) and interrupted passes
+/// remain in the output, rather than silently shrinking the test set.
+pub struct Scenario {
+    pub part: String,
+    pub kind: String,
+    pub outcome: Result<Study, ConfigError>,
+}
+
+/// Generate full-severity single faults at the start of the simulation.
+/// PLC jitter alternates an overrun and normal scheduling in equal windows
+/// of one slow PLC period. The separate bus jitter uses the config's own
+/// delay distribution. No invented measurements or probabilities.
+pub fn campaign(
+    entry: &MachineEntry,
+    cfg: &Config,
+    category: StopCategory,
+    grid: usize,
+) -> Result<Vec<Scenario>, ConfigError> {
+    let sim = Sim::new(entry, cfg)?;
+    if cfg.get("fault").is_ok_and(|v| v.as_array().is_none_or(|a| !a.is_empty())) {
+        return Err(ConfigError::Invalid("fault".into()));
+    }
+    let mut cases =
+        vec![(String::new(), "reference"), ("fieldbus".into(), "frame_jitter"), ("fieldbus".into(), "plc_jitter")];
+    for part in crate::inject::drive_parts(sim.machine.as_ref()) {
+        for kind in part.kinds {
+            if part.id == "brake"
+                || part.id == "fieldbus"
+                || part.id == "load_encoder"
+                || matches!(
+                    kind,
+                    "encoder_freeze" | "encoder_noise" | "encoder_offset" | "current_gain" | "temperature_sensor_high"
+                )
+            {
+                cases.push((part.id.clone(), kind));
+            }
+        }
+    }
+    let run = |part: &str, kind: &str| {
+        let mut changed = cfg.clone();
+        match kind {
+            "reference" => {}
+            "frame_jitter" => {
+                cfg.positive("profile.fieldbus_jitter_cycles")?;
+                changed.set("effects.fieldbus_jitter", true.into())?;
+            }
+            _ => {
+                let mut fault = toml::Table::new();
+                fault.insert("part".into(), part.into());
+                fault.insert("severity".into(), 1.0.into());
+                if kind == "plc_jitter" {
+                    let slow = crate::inject::law(cfg, "plc_slow_cycles_at_full")?;
+                    let period = 2. * slow.round() * cfg.positive("drive.position_cycle_s")?;
+                    fault.insert("pattern".into(), "intermittent".into());
+                    fault.insert("period_s".into(), period.into());
+                    fault.insert("duty".into(), 0.5.into());
+                    fault.insert("kind".into(), "plc_slow".into());
+                } else {
+                    fault.insert("kind".into(), kind.into());
+                }
+                crate::sim::set_config(entry, &mut changed, "fault", toml::Value::Array(vec![fault.into()]))?;
+            }
+        }
+        study(entry, &changed, category, grid)
+    };
+    Ok(crate::analysis::on_all_cores(cases.len(), |i| {
+        let (part, kind) = &cases[i];
+        Scenario { part: part.clone(), kind: kind.to_string(), outcome: run(part, kind) }
+    }))
+}
+
+/// Largest observed output torque of one motor. `complete` also requires
+/// every motion and stop to finish without running into an end stop.
+/// A missing emergency rating is never replaced with the cyclic rating.
+#[derive(Debug, Clone)]
+pub struct GearEnvelope {
+    pub motor: String,
+    pub triggers: usize,
+    pub complete: bool,
+    pub peak: Option<GearPeak>,
+    pub trigger_s: f64,
+    pub category: u8,
+    pub settings: Vec<(String, f64)>,
+    pub limit_at_peak: Option<f64>,
+    /// Smallest limit minus torque over all triggers. Can be elsewhere
+    /// than the largest torque if the gearbox ratio changes.
+    pub reserve: Option<f64>,
+}
+
+impl GearEnvelope {
+    pub fn passed(&self) -> Option<bool> {
+        if self.reserve.is_some_and(|r| r < 0.) {
+            Some(false)
+        } else if !self.complete || self.peak.is_none() {
+            None
+        } else {
+            self.reserve.map(|r| r >= 0.)
+        }
+    }
+}
+
+/// Search the full trigger grid and the speed and energy maxima of each
+/// changed motion, in all three categories. Never reuse nominal trigger times
+/// as a proxy for the peak of a different load or a delayed brake.
+pub fn gear_envelope(
+    entry: &MachineEntry,
+    named: &Config,
+    cfg: &Config,
+    grid: usize,
+    bounds: &[(String, f64, f64)],
+    crossed: &[String],
+) -> Result<Vec<GearEnvelope>, ConfigError> {
+    let cfg = &crate::catalog::resolve(entry, cfg)?;
+    let mut cases = crate::analysis::endpoint_cases(bounds, crossed)?;
+    cases.insert(0, Vec::new());
+    let machine = (entry.build)(cfg)?;
+    let mut out: Vec<_> = machine
+        .motors()
+        .iter()
+        .map(|m| GearEnvelope {
+            motor: m.id.into(),
+            triggers: 0,
+            complete: true,
+            peak: None,
+            trigger_s: 0.,
+            category: 0,
+            settings: vec![],
+            limit_at_peak: None,
+            reserve: None,
+        })
+        .collect();
+    let mut limits_known = vec![true; out.len()];
+    let mut any = vec![false; out.len()];
+    // Bound memory independently of the size of the parameter design.
+    for batch in (0..3 * cases.len()).collect::<Vec<_>>().chunks(crate::analysis::threads()) {
+        let studies = crate::analysis::on_all_cores(batch.len(), |i| {
+            let job = batch[i];
+            let mut changed = cfg.clone();
+            for (key, value) in &cases[job / 3] {
+                crate::analysis::set_bounded(&mut changed, key, *value)?;
+            }
+            let category = StopCategory::from_number((job % 3) as u8).unwrap();
+            let found = study(entry, &changed, category, grid)?;
+            Ok::<_, ConfigError>((changed, found))
+        });
+        for (&job, result) in batch.iter().zip(studies) {
+            let (changed, found) = result?;
+            for (k, row) in out.iter_mut().enumerate() {
+                let own = crate::catalog::motor_config(&changed, &row.motor)?;
+                let limit = own
+                    .f64("gearbox.ratio")
+                    .ok()
+                    .and_then(|r| crate::catalog::emergency_torque(named, &row.motor, r))
+                    .filter(|v| v.is_finite() && *v > 0.);
+                limits_known[k] &= limit.is_some();
+                row.complete &= found.whole && !found.stops.is_empty();
+                for s in &found.stops {
+                    row.triggers += 1;
+                    row.complete &= s.ended && !s.hard_stop;
+                    let Some(peak) = s.gear.get(k).copied().flatten() else {
+                        row.complete = false;
+                        continue;
+                    };
+                    any[k] = true;
+                    if !peak.torque.is_finite() || !peak.after.is_finite() {
+                        row.complete = false;
+                        continue;
+                    }
+                    if let Some(max) = limit {
+                        let reserve = max - peak.torque;
+                        row.reserve = Some(row.reserve.map_or(reserve, |r| r.min(reserve)));
+                    }
+                    if row.peak.is_none_or(|p| peak.torque > p.torque) {
+                        row.peak = Some(peak);
+                        row.trigger_s = s.at;
+                        row.category = (job % 3) as u8;
+                        row.settings = cases[job / 3].clone();
+                        row.limit_at_peak = limit;
+                    }
+                }
+            }
+        }
+    }
+    for (row, known) in out.iter_mut().zip(limits_known) {
+        if !known && row.reserve.is_some_and(|r| r >= 0.) {
+            row.reserve = None;
+        }
+    }
+    Ok(out.into_iter().zip(any).filter_map(|(row, seen)| seen.then_some(row)).collect())
+}
+
+/// One row per gearbox. The governing trigger can differ from the farthest stop.
+/// The limit is a manufacturer's emergency torque, not a permitted repetitive load.
+pub fn gear_findings(
+    study: &Study,
+    named: &Config,
+    resolved: &Config,
+    motors: &[sim_core::MotorInfo],
+) -> Result<Vec<Finding>, ConfigError> {
+    let complete = study.whole && study.stops.iter().all(|s| s.ended && !s.hard_stop);
+    let mut out = Vec::new();
+    for (k, motor) in motors.iter().enumerate() {
+        let mut values = study.stops.iter().filter_map(|s| s.gear.get(k).copied().flatten());
+        let Some(first) = values.next() else { continue };
+        let peak = values.fold(first, |mut best, p| {
+            best.observe(p.torque, p.after);
+            best
+        });
+        let own = crate::catalog::motor_config(resolved, motor.id)?;
+        let limit = own.f64("gearbox.ratio").ok().and_then(|r| crate::catalog::emergency_torque(named, motor.id, r));
+        let mut row = Finding::new("stop_gearbox_peak", motor.id, peak.torque, "N m");
+        row.limit = limit;
+        let every_trigger = study.stops.iter().all(|s| s.gear.get(k).is_some_and(Option::is_some));
+        row.ok = limit.map(|max| complete && every_trigger && peak.torque.is_finite() && peak.torque <= max);
+        out.push(row);
+    }
+    Ok(out)
 }
 
 const STANDSTILL: [&str; 5] = [
@@ -507,13 +859,10 @@ const STANDSTILL: [&str; 5] = [
     "safety.brake_torque_low_share",
 ];
 
-/// Says what the worst case was found with, the five values that matter most by name.
+/// Says what the worst case was found with, including every changed input at round-trip precision.
 pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
-    let shown = |of: &[(String, f64)]| {
-        let first = of.iter().take(5).map(|(path, v)| format!("{path} = {}", crate::finding::shown(*v)));
-        let first = first.collect::<Vec<_>>().join(", ");
-        if of.len() > 5 { format!("{first}, … (+{})", of.len() - 5) } else { first }
-    };
+    let shown =
+        |of: &[(String, f64)]| of.iter().map(|(path, v)| format!("{path} = {v}")).collect::<Vec<_>>().join(", ");
     if !case.time_with.is_empty() {
         found.note("stop-worst-time", shown(&case.time_with));
     }
@@ -529,6 +878,18 @@ pub(crate) fn note_worst(found: &mut Findings, case: &WorstCase) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reversal_between_millisecond_samples_counts_at_the_first_peak() {
+        let mut peak = GearPeak::default();
+        for (i, t) in [1., -5., 5., 2.].into_iter().enumerate() {
+            peak.observe(t, i as f64 * 62.5e-6);
+        }
+        assert_eq!((peak.torque, peak.after), (5., 62.5e-6));
+        peak.observe(f64::NAN, 0.001);
+        peak.observe(10., 0.002);
+        assert!(peak.torque.is_nan());
+    }
 
     /// 10 mm/s and 1 mm. A swing of 0.3 mm at 25 Hz is 0.0003 * 2 pi * 25 = 47 mm/s fast: it stands once it has turned,
     /// its whole swing being 0.6 mm. One of 0.8 mm swings 1.6 mm and moves; with no window the small one does too.

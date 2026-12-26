@@ -478,7 +478,7 @@ pub fn check_timed(
         }
     };
     let fastest = obstacles.iter().map(speed).fold(0.0, f64::max);
-    let mut at = |t: f64, pose: &[f64]| {
+    let mut at = |t: f64, pose: &[f64], previous: Option<(f64, &[f64])>| {
         machine.equilibrium(pose, &mut state, &mut torque);
         let bodies = Bodies::of(machine, &state);
         obstacles.iter_mut().for_each(|o| o.move_to(now + t));
@@ -488,20 +488,50 @@ pub fn check_timed(
             (check.clearance, check.nearest) = (gap, Some(pose.to_vec()));
         }
         if gap <= 0.0 && check.contact.is_none() {
-            check.contact = Some(pose.to_vec());
+            let mut first = pose.to_vec();
+            if let Some((before, from)) = previous {
+                let (mut lo, mut hi) = (0., 1.);
+                let mut trial = first.clone();
+                // Refine only a detected entry. Use the actual moving
+                // obstacle at each trial time, even while the tool dwells.
+                for _ in 0..20 {
+                    let f = 0.5 * (lo + hi);
+                    for ((x, &a), &b) in trial.iter_mut().zip(from).zip(pose) {
+                        *x = a + f * (b - a);
+                    }
+                    machine.equilibrium(&trial, &mut state, &mut torque);
+                    let bodies = Bodies::of(machine, &state);
+                    obstacles.iter_mut().for_each(|o| o.move_to(now + before + f * (t - before)));
+                    if nearest(&bodies, &obstacles).is_some_and(|(_, (_, _, g))| g <= 0.) {
+                        hi = f;
+                        first.clone_from(&trial);
+                    } else {
+                        lo = f;
+                    }
+                }
+            }
+            check.contact = Some(first);
         }
     };
     if let Some((t, first)) = points.first() {
-        at(*t, first);
+        at(*t, first, None);
     }
     for pair in points.windows(2) {
         let ((t0, from), (t1, to)) = (&pair[0], &pair[1]);
         let length = from.iter().zip(to).map(|(a, b)| (b - a).powi(2)).sum::<f64>().sqrt();
         let pieces = (length.max(fastest * (t1 - t0)) / 1e-3).ceil().max(1.0) as usize;
+        let mut previous = from.clone();
+        let mut pose = from.clone();
+        let mut before = *t0;
         for k in 1..=pieces {
             let f = k as f64 / pieces as f64;
-            let pose: Vec<f64> = from.iter().zip(to).map(|(a, b)| a + f * (b - a)).collect();
-            at(t0 + f * (t1 - t0), &pose);
+            for ((x, &a), &b) in pose.iter_mut().zip(from).zip(to) {
+                *x = a + f * (b - a);
+            }
+            let t = t0 + f * (t1 - t0);
+            at(t, &pose, Some((before, &previous)));
+            before = t;
+            std::mem::swap(&mut previous, &mut pose);
         }
     }
 }

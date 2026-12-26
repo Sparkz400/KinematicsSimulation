@@ -318,6 +318,9 @@ pub struct Overlays {
     pub xray: bool,
     /// The machine's force arrows (`Scene::arrows`).
     pub forces: bool,
+    pub engagement: bool,
+    pub axial: bool,
+    pub explode: Option<crate::mechanism::Explode>,
     /// Where the plan has the tool, with the way to the tool drawn as many times longer as the deflections.
     pub planned: bool,
     /// Each part coloured by how close the analysed cycle runs it to its limits (`part_load`).
@@ -331,6 +334,12 @@ pub struct Overlays {
     pub tube: bool,
     /// A small picture from in front of the tool, in the view's corner.
     pub tool_view: bool,
+    /// Oblique, front, right or top. Always drawn from the same scene.
+    pub inset_view: u8,
+    /// Hold a complex mode at its exact phase in degrees.
+    pub mode_phase: Option<f64>,
+    /// Signed offset of the cutting plane from the moving tool, metres.
+    pub section_offset: Option<f64>,
     /// What the motors can do at the tool, as a body around it (`Model::ability`).
     pub ability: Option<sim_components::ability::Quantity>,
     /// The top of the travelled path's colour scale, fixed by the user in SI units (m/s or m); `None`: the highest
@@ -360,6 +369,7 @@ pub struct Overlays {
     pub frames: bool,
     /// How much the view asks of the graphics card.
     pub quality: Quality,
+    pub adaptive: bool,
     /// Moving parts are blurred as by an open shutter, and teeth and threads too fast to follow drawn as their mean (`motion`).
     pub blur: bool,
     /// The edges are smoothed over the last pictures (TAA) and not within one.
@@ -384,6 +394,9 @@ impl Overlays {
     pub fn unmarked(self) -> Self {
         Self {
             forces: false,
+            engagement: false,
+            axial: false,
+            explode: None,
             planned: false,
             trail: TrailColor::Plain,
             tube: false,
@@ -1105,6 +1118,17 @@ pub fn view_controls(
                 actions.push(Action::Panels(PanelState { over: Some(Over::Export), ..view.panels }));
             }
             export::progress(ui, model, view.shooting, actions);
+            if model.exaggeration != 1.0 {
+                let factor = numbers::shown(&model.exaggeration.to_string());
+                let label = model.tr.tr_arg("ui-view-real-scale", &factor);
+                if ui
+                    .button(RichText::new(label).color(ink(planned())))
+                    .on_hover_text(tr("ui-view-exaggeration-hint"))
+                    .clicked()
+                {
+                    actions.push(Action::Exaggeration(1.));
+                }
+            }
             let mut shown = overlays;
             let label = |quality: Quality| tr(&format!("ui-view-quality-{}", quality.id()));
             // A list does not go to the next row by itself as a button does: in a narrow view it ran over the panel beside.
@@ -1119,6 +1143,8 @@ pub fn view_controls(
                     for quality in Quality::ALL {
                         ui.selectable_value(&mut shown.quality, quality, label(quality));
                     }
+                    ui.separator();
+                    ui.checkbox(&mut shown.adaptive, tr("ui-view-adaptive")).on_hover_text(tr("ui-view-adaptive-hint"));
                 })
                 .response;
             named(list, &tr("ui-view-quality")).on_hover_text(tr("ui-view-quality-hint"));
@@ -1218,7 +1244,23 @@ pub fn view_controls(
             let mut shown = overlays;
             let mode = ui.add_enabled(view.has_mode, Checkbox::new(&mut shown.mode, tr("ui-view-mode")));
             mode.on_hover_text(tr("ui-view-mode-hint")).on_disabled_hover_text(tr("ui-view-mode-none"));
+            if shown.mode {
+                let mut hold = shown.mode_phase.is_some();
+                if ui.checkbox(&mut hold, tr("ui-mode-hold")).changed() {
+                    shown.mode_phase = hold.then_some(90.0);
+                }
+                if let Some(phase) = &mut shown.mode_phase {
+                    ui.add(slide(phase, 0.0..=360.0).fixed_decimals(1).suffix("°"));
+                }
+            }
             ui.checkbox(&mut shown.tool_view, tr("ui-view-tool")).on_hover_text(tr("ui-view-tool-hint"));
+            if shown.tool_view {
+                for (i, key) in
+                    ["ui-inset-oblique", "ui-inset-front", "ui-inset-right", "ui-inset-top"].iter().enumerate()
+                {
+                    ui.selectable_value(&mut shown.inset_view, i as u8, tr(key));
+                }
+            }
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
@@ -2844,12 +2886,12 @@ fn sankey(ui: &mut Ui, model: &Model) {
         return;
     }
     heading(ui, model, "ui-effects-flow", Analysis::Cycle);
-    let (width, height) = (ui.available_width().min(560.0), 260.0);
+    let most = columns.iter().map(|c| c.len()).max().unwrap_or(1);
+    let (width, height) = (ui.available_width().min(660.0), 260.0_f32.max(most as f32 * 8.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
     // Three columns of bars with a gap between bars, scaled so that the column with the most bars fills the height.
     let (bar, gap) = (10.0, 4.0);
-    let most = columns.iter().map(|c| c.len()).max().unwrap_or(1);
     let scale = (height - gap * (most as f32 - 1.0)) / total as f32;
     let xs = [rect.left(), rect.left() + (width - bar) / 2.0, rect.right() - bar];
     // Each bar's top and bottom, stacked from the top.
@@ -2900,7 +2942,9 @@ fn sankey(ui: &mut Ui, model: &Model) {
     if let Some(&shaft) = stacks[1].last() {
         bands(1, &[shaft], &stacks[2]);
     }
-    let supply = columns[0][0].1;
+    let Some((load, _, _)) = &model.cycle_report else { return };
+    let duration = load.duration;
+    let supply = load.budget.as_ref().map_or(0.0, |b| b.supply);
     for (c, (column, stack)) in columns.iter().zip(&stacks).enumerate() {
         for ((label, energy), &(top, bottom)) in column.iter().zip(stack) {
             painter.rect_filled(
@@ -2908,11 +2952,14 @@ fn sankey(ui: &mut Ui, model: &Model) {
                 0.0,
                 colors[c],
             );
-            let text = format!(
-                "{label}: {}, {} %",
-                model.tr.tr_arg("ui-effects-flow-energy", &short(*energy)),
-                short(100.0 * energy / supply)
-            );
+            let mut text = format!("{label} · {}", model.tr.tr_arg("ui-effects-flow-energy", &short(*energy)));
+            if duration > 0.0 && duration.is_finite() {
+                let power = model.tr.tr_arg("ui-effects-flow-power", &short(*energy / duration));
+                text.push_str(&format!(" · {power}"));
+            }
+            if supply > 0.0 {
+                text.push_str(&format!(" · {} %", short(100.0 * energy / supply)));
+            }
             if response.hover_pos().is_some_and(|p| {
                 (top - 2.0..=bottom + 2.0).contains(&p.y) && (xs[c] - 4.0..=xs[c] + bar + 4.0).contains(&p.x)
             }) {
@@ -2934,6 +2981,22 @@ fn sankey(ui: &mut Ui, model: &Model) {
                 painter.galley(at, galley, chalk());
             }
         }
+    }
+    if let Some(b) = &load.budget
+        && duration > 0.0
+        && duration.is_finite()
+    {
+        let mut items = b.rows.iter().filter(|r| r.energy != 0.0).collect::<Vec<_>>();
+        items.sort_by(|a, b| b.energy.abs().total_cmp(&a.energy.abs()));
+        ui.collapsing(model.tr.tr("ui-effects-average-power"), |ui| {
+            Grid::new("mean-power").striped(true).show(ui, |ui| {
+                for item in items {
+                    ui.label(format!("{} · {}", model.tr.tr(&item.owner_key), model.tr.tr(&item.quantity_key)));
+                    ui.monospace(model.tr.tr_arg("ui-effects-flow-power", &short(item.energy / duration)));
+                    ui.end_row();
+                }
+            });
+        });
     }
 }
 

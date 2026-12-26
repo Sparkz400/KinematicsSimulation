@@ -10,7 +10,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim_core::scene::{Stress, heat_color};
+use sim_core::scene::Stress;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 /// What the parts are coloured by.
@@ -44,7 +44,7 @@ impl Field {
     }
 
     /// The highest value on a part, Pa or K; `None` where the model has none for it.
-    fn highest(self, part: &Part) -> Option<f32> {
+    pub fn peak(self, part: &Part) -> Option<f32> {
         match self {
             Self::Off => None,
             Self::Stress => {
@@ -80,7 +80,7 @@ impl Field {
     /// The one colour of a part that does not vary: its value's, or grey.
     pub fn flat(self, part: &Part, top: f32) -> Option<Color> {
         (self != Self::Off).then(|| {
-            let [r, g, b] = self.highest(part).map_or(UNKNOWN, |v| heat_color((v / top).min(1.0)));
+            let [r, g, b] = self.peak(part).map_or(UNKNOWN, |v| field_color((v / top).min(1.0)));
             Color::srgb(r, g, b)
         })
     }
@@ -89,11 +89,25 @@ impl Field {
     /// 1 MPa or 10 K, and not lowered while the view stays, so that a colour means the same all along.
     pub fn top(self, parts: &[Part], last: f32) -> f32 {
         let least = if self == Self::Stress { 1e6 } else { 10.0 };
-        let highest = parts.iter().filter_map(|p| self.highest(p)).fold(last.max(least), f32::max);
+        let highest = parts.iter().filter_map(|p| self.peak(p)).fold(last.max(least), f32::max);
         let decade = 10f32.powf(highest.log10().floor());
         let step = [1.0, 2.0, 5.0].into_iter().find(|s| s * decade >= highest * 0.9999);
         step.unwrap_or(10.0) * decade
     }
+}
+
+/// Monotone in every sRGB primary. The three channels never decrease,
+/// so losing a hue cue cannot reverse the lightness order. The very
+/// same function fills the material lookup texture, flat parts and key.
+pub fn field_color(value: f32) -> [f32; 3] {
+    if !value.is_finite() {
+        return UNKNOWN;
+    }
+    const STOPS: [[f32; 3]; 5] =
+        [[10., 23., 70.], [15., 86., 127.], [27., 153., 151.], [158., 202., 151.], [255., 242., 151.]];
+    let at = value.clamp(0., 1.) * 4.;
+    let i = (at as usize).min(3);
+    std::array::from_fn(|k| (STOPS[i][k] + (at - i as f32) * (STOPS[i + 1][k] - STOPS[i][k])) / 255.)
 }
 
 /// The colour of a part the model has no value for.
@@ -110,7 +124,7 @@ fn spot(share: f32) -> [f32; 2] {
 
 /// The one material of all that varies.
 pub fn material(images: &mut Assets<Image>) -> StandardMaterial {
-    let pixel = |i: usize| if i < COLOURS { heat_color(i as f32 / (COLOURS - 1) as f32) } else { UNKNOWN };
+    let pixel = |i: usize| if i < COLOURS { field_color(i as f32 / (COLOURS - 1) as f32) } else { UNKNOWN };
     let data = (0..256).map(pixel).flat_map(|[r, g, b]| [r, g, b, 1.0].map(|c| (c * 255.0).round() as u8)).collect();
     let size = Extent3d { width: 256, height: 1, depth_or_array_layers: 1 };
     let format = TextureFormat::Rgba8UnormSrgb;
@@ -379,6 +393,28 @@ mod tests {
                 assert!(!inside || share.is_nan(), "{at}");
             }
             assert!(body.share.contains(&0.8));
+        }
+    }
+
+    /// For an ordered scale the brighter sample must always mean more.
+    /// Check the quantised texture, including crude channel omission tests.
+    #[test]
+    fn field_colours_keep_their_order_in_greyscale() {
+        let decode = |v: f32| {
+            let v = (v * 255.0).round() / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        for weights in [[0.2126, 0.7152, 0.0722], [0., 0.9, 0.1], [0.8, 0., 0.2], [0.23, 0.77, 0.]] {
+            let light = |i: usize| {
+                let rgb = field_color(i as f32 / (COLOURS - 1) as f32).map(decode);
+                rgb.iter().zip(weights).map(|(x, w)| x * w).sum::<f32>()
+            };
+            for i in 1..COLOURS {
+                assert!(light(i) >= light(i - 1), "{i} {weights:?}");
+            }
+            for i in 10..COLOURS {
+                assert!(light(i) > light(i - 10));
+            }
         }
     }
 

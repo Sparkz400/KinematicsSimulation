@@ -779,6 +779,21 @@ fn the_cranes_second_shaper_is_its_upper_swing_not_the_bounce() {
     }
 }
 
+/// Also exercise the actual drive tuning, including the independent filter.
+#[test]
+fn the_current_tool_turn_does_not_hammer_at_its_cycle_poses() {
+    let entry = sim_machines::find("parallel-scara").unwrap();
+    let mut cfg = entry.config();
+    for friction in [true, false] {
+        if !friction {
+            for key in ["joint_friction", "motor_friction", "gearbox_drag", "motor_stiction", "iron_loss"] {
+                cfg.set_text(&format!("effects.{key} = false")).unwrap();
+            }
+        }
+        assert_eq!(sim_components::analysis::backlash_hammering(entry, &cfg, 3).unwrap(), None);
+    }
+}
+
 /// The margin across a gearbox's play (`play_margin`) on the five-bar's tool turn, whose loop hammers across its 1 arcmin
 /// play at 0.08 N m s/rad: there it reads -4.86 dB, at 0.033 +2.82 dB (the gain and the 10 ms of integral time it was
 /// shipped with until 25 December 2026, which the figures below were worked out for), both saying the loop can hammer from

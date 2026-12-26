@@ -15,7 +15,18 @@ use std::io::Write;
 
 fn standing_columns(s: &Standing) -> String {
     let (check, used) = s.tightest.unwrap_or(("", 0.0));
-    format!("{:.4},{:.3},{},{check},{used:.4}", s.duration, s.energy, if s.passes() { "ok" } else { "FAIL" })
+    format!(
+        "{:.4},{:.3},{},{check},{used:.4}",
+        s.duration,
+        s.energy,
+        if s.passes() {
+            "ok"
+        } else if s.rows.is_empty() && !s.tripped {
+            "open"
+        } else {
+            "FAIL"
+        }
+    )
 }
 
 /// `why <machine>`: what the cycle's time goes to and which single changes help (`why::answer`): in sentences on the error
@@ -41,6 +52,40 @@ pub(super) fn why(args: &Args, tr: &Translations) -> Result<(), Failure> {
         writeln!(out, "lever,{},,,{:.6},{to},,{}", l.change.path(), l.from, standing_columns(&l.result)).map_err(io)?;
     }
     out.flush().map_err(io)?;
+    if args.option("--responses").is_some() {
+        let mut audit = output(args, "--responses")?;
+        writeln!(audit,"check,motor,unit,rank,change,from,to,value,limit,utilisation,new_value,new_limit,new_utilisation,limit_changed,check_ok,cycle_ok").map_err(io)?;
+        for v in answer.base.rows.iter().filter(|v| !v.ok) {
+            let motor = v.motor.map_or("", |k| machine.motors()[k].id);
+            let unit = super::project::field(&sim_components::marks::unit(&*machine, v));
+            let usage = sim_components::analysis::utilisation;
+            for (i, (l, a)) in answer.responses(v).iter().enumerate() {
+                let to = match &l.change {
+                    why::Change::Motor(article, ..) => article.to_string(),
+                    _ => l.to.to_string(),
+                };
+                writeln!(
+                    audit,
+                    "{},{motor},{unit},{},{},{},{to},{},{},{},{},{},{},{},{},{}",
+                    v.check,
+                    i + 1,
+                    l.change.path(),
+                    l.from,
+                    v.value,
+                    v.limit,
+                    usage(v),
+                    a.value,
+                    a.limit,
+                    usage(a),
+                    v.limit != a.limit,
+                    a.ok,
+                    l.result.passes()
+                )
+                .map_err(io)?;
+            }
+        }
+        audit.flush().map_err(io)?;
+    }
     answer.sentences(machine.axes(), 8, tr).iter().for_each(|line| eprintln!("{line}"));
     Ok(())
 }

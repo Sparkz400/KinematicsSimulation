@@ -33,8 +33,6 @@ pub fn torque_turn(torque: f32) -> f32 {
 pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
     let session = &state.model.session;
     let history = &state.model.history;
-    let row = history.get(history.first_at(scene.time).min(history.len().saturating_sub(1)));
-    let Some(row) = row else { return Vec::new() };
     let parts = scene.parts.iter().enumerate().filter(|(_, p)| p.id == "motor").map(|(i, _)| i);
     session
         .motors
@@ -44,7 +42,7 @@ pub fn torques(state: &State, scene: &Scene) -> Vec<(usize, f64)> {
         .filter_map(|(motor, part)| {
             let id = format!("motor.{}.torque", motor.id);
             let k = session.signals.iter().position(|s| s.id == id && s.unit == TORQUE_UNIT)?;
-            row.get(k).filter(|t| t.abs() >= 0.01).map(|t| (part, *t))
+            history.value_at(scene.time, k).filter(|t| t.abs() >= 0.01).map(|t| (part, t))
         })
         .collect()
 }

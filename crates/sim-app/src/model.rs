@@ -576,7 +576,9 @@ impl Model {
             let tripped = |load: &CycleLoad| load.tripped.then_some(("ui-analysis-tripped", String::new()));
             let note = match report {
                 Report::Cycle(load, verdicts, bands, samples, curve, worst, run, marks) => {
-                    self.runs.add(run);
+                    if let Some(run) = run {
+                        self.runs.add(run);
+                    }
                     let banded = bands.iter().flatten().map(|b| &b.verdict);
                     let unstable = any_not_finite(verdicts.iter().chain(banded));
                     // Once per analysis: here, where the result comes in, not where it is drawn.

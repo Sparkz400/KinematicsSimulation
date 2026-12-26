@@ -2392,6 +2392,20 @@ fn printed_loss(article: &str) -> Option<(f64, f64)> {
     })
 }
 
+/// Emergency-stop torque at the gearbox output, N m. Never substitute a cycle rating.
+/// A hand-defined motor-specific gearbox does not inherit the shared part's limit.
+pub fn emergency_torque(named: &Config, id: &str, ratio: f64) -> Option<f64> {
+    let name = part_of(named, id, "gearbox", Parts::of(named).ok()?.gearbox);
+    if name.is_empty() {
+        return None;
+    }
+    let (gear, _) = mechanics::find_gearbox(&name)?;
+    if number(&gear.row, "ratio")? != ratio {
+        return None;
+    }
+    number(&gear.row, "emergency_stop_output_torque_nm").filter(|v| v.is_finite() && *v > 0.0)
+}
+
 /// The drive motor `id` of an unresolved config has (`part_of`) and its rated current, A, where its maker prints a loss.
 pub fn printed_drive(cfg: &Config, id: &str) -> Result<Option<(String, f64)>, ConfigError> {
     let article = part_of(cfg, id, "drive", Parts::of(cfg)?.drive);
@@ -2507,7 +2521,8 @@ pub struct Candidate {
 
 impl Candidate {
     pub fn passes(&self) -> bool {
-        self.result.as_ref().is_some_and(|(_, verdicts)| verdicts.iter().all(|v| v.ok))
+        self.refused.is_empty()
+            && self.result.as_ref().is_some_and(|(_, verdicts)| !verdicts.is_empty() && verdicts.iter().all(|v| v.ok))
     }
 
     /// The check closest to (or furthest beyond) its limit, with value over limit (`analysis::utilisation`: for a
@@ -3489,7 +3504,7 @@ pub struct ElementCandidate {
 
 impl ElementCandidate {
     pub fn passes(&self) -> bool {
-        self.refused.is_empty() && self.verdicts.iter().all(|v| v.ok)
+        self.refused.is_empty() && !self.verdicts.is_empty() && self.verdicts.iter().all(|v| v.ok)
     }
 
     /// The check nearest to its limit and how much of the limit it takes.
