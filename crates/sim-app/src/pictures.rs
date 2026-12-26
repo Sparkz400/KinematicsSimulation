@@ -6,7 +6,8 @@
 //!     --run-ignored only -E 'test(=pictures::every_machine_from_two_sides)'
 //! ```
 //!
-//! `SIM_PICTURES_OF` leaves the others out, `SIM_PICTURES_AT` is the simulated second of the cycle (1 without it),
+//! `SIM_PICTURES_OF` leaves the others out, `SIM_PICTURES_AT` is the simulated second of the cycle (1 without it).
+//! An active tool camera writes a synchronized `.inset.png` next to the main view.
 //! `SIM_PICTURES_NEAR=motor:1:4` looks at the second motor from four times as near, `SIM_PICTURES_SET=a.b=1;c.d=2` sets
 //! config values first, and `SIM_PICTURES_SHOW` switches the view's own (`show`). `SIM_PICTURES_EXPORT` makes each side's
 //! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
@@ -164,13 +165,23 @@ impl Studio {
         if std::env::var_os("SIM_PICTURES_TIMING_ONLY").is_some() && std::env::var_os("SIM_PICTURES_FRAMES").is_some() {
             return;
         }
+        // The inset is a separate image composited by the UI. Capture
+        // both cameras in the same frame and never save a dormant view.
+        let inset = path.with_extension("inset.png");
         let world = self.0.world_mut();
         let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap().clone();
-        let RenderTarget::Image(picture) = target else { panic!("the view is drawn into the window") };
+        let (camera, tool) =
+            world.query_filtered::<(&Camera, &RenderTarget), With<ToolCamera>>().single(world).unwrap();
+        let tool = camera.is_active.then(|| tool.clone());
+        let both = tool.is_some();
         let _ = std::fs::remove_file(path);
         // With its scale: a target of another scale is another one, which nobody draws.
-        world.spawn(Screenshot(RenderTarget::Image(picture))).observe(save_to_disk(std::path::PathBuf::from(path)));
-        self.until("the picture", |_| path.is_file());
+        world.spawn(Screenshot(target)).observe(save_to_disk(path.to_owned()));
+        if let Some(tool) = tool {
+            let _ = std::fs::remove_file(&inset);
+            world.spawn(Screenshot(tool)).observe(save_to_disk(inset.clone()));
+        }
+        self.until("the picture", |_| path.is_file() && (!both || inset.is_file()));
         (0..3).for_each(|_| self.0.update());
     }
 
@@ -190,6 +201,16 @@ impl Studio {
         format!("{count} meshes, {} different, {triangles} triangles", known.len())
     }
 
+    /// The window includes panels. Report the actual 3D target and its
+    /// sampling scale outside the measured interval, also in timing-only runs.
+    fn report_target(&mut self, phase: &str) {
+        let world = self.0.world_mut();
+        let target = world.query_filtered::<&RenderTarget, With<WorldCamera>>().single(world).unwrap();
+        let RenderTarget::Image(picture) = target else { panic!("no 3D target") };
+        let size = world.resource::<Assets<Image>>().get(&picture.handle).unwrap().size();
+        println!("target {phase} {}x{} scale {:.3}", size.x, size.y, picture.scale_factor);
+    }
+
     /// Prints how long `count` frames of the running machine take until the graphics card is done with each, and the card's
     /// own time for them, pass by pass, which other work on the processor does not change.
     fn pace(&mut self, count: usize) {
@@ -199,6 +220,7 @@ impl Studio {
         let queued = std::time::Instant::now();
         card.poll(PollType::wait_indefinitely()).unwrap();
         println!("setup GPU wait {:.2} ms", queued.elapsed().as_secs_f64() * 1e3);
+        self.report_target("setup");
         self.state().model.set_paused(false);
         let frame = |app: &mut App| {
             let started = std::time::Instant::now();
@@ -217,6 +239,7 @@ impl Studio {
             })
             .collect();
         let reduced_at_start = self.state().adaptive.reduced;
+        self.report_target("start");
         // A short benchmark must not report a screenshot readback as its worst UI frame.
         // The UI's start-to-start samples end one frame earlier than the GPU waits.
         self.0.world_mut().resource_mut::<frames::FrameTimes>().clear();
@@ -227,6 +250,7 @@ impl Studio {
         let mut took: Vec<f64> = (0..count).map(|_| frame(&mut self.0)).collect();
         let elapsed = started.elapsed().as_secs_f64();
         let progress = self.state().model.scene.time - t0;
+        self.report_target("end");
         let lag = elapsed * speed - progress;
         let (warming_late, warming_streak) = frames::late_frames(warm.iter().copied());
         let (slowest, warming_max) = warm.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
@@ -387,14 +411,27 @@ fn every_machine_from_two_sides() {
             Model::new(entry, "en")
         };
         model.set_at_start(&sets).unwrap();
-        if at == 0.0 {
+        assert!(at.is_finite() && at >= 0.0);
+        // Pausing a live model after constructing it can be several steps
+        // late. Even the smallest positive temperature rise changes the
+        // finish of a thermally highlighted part. Use the film clock for
+        // stills, and keep the live worker for motion and timing trials.
+        let paused = env("SIM_PICTURES_MOVING").is_none();
+        let fixed = paused && frames.is_none();
+        if fixed {
+            let (mut still, mut driver) = Model::of_sitting(model.sitting()).unwrap();
+            if at > 0.0 {
+                still.perform();
+            }
+            still.scene = driver.scene_at(at, still.exaggeration);
+            model = still;
+        } else if at == 0.0 {
             model.set_paused(true);
         }
         println!("subject {picture}");
         let mut studio = Studio::of(model, frames.is_some());
         studio.until("the first scene", |s| s.state().bounds.is_some());
-        assert!(at.is_finite() && at >= 0.0);
-        if at > 0.0 {
+        if !fixed && at > 0.0 {
             studio.state().model.set_paused(false);
             studio.state().model.command(sim_components::Command::StartCycle);
             studio.until("the cycle", |s| s.state().model.scene.time >= at);
@@ -412,12 +449,14 @@ fn every_machine_from_two_sides() {
             }
         }
         // For what only a moving machine has: motion blur, edges smoothed over time.
-        let paused = env("SIM_PICTURES_MOVING").is_none();
         studio.state().model.set_paused(paused);
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{picture}-{side}.png"));
             studio.until("the bodies worked out", |s| !s.state().model.working());
             studio.shoot(yaw, pitch, near, &path);
+            if fixed && at == 0.0 {
+                assert_eq!(studio.state().drawn.time, 0.0, "{picture} advanced before capture");
+            }
             if frames.is_some() && env("SIM_PICTURES_TIMING_ONLY").is_some() {
                 println!("{name}-{side}: {}", studio.counted());
             } else {

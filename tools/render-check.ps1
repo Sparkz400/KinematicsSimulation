@@ -49,16 +49,26 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch '1 passed' -Quiet) -or
         (Select-String -LiteralPath $log -Pattern 'ERROR ' -Quiet)) { throw "Renderer failed. See $log" }
     if ($Frames) {
+        $targets = @{}
+        $scales = @{}
         $rows = foreach ($line in (Get-Content -LiteralPath $log)) {
             if ($line -match '^subject (.+)$') { $subject = $Matches[1]; $view = 'front' }
             if ($line -match '^setup GPU wait ([0-9.]+) ms') { $setup = [double]$Matches[1] }
+            if ($line -match '^target (setup|start|end) (\d+x\d+) scale ([0-9.]+)$') {
+                $targets[$Matches[1]] = $Matches[2]
+                $scales[$Matches[1]] = [double]$Matches[3]
+            }
             if ($line -match '^frames: median ([0-9.]+) ms, 95 % within ([0-9.]+) ms, 99 % within ([0-9.]+) ms, max ([0-9.]+) ms, over 1/60 s: (\d+)/(\d+)') {
-                if ($null -eq $setup -or $Frames -ne [int]$Matches[6]) { throw "Incomplete timings. See $log" }
+                if ($null -eq $setup -or $targets.Count -ne 3 -or $Frames -ne [int]$Matches[6]) { throw "Incomplete timings. See $log" }
                 [pscustomobject]@{
                     subject=$subject; view=$view; setup_ms=$setup; median_ms=[double]$Matches[1]
                     p95_ms=[double]$Matches[2]; p99_ms=[double]$Matches[3]; worst_ms=[double]$Matches[4]
                     late=[int]$Matches[5]; frames=$Frames
+                    setup_target=$targets.setup; start_target=$targets.start; end_target=$targets.end
+                    setup_scale=$scales.setup; start_scale=$scales.start; end_scale=$scales.end
                 }
+                $targets.Clear()
+                $scales.Clear()
                 $setup = $null
                 $view = 'back'
             }
