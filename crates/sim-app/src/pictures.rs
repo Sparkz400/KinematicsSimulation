@@ -176,7 +176,9 @@ impl Studio {
         let both = tool.is_some();
         let _ = std::fs::remove_file(path);
         // With its scale: a target of another scale is another one, which nobody draws.
-        world.spawn(Screenshot(target)).observe(save_to_disk(path.to_owned()));
+        // The observer outlives this call and owns its destination.
+        let destination = path.to_path_buf();
+        world.spawn(Screenshot(target)).observe(save_to_disk(destination));
         if let Some(tool) = tool {
             let _ = std::fs::remove_file(&inset);
             world.spawn(Screenshot(tool)).observe(save_to_disk(inset.clone()));
