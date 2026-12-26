@@ -6574,6 +6574,8 @@ version = "1.2.1"
 name = "sim-cli"
 version = "1.2.1"
 dependencies = [
+ "proc-macro2",
+ "serde_json",
  "sim-build",
  "sim-components",
  "sim-core",
@@ -6586,7 +6588,6 @@ dependencies = [
 name = "sim-components"
 version = "1.2.1"
 dependencies = [
- "proc-macro2",
  "proptest",
  "serde",
  "serde_json",

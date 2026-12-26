@@ -33,16 +33,17 @@ def main():
     counts = Counter()
     unknown = []
     sys.stdout.reconfigure(encoding="utf-8")
-    cmd = ["cargo", "run", "--locked", "--profile", "quick", "-p", "sim-components", "--example", "source_inventory"]
-    with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8") as audit:
-        for line in audit.stdout:
-            item = json.loads(line)
-            counts[item["kind"]] += 1
-            if item.get("class") == "unknown":
-                unknown.append(f'{item["file"]} {item["path"]}')
-            sys.stdout.write(line)
-    if audit.returncode:
-        raise SystemExit(audit.returncode)
+    for crate, example in [("sim-components", "source_inventory"), ("sim-cli", "rust_literals")]:
+        cmd = ["cargo", "run", "--locked", "--profile", "quick", "-p", crate, "--example", example]
+        with subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8") as audit:
+            for line in audit.stdout:
+                item = json.loads(line)
+                counts[item["kind"]] += 1
+                if item.get("class") == "unknown":
+                    unknown.append(f'{item["file"]} {item["path"]}')
+                sys.stdout.write(line)
+        if audit.returncode:
+            raise SystemExit(audit.returncode)
     for cell in cells():
         counts["catalog"] += 1
         print(json.dumps(cell, ensure_ascii=False))

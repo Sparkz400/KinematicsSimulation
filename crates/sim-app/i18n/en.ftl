@@ -53,6 +53,7 @@ ui-axial-hint = Arrow pairs show axial normal stress at both ends of a member. L
 ui-axial-pull = ↔ Tension
 ui-axial-push = →← Compression
 ui-axial-range = |σ| ≤ { $arg } MPa
+unit-newton = N
 ui-force-path = Force path
 ui-thermal-path = Steady conduction along the path
 ui-axial-none = No axial stress to display

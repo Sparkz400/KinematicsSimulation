@@ -56,7 +56,7 @@ pub fn rows(ui: &mut Ui, model: &Model, overlays: Overlays, looked: &Looked, ope
                     if let Some(force) = path.force_n {
                         ui.colored_label(
                             ink(if force >= 0. { measured() } else { planned() }),
-                            format!("{} {}   {force:+.3} N", tr("ui-force-path"), i + 1),
+                            format!("{} {}   {force:+.3} {}", tr("ui-force-path"), i + 1, tr("unit-newton")),
                         );
                     }
                 }
