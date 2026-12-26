@@ -3421,7 +3421,9 @@ clearance to each drawn envelope, including the largest overrun. Lines are inter
 Use numerical checks for sizing. Zoom into at most 6,000 scope samples to see the original values.
 
 **Inspecting motion.** X-ray marks actual tool samples with small crosses through parts. The 1:1 control resets
-exaggeration. Optional adaptive quality lowers High to Medium after twelve consecutive frames over 18.33 ms
+exaggeration. With adaptive quality enabled, playback switches from High to Medium immediately when the
+supersampled 3D view would exceed 3840 × 2160 pixels in total. The calculation includes display scaling
+and excludes the panels. Smaller views switch after twelve consecutive frames over 18.33 ms
 or 24 of the last 30 over 17.5 ms during a run. It also detects recurring stalls when at least six of the last 60 frames
 exceed 20 ms, including one in both the oldest and newest 15. After a change it ignores 30 frames. If overload
 recurs, it reduces each dimension of the 3D view to 80% of native size. Pausing restores the selected quality.

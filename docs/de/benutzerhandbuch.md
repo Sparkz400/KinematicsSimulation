@@ -3505,8 +3505,11 @@ wird linear interpoliert. Nutzen Sie für die Auslegung die numerischen Prüfung
 6.000 Oszilloskopwerte erscheinen die Originalwerte.
 
 **Bewegung untersuchen.** In der Röntgenansicht markieren kleine Kreuze Istpunkte der Werkzeugbahn auch hinter
-Bauteilen. Die Taste 1:1 setzt die Überhöhung zurück. Die optionale automatische Qualitätsanpassung wechselt
-im Lauf nach zwölf Bildern in Folge über 18,33 ms oder 24 der letzten 30 über 17,5 ms von Hoch auf Mittel.
+Bauteilen. Die Taste 1:1 setzt die Überhöhung zurück. Die optionale automatische Qualitätsanpassung
+wechselt bei der Wiedergabe sofort von Hoch auf Mittel, wenn die höher aufgelöste 3D-Ansicht mehr als
+3840 × 2160 Pixel insgesamt beanspruchen würde. Die Rechnung berücksichtigt die Bildschirmskalierung
+und zieht die Bedienfelder ab. Bei kleineren Ansichten erfolgt der Wechsel nach zwölf Bildern in Folge
+über 18,33 ms oder 24 der letzten 30 über 17,5 ms.
 Sie erkennt außerdem wiederkehrende Aussetzer, wenn mindestens sechs der letzten 60 Bilder über 20 ms
 liegen, davon je eines in den ältesten und jüngsten 15. Nach dem Wechsel überspringt die Prüfung 30 Bilder.
 Bei erneuter Überlast sinken Breite und Höhe der 3D-Ansicht auf je 80 % der nativen Größe.

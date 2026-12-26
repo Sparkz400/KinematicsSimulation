@@ -566,3 +566,31 @@ belastbaren Vergleich der Geschwindigkeit. 253 von 2.400 Bildern lagen über 1/6
 Die längste Einzelzeit betrug 336,44 ms, die größte vorab aufgelaufene GPU-Wartezeit
 2.690,72 ms. Drei Ansichten überschritten die gewählte p99-Grenze. Eine gleichmäßige
 Wiedergabe mit 60 Hz ist unter diesen Bedingungen nicht nachgewiesen.
+
+## Start der automatischen Wiedergabe bei großen Ansichten
+
+Ein weiterer Versuch bei anfangs 8 % GPU-Auslastung ergab bei automatischer Qualität
+35, 78, 56 und 182 verspätete Bilder pro 600. Die Aufwärmphase endete in allen vier Fällen
+noch auf Hoch mit 4710 × 2787 Pixeln. Bei fester mittlerer Qualität mit 3140 × 1858 Pixeln
+lagen anschließend alle 2.400 Bilder im Budget. Das langsamste dauerte 15,24 ms.
+
+Bei aktivierter Automatik begrenzt die Anwendung nun die zusätzliche Abtastung während der
+Wiedergabe. Würden die höher aufgelösten Bilder mehr als 8.294.400 Pixel beanspruchen,
+beginnt die Bewegung auf Mittel. Die Grenze ist ein gewähltes Darstellungsbudget.
+Eine größere native Ansicht bleibt zunächst in ihrer nativen Auflösung. Der Test
+prüft die Grenze, doppelte Bildschirmskalierung, Wiederanlauf und die Rückkehr zur
+gewählten Qualität in der Pause.
+
+| Ansicht | p99 in ms, Lauf 1 | p99 in ms, Lauf 2 | Über 1/60 s, Lauf 1 | Über 1/60 s, Lauf 2 |
+|---|---:|---:|---:|---:|
+| T-Portal vorn | 7,39 | 35,89 | 0/600 | 68/600 |
+| T-Portal hinten | 8,64 | 7,95 | 0/600 | 0/600 |
+| Hexapod vorn | 7,97 | 11,91 | 0/600 | 0/600 |
+| Hexapod hinten | 7,66 | 9,18 | 0/600 | 0/600 |
+
+Bei beiden Wiederholungen mit automatischer Qualität liefen parallel Workspace-Tests.
+Im ersten Lauf war das langsamste Bild nach 12,44 ms fertig. Im zweiten Lauf stieg beim
+T-Portal vorn der Median vom dritten zum letzten Viertel von 5,08 auf 15,78 ms. Die
+GPU-Pässe meldeten 2,18 ms, der Render-Thread im p99 dagegen 35,02 ms. Die zweite
+Reduktion auf 2512 × 1486 konnte diese Verzögerung nicht verhindern. Die unabhängige
+Wartezeit vor dem Aufwärmen betrug maximal 804,92 und 1.142,74 ms.

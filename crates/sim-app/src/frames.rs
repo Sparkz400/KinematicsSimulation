@@ -77,6 +77,21 @@ pub struct Adaptive {
 }
 
 impl Adaptive {
+    fn observe_view(&mut self, enabled: bool, ms: f64, rect: [f32; 4], dpi: f32) {
+        self.observe(enabled, ms);
+        // Avoid allocating a supersampled playback target larger than
+        // UHD only to discard it after a run of expensive frames. The
+        // budget refers to the 3D view in physical pixels, excluding UI.
+        if enabled && !self.reduced {
+            let [left, top, right, bottom] = rect;
+            let scale = dpi * stage::Quality::High.oversize();
+            let size = Vec2::new(right - left, bottom - top) * scale;
+            if size.x.round() * size.y.round() > 3840. * 2160. {
+                self.reduce();
+            }
+        }
+    }
+
     fn observe(&mut self, enabled: bool, ms: f64) {
         if !enabled {
             *self = Self::default();
@@ -102,14 +117,18 @@ impl Adaptive {
                 // First drop the reflection and supersampling. Ignore the
                 // next 30 frames (pipeline change). Only sustained overload
                 // after that warrants a smaller target (64% of the pixels).
-                self.scaled = self.reduced;
-                self.reduced = true;
-                self.settle = 30;
-                self.recent = 0;
-                self.hitches = 0;
-                self.consecutive = 0;
+                self.reduce();
             }
         }
+    }
+
+    fn reduce(&mut self) {
+        self.scaled = self.reduced;
+        self.reduced = true;
+        self.settle = 30;
+        self.recent = 0;
+        self.hitches = 0;
+        self.consecutive = 0;
     }
 }
 
@@ -153,7 +172,7 @@ impl FrameTimes {
 }
 
 /// A frame begins: the one before is complete.
-fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>) {
+fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>, windows: Query<&Window, With<PrimaryWindow>>) {
     let times = &mut *times;
     let now = Instant::now();
     if let Some(started) = times.started.replace(now) {
@@ -164,7 +183,9 @@ fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>) {
             && !state.model.paused
             && state.posed.is_none()
             && !live::on(&state);
-        state.adaptive.observe(enabled, times.now[0]);
+        let rect = state.view_rect;
+        let dpi = windows.single().map_or(1., |window| window.scale_factor());
+        state.adaptive.observe_view(enabled, times.now[0], rect, dpi);
         times.rows.push_back(times.now);
         let over = times.rows.len().saturating_sub(KEPT);
         times.rows.drain(..over);
@@ -308,6 +329,26 @@ mod tests {
             a.observe(true, if i % 30 == 0 { 30. } else { 10. });
         }
         assert!(!a.reduced);
+    }
+
+    #[test]
+    fn large_views_start_at_native_resolution_when_adaptive_playback_is_enabled() {
+        let mut a = Adaptive::default();
+        // 2560×1440 at 1.5x exactly fills the 3840×2160 pixel budget.
+        // On a 2x display even a 1570×929 panel would need 4710×2787.
+        a.observe_view(true, 10., [20., 10., 2580., 1450.], 1.);
+        assert!(!a.reduced);
+        let panel = [50., 20., 1620., 949.];
+        a.observe_view(true, 10., panel, 2.);
+        assert!(a.reduced && !a.scaled);
+        a.observe_view(false, 10., panel, 2.);
+        assert!(!a.reduced && !a.scaled);
+        a.observe_view(true, 10., panel, 2.);
+        assert!(a.reduced && !a.scaled);
+        for _ in 0..30 {
+            a.observe_view(true, 45., panel, 2.);
+        }
+        assert!(!a.scaled);
     }
 
     #[test]

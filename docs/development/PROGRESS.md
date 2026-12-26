@@ -6989,3 +6989,9 @@ respective output units. Restoring each saved FMU state reproduced it bit for bi
 For repeatable still images the test harness uses the film clock. Timing runs keep the live simulation.
 The benchmark records the dimensions and scale of the 3D target after setup, after warm-up and at
 the end of the run. The window dimensions alone include the panels and hide adaptive resolution changes.
+
+Adaptive playback now starts at native resolution on Medium when High would supersample the
+3D view beyond 8,294,400 pixels. Paused and exported views retain the requested quality.
+In two 2,400-frame runs at a 3840 × 2160 window size the counts above 1/60 s were 0 and 68.
+These trials include concurrent workspace tests. The audit also records setup waits and
+the slower runs with other GPU work in progress.
