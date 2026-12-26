@@ -6941,5 +6941,4 @@ December. All hand calculations are in [validation](../validation.md), what is l
 - **What broke on the way.** The hand calculations stood on the shipped values and went red as those moved; they now set
   their own (`hand_config`, `testkit::by_hand`). Replaying a trace in whole encoder counts starts where the machine
   stands at rest: the synthetic belt axis' worst torque error fell from 5.2 to 2.7 % and its data set was recorded anew.
-- **Not done:** the slow tests as a whole, "Packages" on every platform, a comparison with any machine beyond the ISW
-  bench.
+- **Not done:** a comparison with any machine beyond the ISW bench.

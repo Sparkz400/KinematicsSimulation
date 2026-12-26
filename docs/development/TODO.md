@@ -2,13 +2,7 @@
 
 What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chosen or left out, with its size, is in
 [estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left to run or decide (state of
-25 December 2026). What the round did is in the last section of [PROGRESS.md](PROGRESS.md).
-
-## Before 1.2.1 is released
-
-- The slow tests as a whole (`cargo nextest run --profile full`, or the label `full-tests`): each package ran its own.
-- "Packages" (`packages.yml`) on every platform; one GitHub gives no runner for is named as not tested.
-- The section [Unreleased] of the changelog under its version.
+26 December 2026). What the round did is in the last section of [PROGRESS.md](PROGRESS.md).
 
 ## Open from this round and the one for 1.2.0
 
