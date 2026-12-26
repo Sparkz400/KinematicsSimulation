@@ -157,7 +157,8 @@ fn the_life_loads_are_the_signals_added_up() {
 /// the weight the belt holds up in Z has the belt's vertical runs, 0.16 kg, in it too: 119.88 N, Z 6.26 N; since 22
 /// November, at Kp 0.037 and Kv 45, 119.89 N, Z 6.32 N; since 13 December, with the guides' bristle damping faded
 /// (effects.bristle_damping_fade), 119.88 N, Z 6.15 N; since 22 December, with
-/// the friction feedforward holding the guide's friction at the stops, 119.87 N, Z 6.03 N.)
+/// the friction feedforward holding the guide's friction at the stops, 119.87 N, Z 6.03 N.
+/// At the corner-tested Kp of 0.029, X 119.85 N and Z 5.86 N.)
 /// On the move to the middle of both strokes the two run at very different speeds (X four times Z's).
 #[test]
 fn each_guide_wears_by_its_own_load_and_speed() {
@@ -189,7 +190,7 @@ fn each_guide_wears_by_its_own_load_and_speed() {
         x.equivalent
     };
     let cycle = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
-    assert!((check(&cycle, 1.2) - 119.87).abs() < 0.005);
+    assert!((check(&cycle, 1.2) - 119.85).abs() < 0.005);
     let mut sim = Sim::new(entry, &cfg).unwrap();
     let middle: Vec<f64> = sim.machine.axes().iter().map(|a| 0.5 * (a.min + a.max)).collect();
     let path = sim.plan_path(&[Piece::Line(middle)], false).unwrap();

@@ -121,7 +121,7 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
 /// individual brake and clock faults. No scenario issues a safety release.
 #[test]
 fn fault_campaign_preserves_refusals_and_baseline() {
-    let run = cli(&["faults", "single-axis", "--campaign", "--category", "1"]);
+    let run = cli(&["faults", one_belt_axis().id, "--campaign", "--category", "1"]);
     assert!(run.status.success(), "{}", text(&run.stderr));
     let out = text(&run.stdout);
     for marker in [
@@ -141,7 +141,7 @@ fn fault_campaign_preserves_refusals_and_baseline() {
 #[test]
 fn balance_file_reports_both_residuals_and_the_momentum_origin() {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("balance.csv");
-    let run = cli(&["analyze", "single-axis", "--balance", path.to_str().unwrap()]);
+    let run = cli(&["analyze", one_belt_axis().id, "--balance", path.to_str().unwrap()]);
     assert!(run.status.success(), "{}", text(&run.stderr));
     let out = std::fs::read_to_string(path).unwrap();
     for id in ["total,,J,", "electrical,,J,", "momentum_change,x,N s,", "external_impulse,rz,N m s,"] {

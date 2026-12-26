@@ -6,12 +6,11 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
 
 ## Open from this round and the one for 1.2.0
 
-- Recheck the T-gantry gains across the remaining bounds before changing the defaults. With friction off and the
-  lowest belt damping, the default and conveyor configurations give 31.71° and 34.62° at [0.1, 0.05]. The new
-  `margins --all-poses` detects both. A gain of 0.031 N m s/rad cleared 35° for that damping sweep. See the
-  [test log](pruefplan-2026-12-26.md). The hexapod keeps 6.10 dB (57.6°) at the lower bound of screw damping.
-- Obtain matching gearbox emergency-stop ratings for unresolved models such as the default rack axis. Check
-  the joint worst case for peak output torque. Current searches maximise stop time and travel separately.
+- Measure the revised T-gantry gain on hardware. The 0.029 N m s/rad setting kept at least 35.55° and 9.31 dB
+  in both supplied variants over the individual active bounds and the eight belt and gearbox corners.
+  This finite search cannot guarantee interior points or other combinations.
+- Obtain gearbox emergency-stop ratings for unresolved models such as the default rack axis. The new
+  `stop --gear-envelope` search retains an unknown result where no manufacturer limit is available.
 - PLC server: a fault that rebuilds the machine may hold its loop once, as the slack at rest is worked out anew (not
   tried).
 - The loop measurement can miss a resonance damped below about 0.05 %.

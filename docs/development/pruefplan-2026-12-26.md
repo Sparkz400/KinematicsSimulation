@@ -213,7 +213,7 @@ selbst ist damit weiterhin ein offenes Leistungsproblem. Für die Wiederholung i
 
 ### Umfang der Prüfung
 
-390 ausgewählte Rust-Tests über 127 Testprogramme, darunter Stoppstudien aller 38 Maschinen, liefen
+390 ausgewählte Rust-Tests über 127 Testprogramme, darunter Stoppstudien aller 37 registrierten Maschinen und ein Vollständigkeitstest, liefen
 erfolgreich. Weitere 3.485 Tests waren von dieser Auswahl ausgenommen. Nach der letzten Korrektur des
 Startintervalls liefen die fünf gezielten Grafik- und Zeitmessungstests erneut. Weitere Prüfungen umfassten
 GPU-Bild- und Filmexport, acht Vergleiche der Python-Bindung mit der CLI und sieben unabhängige Tests der
