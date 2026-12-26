@@ -326,7 +326,9 @@ fn apart(old: &[u8], new: &[u8]) -> (usize, f64) {
 fn leaves(word: &str) -> bool {
     let own = word.strip_prefix(RESULTS).is_some_and(|name| !climbs(name));
     let value = word.split_once('=').map_or("", |(_, value)| value.trim());
-    !own && (climbs(word) || climbs(value) || assigned_files(word).iter().any(|(_, name)| climbs(name)))
+    // A word may be a list (`compare a,b`), each piece of it a name.
+    let piece = word.split(',').any(|piece| climbs(piece.trim()));
+    !own && (piece || climbs(word) || climbs(value) || assigned_files(word).iter().any(|(_, name)| climbs(name)))
 }
 
 /// `rerun BUNDLE`: runs the command of a bundle again with the files in it, which opens nothing outside them, and says of each result whether it is the
@@ -477,12 +479,16 @@ mod tests {
             "a.b_file\t=\t'../x'",
             "a.b_file=[\n'../x']",
             "a.b_file=['../x']",
+            r"x,\\host.invalid\share",
+            "x, ../y",
         ] {
             assert!(leaves(word), "{word}");
         }
         assert!(climbs("../x.csv") && climbs("/x") && climbs("a/../../x"));
         assert!(!climbs("a/x.csv") && !climbs("1FK2104-5AK"));
-        for word in ["verdicts", "--set", "payload.mass_kg=2.5", "../results/a.csv", "configs/a.toml", "x=[1, 2]"] {
+        for word in
+            ["verdicts", "--set", "payload.mass_kg=2.5", "../results/a.csv", "configs/a.toml", "x=[1, 2]", "a,b"]
+        {
             assert!(!leaves(word), "{word}");
         }
     }

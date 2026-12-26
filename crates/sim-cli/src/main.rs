@@ -403,11 +403,13 @@ fn hint(args: &Args, tr: &Translations, key: &str, arg: &str) -> String {
         },
         "cli-error-unknown-machine" => {
             let file = format!("machines/{arg}.toml");
-            if std::path::Path::new(arg).is_file() {
+            // Only where a file may be opened: a bundle's command (`rerun`) must not ask for files outside it.
+            let there = |path: &str| sim_core::files::place(std::path::Path::new(path)).is_ok_and(|p| p.is_file());
+            if there(arg) {
                 ("cli-hint-machine-file", arg.to_string())
             } else if let Some(m) = MACHINES.iter().find(|m| m.id.eq_ignore_ascii_case(arg)) {
                 near(m.id)
-            } else if shipped_files().any(|name| name == arg) || std::path::Path::new(&file).is_file() {
+            } else if shipped_files().any(|name| name == arg) || there(&file) {
                 ("cli-hint-machine-file", file)
             } else if let Some(id) = nearest(arg, MACHINES.iter().map(|m| m.id)) {
                 near(id)
