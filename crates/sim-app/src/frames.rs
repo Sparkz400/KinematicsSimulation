@@ -74,9 +74,24 @@ pub struct Adaptive {
     pub reduced: bool,
     settle: usize,
     pub scaled: bool,
+    quiet: usize,
 }
 
 impl Adaptive {
+    pub fn moving(&self) -> bool {
+        self.quiet > 0
+    }
+
+    // Defer the full-size reflection and supersampling until the camera
+    // settles. A busy renderer gets a bounded extra grace period.
+    fn change(&mut self, changed: bool, ready: bool) {
+        if changed {
+            self.quiet = 12;
+        } else if self.quiet > 0 {
+            self.quiet = self.quiet.saturating_sub(if ready { 2 } else { 1 });
+        }
+    }
+
     fn observe_view(&mut self, enabled: bool, ms: f64, rect: [f32; 4], dpi: f32) {
         self.observe(enabled, ms);
         // Avoid allocating a supersampled playback target larger than
@@ -172,7 +187,13 @@ impl FrameTimes {
 }
 
 /// A frame begins: the one before is complete.
-fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>, windows: Query<&Window, With<PrimaryWindow>>) {
+fn begin(
+    mut times: ResMut<FrameTimes>,
+    mut state: ResMut<State>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut last: Local<Option<(Orbit, [f32; 4], f32, bool)>>,
+    programs: Option<Res<stage::Programs>>,
+) {
     let times = &mut *times;
     let now = Instant::now();
     if let Some(started) = times.started.replace(now) {
@@ -180,12 +201,15 @@ fn begin(mut times: ResMut<FrameTimes>, mut state: ResMut<State>, windows: Query
         times.now[5] = times.render.load(Relaxed) as f64 / 1e3;
         let enabled = state.overlays.adaptive
             && state.overlays.quality == stage::Quality::High
-            && !state.model.paused
             && state.posed.is_none()
             && !live::on(&state);
         let rect = state.view_rect;
         let dpi = windows.single().map_or(1., |window| window.scale_factor());
-        state.adaptive.observe_view(enabled, times.now[0], rect, dpi);
+        let current = (state.orbit, rect, dpi, state.model.paused);
+        let changed = last.replace(current) != Some(current) || state.seen != Some(state.orbit);
+        state.adaptive.change(changed, programs.is_none_or(|p| p.ready()));
+        let running = enabled && (!state.model.paused || state.adaptive.moving());
+        state.adaptive.observe_view(running, times.now[0], rect, dpi);
         times.rows.push_back(times.now);
         let over = times.rows.len().saturating_sub(KEPT);
         times.rows.drain(..over);
@@ -272,6 +296,22 @@ pub fn text(times: &FrameTimes, title: &str, tr: &dyn Fn(&str) -> String) -> Str
 mod tests {
     use super::*;
 
+    #[test]
+    fn moving_camera_keeps_the_native_target_until_settled() {
+        for (ready, frames) in [(true, 6), (false, 12)] {
+            let mut a = Adaptive::default();
+            a.change(true, ready);
+            for _ in 0..frames {
+                assert!(a.moving());
+                a.observe_view(true, 10., [0., 0., 3140., 1858.], 1.);
+                assert!(a.reduced && !a.scaled);
+                a.change(false, ready);
+            }
+            assert!(!a.moving());
+            a.observe(false, 1.);
+            assert!(!a.reduced);
+        }
+    }
     #[test]
     fn stalls_are_counted_in_time_order_and_quality_recovers_at_rest() {
         assert_eq!(late_frames([18., BUDGET_MS, 20., 22., 17., 10., 19.].into_iter()), (5, 3));

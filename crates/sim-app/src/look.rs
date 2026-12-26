@@ -301,24 +301,46 @@ pub struct Trim;
 
 /// The meshes made, by design and size, so that equal parts share theirs.
 #[derive(Resource, Default)]
-pub struct Solids(Vec<(Drawn, Vec<(Skin, Handle<Mesh>)>)>);
+pub struct Solids {
+    entries: std::collections::VecDeque<CachedSolid>,
+    bytes: usize,
+}
+
+struct CachedSolid {
+    drawn: Drawn,
+    meshes: Vec<(Skin, Handle<Mesh>)>,
+    bytes: usize,
+}
+
+// Active entities keep their own handles. Only spare cache references
+// count toward these two limits.
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 impl Solids {
     /// The meshes of the pieces of a part so drawn; none for one that is not drawn by itself (`Design::Belt`).
     fn meshes(&mut self, drawn: Drawn, part: &Part, meshes: &mut Assets<Mesh>) -> Vec<(Skin, Handle<Mesh>)> {
-        if let Some((_, made)) = self.0.iter().find(|(d, _)| *d == drawn) {
-            return made.clone();
+        if let Some(i) = self.entries.iter().rposition(|item| item.drawn == drawn) {
+            let hit = self.entries.remove(i).unwrap();
+            let made = hit.meshes.clone();
+            self.entries.push_back(hit);
+            return made;
         }
-        // The parts on screen hold their own: a rope that changes length all day leaves no pile of old ones here.
-        if self.0.len() > 256 {
-            self.0.clear();
-        }
+        let mut bytes = 0;
         let made: Vec<_> = pieces(drawn.design, drawn.made, part)
             .into_iter()
             .flatten()
-            .map(|(skin, solid)| (skin, meshes.add(solid.mesh())))
+            .map(|(skin, solid)| {
+                bytes += solid.bytes();
+                (skin, meshes.add(solid.mesh()))
+            })
             .collect();
-        self.0.push((drawn, made.clone()));
+        if bytes <= CACHE_BYTES {
+            while self.entries.len() >= 256 || self.bytes + bytes > CACHE_BYTES {
+                self.bytes -= self.entries.pop_front().unwrap().bytes;
+            }
+            self.bytes += bytes;
+            self.entries.push_back(CachedSolid { drawn, meshes: made.clone(), bytes });
+        }
         made
     }
 

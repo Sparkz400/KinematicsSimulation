@@ -181,8 +181,8 @@ fn paths(state: &State, visible: impl Fn(usize) -> bool, ink: &mut Gizmos<measur
                     let step = 1. / cells as f32;
                     let xi = (start + (t + 0.5 * step) * span) / length;
                     let rise = path.temperature(f64::from(xi)).unwrap();
-                    let [r, g, b] = field::field_color(rise as f32 / overlay.field_top);
-                    let color = Color::srgb(r, g, b);
+                    let [r, g, blue] = field::field_color(rise as f32 / overlay.field_top);
+                    let color = Color::srgb(r, g, blue);
                     for lane in -2..=2 {
                         let offset = side * (lane as f32 * scale * 0.0015);
                         ink.line(a.lerp(b, t) + offset, a.lerp(b, t + step) + offset, color);

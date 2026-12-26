@@ -18,6 +18,7 @@
 //! release` and nothing else at work.
 
 use super::*;
+mod compute;
 mod visual;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::render::RenderPlugin;
@@ -148,6 +149,7 @@ impl Studio {
     }
 
     fn shoot(&mut self, yaw: f32, pitch: f32, near: Option<(&str, usize, f32)>, path: &std::path::Path) {
+        let started = std::time::Instant::now();
         let mut state = self.state();
         (state.orbit.yaw, state.orbit.pitch, state.fit) = (yaw, pitch, true);
         self.until("the machine framed", |s| !s.state().fit);
@@ -161,10 +163,14 @@ impl Studio {
             let state = s.state();
             state.seen == Some(state.orbit)
         });
-        (0..12).for_each(|_| self.0.update());
         if std::env::var_os("SIM_PICTURES_TIMING_ONLY").is_some() && std::env::var_os("SIM_PICTURES_FRAMES").is_some() {
+            // Do not queue twelve identical full-resolution redraws for
+            // an image that is never taken. Keep all transition time visible.
+            self.0.update();
+            println!("view preparation {:.2} ms", started.elapsed().as_secs_f64() * 1000.);
             return;
         }
+        (0..12).for_each(|_| self.0.update());
         // The inset is a separate image composited by the UI. Capture
         // both cameras in the same frame and never save a dormant view.
         let inset = path.with_extension("inset.png");
