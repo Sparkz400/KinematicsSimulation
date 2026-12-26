@@ -1,5 +1,7 @@
 # Prüfplan für Auslegung, Messdaten und Darstellung
 
+Der [Nachtrag zu den 41 Arbeitspunkten](nachtrag-41.md) beschreibt die späteren Erweiterungen, Messungen und verbleibenden Grenzen.
+
 Stand 26. Dezember 2026. Die erste Bestandsaufnahme und die erste Grafikmessung unten beziehen sich auf
 `main` bei `807883b2`. Die Fortsetzung auf `engineering-validation` baut auf `3566ef1d` auf. Dieser Stand
 enthält den vollständigen Dateistand von `perfekt` bei `2f01d00e`. Die [Roadmap](../../ROADMAP.md) und die

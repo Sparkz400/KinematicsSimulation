@@ -152,6 +152,11 @@ fn evidence_keeps_a_failed_check_its_units_and_its_numerical_error_together() {
     assert!(report["date"].is_str());
     assert_eq!(report["empirical_validation"].as_str(), Some("not_evaluated"));
     assert_eq!(report["scope"].as_str(), Some("nominal"));
+    for row in report["figure"].as_array().unwrap().iter().chain(report["verdict"].as_array().unwrap()) {
+        assert!(row["numerical_method"].is_str());
+        assert_eq!(row["empirical_validation"].as_str(), Some("not_evaluated"));
+        assert_eq!(row["run_has_uncertain_inputs"].as_bool(), Some(true));
+    }
     assert!(report["not_judged"].is_array() && report["unbounded"].is_array());
     assert_eq!(report["config_sha256"].as_str().unwrap().len(), 64);
     let rows = report["verdict"].as_array().unwrap();
@@ -3806,6 +3811,34 @@ fn one_motor() -> &'static sim_core::MachineEntry {
     MACHINES.iter().find(one).unwrap()
 }
 
+#[test]
+fn bundle_project_and_report_all_missing_inputs() {
+    let dir = own_folder("project-replay");
+    let file = |s: &str| dir.join(s).display().to_string();
+    std::fs::write(file("partial.toml"), "format_version = 1\n").unwrap();
+    let result = cli(&["inventory", one_motor().id, "--config", &file("partial.toml"), "--missing"]);
+    assert_eq!(result.status.code(), Some(1), "{}", text(&result.stderr));
+    for name in ["sim.dt_s", "sim.substeps", "start.pose"] {
+        assert!(text(&result.stdout).contains(name));
+    }
+    let project = file("project");
+    std::fs::create_dir(&project).unwrap();
+    // Portable projects keep their inputs inside the supplied directory.
+    std::fs::write(file("project/axis.toml"), one_motor().default_config).unwrap();
+    std::fs::write(
+        file("project/project.toml"),
+        format!("[project]\nname='test'\n[[variant]]\nname='A'\nmachine='{}'\nconfig='axis.toml'\n", one_motor().id),
+    )
+    .unwrap();
+    let made = cli(&["bundle", &file("archive"), "project", "history", &project]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    let again = cli(&["rerun", &file("archive")]);
+    assert!(again.status.success(), "{}{}", text(&again.stderr), text(&again.stdout));
+    std::fs::write(file("archive/files/extra.csv"), "changed").unwrap();
+    assert_eq!(cli(&["rerun", &file("archive")]).status.code(), Some(2));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn own_folder(name: &str) -> std::path::PathBuf {
     let folder = std::env::temp_dir().join(format!("sim-cli-{name}-{}", std::process::id()));
     std::fs::remove_dir_all(&folder).ok();
@@ -3815,6 +3848,49 @@ fn own_folder(name: &str) -> std::path::PathBuf {
 
 /// A result says what it was made with; a bundle of it, as a zip and as a folder, gives the same figures again; one
 /// figure changed in it is found; and a bundle that reaches out of itself is refused.
+#[test]
+fn trace_errors_follow_the_command_and_every_emitted_channel() {
+    let path = own_folder("trace-error").join("errors.csv");
+    let dest = path.to_str().unwrap();
+    let args = ["run", one_motor().id, "--cycle", "--time", "0.012", "--every", "2", "--disable-at", "0.007"];
+    let result = cli(&[&args[..], &["--errors", dest]].concat());
+    assert!(result.status.success(), "{}", text(&result.stderr));
+    assert_eq!(cli(&args).stdout, result.stdout);
+    let csv = std::fs::read_to_string(path).unwrap();
+    let output = text(&result.stdout);
+    let mut rows = csv.lines().skip(1);
+    for line in output.lines().skip(1) {
+        let t = line.split(',').next().unwrap().parse::<f64>().unwrap();
+        for (i, column) in line.split(',').enumerate() {
+            let row = rows.next().unwrap();
+            let fields: Vec<_> = row.split(',').collect();
+            let val = fields[3].parse::<f64>().unwrap();
+            // The trace prints nine decimals in scientific notation.
+            assert!((fields[0].parse::<f64>().unwrap() - t).abs() <= 1e-9);
+            assert!((val - column.parse::<f64>().unwrap()).abs() <= 1e-9 * val.abs());
+            assert!(fields[4].parse::<f64>().unwrap() >= 0.);
+            assert_eq!(fields[6], "not_evaluated");
+            // The base clock is identical, so time has exactly zero dispersion.
+            if i == 0 {
+                assert_eq!(fields[1], "time");
+                assert_eq!(fields[4], "0");
+                assert_eq!(fields[5], "unchanged");
+            }
+        }
+    }
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn bundle_does_not_overwrite_explicit_results_with_stdout() {
+    let path = own_folder("bundle-overlap").join("case");
+    let dest = path.to_str().unwrap();
+    let made = cli(&["bundle", dest, "run", one_motor().id, "--time", "0.001", "--out", "output.csv"]);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert!(std::fs::read_to_string(path.join("results/2-output.csv")).unwrap().contains("time[s]"));
+    assert!(cli(&["rerun", dest]).status.success());
+}
+
 #[test]
 fn a_bundle_runs_again_and_a_changed_figure_is_found() {
     let folder = own_folder("bundle");

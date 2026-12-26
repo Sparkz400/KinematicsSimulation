@@ -261,8 +261,30 @@ pub struct Frame {
     pub rot: [[f64; 3]; 3],
 }
 
+/// A directed route through identified parts in this scene. Endpoint
+/// indices refer to the current geometry, including exploded views.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldPath {
+    pub parts: Vec<usize>,
+    pub force_n: Option<f64>,
+    /// End rises and the coefficient of xi*(1-xi) for steady conduction.
+    pub rise_k: Option<[f64; 3]>,
+}
+
+impl FieldPath {
+    pub fn temperature(&self, xi: f64) -> Option<f64> {
+        let [a, b, c] = self.rise_k?;
+        Some(a + (b - a) * xi + c * xi * (1. - xi))
+    }
+    pub fn peak(&self) -> Option<f64> {
+        let [a, b, c] = self.rise_k?;
+        self.temperature(if c == 0. { f64::from(u8::from(a < b)) } else { (0.5 + (b - a) / (2. * c)).clamp(0., 1.) })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
+    pub paths: Vec<FieldPath>,
     /// The simulated time it shows, s. Filled in by whoever steps the machine, not by the machine.
     pub time: f64,
     pub parts: Vec<Part>,
@@ -298,6 +320,7 @@ impl Default for Scene {
             labels: Vec::new(),
             frames: Vec::new(),
             arrows: Vec::new(),
+            paths: Vec::new(),
             tool: None,
             planned: None,
             exaggeration: 1.0,
@@ -354,6 +377,19 @@ impl Scene {
         }
         Scene {
             time: self.time + span * f,
+            paths: near
+                .paths
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    let Some(b) = far.paths.get(i).filter(|b| b.parts == a.parts) else { return a.clone() };
+                    FieldPath {
+                        parts: a.parts.clone(),
+                        force_n: a.force_n.zip(b.force_n).map(|(x, y)| x + g * (y - x)).or(a.force_n),
+                        rise_k: a.rise_k.zip(b.rise_k).map(|(x, y)| mix(x, y, g)).or(a.rise_k),
+                    }
+                })
+                .collect(),
             parts: mixed(&near.parts, &far.parts, |p| p.id, |a, b| went(a.pos, b.pos).then(|| a.between(b, g))),
             labels: mixed(
                 &near.labels,

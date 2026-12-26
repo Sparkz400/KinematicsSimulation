@@ -273,8 +273,8 @@ fn belt_sections_have_the_pretension_at_rest_and_carry_the_weight_in_a_static_ho
 }
 
 /// The cycle against itself differs in nothing; guide friction on against off at constant speed differs in the motor
-/// torque by r / i times the friction force (lambda F_c + b v), divided by the gearbox efficiency the motor drives
-/// it through (the mean over 0.1 s of the cruise).
+/// torque by r / i times the friction force (lambda F_c + b v), split between motors and corrected
+/// for the gearbox efficiency in the direction of power flow (the mean over 0.1 s of the cruise).
 fn comparing_friction_on_and_off_gives_the_friction_torque(entry: &MachineEntry) {
     let cfg = entry.config();
     let same = compare_configs(entry, &cfg, &cfg).unwrap();
@@ -309,48 +309,54 @@ fn comparing_friction_on_and_off_gives_the_friction_torque(entry: &MachineEntry)
         .collect();
     let run =
         rows.windows(200).find(|w| w[199] - w[0] == 199).unwrap_or_else(|| panic!("{}: no cruise of 0.2 s", entry.id));
-    let (on, off) = (&found.on[run[150]], &found.off[run[150]]);
+    // Average the hand calculation over exactly the same 100 ms as the torque.
+    // The Z bristles relax during this interval even with a stationary setpoint.
+    let mean = |f: &dyn Fn(usize) -> f64| run[100..200].iter().map(|&i| f(i)).sum::<f64>() / 100.;
     let (r, ratio, eta) = (
         cfg.f64("geometry.pulley_radius_m").unwrap(),
         cfg.f64("gearbox.ratio").unwrap(),
         cfg.f64("gearbox.efficiency").unwrap(),
     );
-    let v = on[speed];
-    let force = (on[scale] * cfg.f64("friction_x.coulomb_n").unwrap()
-        + cfg.f64("friction_x.viscous_n_s_m").unwrap() * v.abs())
-        * v.signum();
+    let coulomb = cfg.f64("friction_x.coulomb_n").unwrap();
+    let viscous = cfg.f64("friction_x.viscous_n_s_m").unwrap();
+    let force = mean(&|i| {
+        let on = &found.on[i];
+        on[scale] * coulomb * on[speed].signum() + viscous * on[speed]
+    });
     // The T-gantry moves X with both motors, each giving half: k_r = r / (2 i).
     let share = 1.0 / machine.motors().len() as f64;
-    // On the T-gantry the Z guide's friction is switched with it. Z stands still, so its bristles hold what they
-    // held when Z stopped: that force is read from its signal, and goes to motor A with +k_r and to B with -k_r.
-    let held_z = found.signals.iter().position(|s| s.id == "axis.z.friction").map_or(0.0, |i| on[i]);
-    let mut checked = 0;
+    let held_z =
+        found.signals.iter().position(|s| s.id == "axis.z.friction").map_or(0.0, |j| mean(&|i| found.on[i][j]));
     for (k, motor) in machine.motors().iter().enumerate() {
         let (torque, turn) =
             (place(&format!("motor.{}.torque", motor.id)), place(&format!("motor.{}.speed", motor.id)));
-        // Through the gearbox: divided by the efficiency where the motor drives it, times it where it is driven back.
-        let factor = match (on[torque] * on[turn] > 0.0, off[torque] * off[turn] > 0.0) {
-            (true, true) => 1.0 / eta,
-            (false, false) => eta,
-            _ => continue,
+        // In cruise the pulley turns with the motor through the positive ratio. It is the
+        // transmitted torque that selects the efficiency direction. Shaft drag can make
+        // the electromagnetic torque positive even when the load drives the gear back.
+        let gear = place(&format!("gearbox.{}.output_torque", motor.id));
+        // F_x splits evenly. F_z acts in opposite directions. Add their contribution
+        // to the frictionless output load before reflecting each load to the motor.
+        // On a horizontal axis the frictionless mean can be essentially zero.
+        let baseline = mean(&|i| found.off[i][gear]);
+        let added = share * r * (force + [1.0, -1.0][k] * held_z);
+        let input = |out: f64, rows: &[Vec<f64>]| {
+            let factor = if out * mean(&|i| rows[i][turn]) > 0. { 1. / eta } else { eta };
+            out * factor / ratio
         };
-        let by_hand = share * r / ratio * (force + [1.0, -1.0][k] * held_z) * factor;
-        // Over the second half of the cruise's first 0.2 s: the difference swings by about 3 % around its mean with
-        // the belt mode (about 22 Hz on the T-gantry), which the velocity loop no longer damps away within 0.15 s.
-        let difference = run[100..200].iter().map(|&i| found.on[i][torque] - found.off[i][torque]).sum::<f64>() / 100.0;
+        let by_hand = input(baseline + added, &found.on) - input(baseline, &found.off);
+        // Allow 2% for the residual belt oscillations and the acceleration during the window.
+        let difference = mean(&|i| found.on[i][torque] - found.off[i][torque]);
         println!("{} motor {}: {difference:.4} against {by_hand:.4} N m", entry.id, motor.id);
         assert!(
             (difference - by_hand).abs() < 0.02 * by_hand.abs(),
-            "{} motor {} at {} s: {difference} N m against {by_hand} N m (v {v} m/s, F_z {held_z} N)",
+            "{} motor {} at {} s: {difference} N m against {by_hand} N m (F_x {force} N, F_z {held_z} N)",
             entry.id,
             motor.id,
-            on[0]
+            found.on[run[150]][0]
         );
         let (peak, rms) = found.difference(torque);
         assert!(peak >= difference.abs() && rms > 0.0 && rms <= peak);
-        checked += 1;
     }
-    assert!(checked > 0, "{}: no motor kept its direction of power", entry.id);
     assert!(compare_effect(entry, &cfg, "no_such_effect").is_err());
 }
 

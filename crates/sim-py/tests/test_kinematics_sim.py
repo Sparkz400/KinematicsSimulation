@@ -26,7 +26,8 @@ CLI = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / ("
 def cli(*args: str) -> list[dict[str, str]]:
     if not CLI.exists():
         pytest.skip("build sim-cli first: cargo build -p sim-cli --release")
-    out = subprocess.run([str(CLI), *args], capture_output=True, text=True, check=True).stdout
+    # The CLI writes UTF-8 even when the Windows locale would read m/s² as two characters after s.
+    out = subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8", check=True).stdout
     return list(csv.DictReader(io.StringIO(out)))
 
 
@@ -371,7 +372,7 @@ def cli_run(*args: str) -> subprocess.CompletedProcess:
     """sim-cli as it is, for commands that may fail or write no CSV."""
     if not CLI.exists():
         pytest.skip("build sim-cli first: cargo build -p sim-cli --release")
-    return subprocess.run([str(CLI), *args], capture_output=True, text=True)
+    return subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8")
 
 
 def floats(rows: list[dict[str, str]], column: str) -> list[float]:

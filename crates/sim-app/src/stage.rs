@@ -41,7 +41,7 @@ fn effective(state: &State) -> Quality {
     if state.adaptive.reduced
         && state.overlays.adaptive
         && state.overlays.quality == Quality::High
-        && !state.model.paused
+        && (!state.model.paused || state.adaptive.moving())
         && state.posed.is_none()
         && !live::on(state)
     {
@@ -145,10 +145,24 @@ pub fn add(app: &mut App) {
     }
     app.add_plugins(MaterialPlugin::<FloorMaterial>::default());
     let lit = RoomsLit::default();
+    let programs = Programs::default();
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
-        render.insert_resource(lit.clone()).add_systems(Render, watch_rooms.in_set(RenderSystems::Cleanup));
+        render
+            .insert_resource(programs.clone())
+            .insert_resource(lit.clone())
+            .add_systems(Render, watch_rooms.in_set(RenderSystems::Cleanup));
     }
-    app.insert_resource(lit);
+    app.insert_resource(programs).insert_resource(lit);
+}
+
+/// The renderer compiles material variants asynchronously. Keep a single
+/// readiness bit, so a change of view never has to block the main thread.
+#[derive(Resource, Clone, Default)]
+pub struct Programs(Arc<AtomicBool>);
+impl Programs {
+    pub fn ready(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// The light of the rooms has been worked out: told by the render world to the app.
@@ -159,11 +173,13 @@ pub struct RoomsLit(Arc<AtomicBool>);
 /// are compiled at the side) and so is all they work on.
 fn watch_rooms(
     lit: Res<RoomsLit>,
+    ready: Res<Programs>,
     rooms: Query<(), With<GeneratorBindGroups>>,
     programs: Option<Res<GeneratorPipelines>>,
     cache: Res<PipelineCache>,
     mut frames: Local<u32>,
 ) {
+    ready.0.store(cache.waiting_pipelines().next().is_none(), Ordering::Relaxed);
     let there = programs.is_some_and(|p| {
         [p.downsample_first, p.downsample_second, p.copy, p.radiance, p.irradiance]
             .iter()
@@ -468,7 +484,11 @@ pub fn fit_picture(
         }
     };
     fit(&picture.handle, size * scale);
-    fit(&stage.mirror, size * window.scale_factor() * 0.5);
+    // Keep an existing reflection target warm. During dragging neither
+    // allocate nor repeatedly resize a texture no camera is using.
+    if effective(&state) == Quality::High && !live::on(&state) {
+        fit(&stage.mirror, size * window.scale_factor() * 0.5);
+    }
 }
 
 /// Puts the mirror's camera as far below the floor as the view's is above it, looking up as steeply as that looks down.

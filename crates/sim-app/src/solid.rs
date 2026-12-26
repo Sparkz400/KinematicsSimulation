@@ -139,6 +139,19 @@ impl Solid {
         self.index.chunks(3).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
     }
 
+    /// Allocated vertex and index buffer capacity retained by a mesh.
+    pub fn bytes(&self) -> usize {
+        fn allocated<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        allocated(&self.position)
+            + allocated(&self.normal)
+            + allocated(&self.uv)
+            + allocated(&self.tangent)
+            + allocated(&self.color)
+            + allocated(&self.index)
+    }
+
     pub fn mesh(self) -> Mesh {
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.position)

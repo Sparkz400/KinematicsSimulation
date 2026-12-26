@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 pub enum Source {
     /// Printed by a maker (`[catalogue]`, or brought by a catalogue part in `[parts]`).
     Catalogue,
+    /// A datum attributed to a published dataset. This does not certify its accuracy.
+    Dataset,
     /// Measured from the CAD model (`[cad]`).
     Cad,
     /// Worked out of values with a stated source by a stated calculation (`[derived]`); one an estimate goes into is an
@@ -40,6 +42,7 @@ impl Source {
     pub fn id(self) -> &'static str {
         match self {
             Source::Catalogue => "catalogue",
+            Source::Dataset => "dataset",
             Source::Cad => "cad",
             Source::Derived => "derived",
             Source::Fixed => "fixed",
@@ -71,6 +74,7 @@ impl Source {
             ("[requirement]", Source::Fixed),
             ("[derived]", Source::Derived),
             ("[cad]", Source::Cad),
+            ("[source]", Source::Dataset),
             ("[catalogue]", Source::Catalogue),
         ]
         .into_iter()

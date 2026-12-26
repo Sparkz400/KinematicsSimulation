@@ -301,24 +301,52 @@ pub struct Trim;
 
 /// The meshes made, by design and size, so that equal parts share theirs.
 #[derive(Resource, Default)]
-pub struct Solids(Vec<(Drawn, Vec<(Skin, Handle<Mesh>)>)>);
+pub struct Solids {
+    entries: std::collections::VecDeque<CachedSolid>,
+    bytes: usize,
+}
+
+struct CachedSolid {
+    drawn: Drawn,
+    meshes: Vec<(Skin, Handle<Mesh>)>,
+    bytes: usize,
+}
+
+// Active entities keep their own handles. Only spare cache references
+// count toward these two limits.
+const CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 impl Solids {
+    #[cfg(test)]
+    pub(crate) fn retained(&self) -> (usize, usize) {
+        assert!(self.entries.len() <= 256 && self.bytes <= CACHE_BYTES);
+        (self.entries.len(), self.bytes)
+    }
+
     /// The meshes of the pieces of a part so drawn; none for one that is not drawn by itself (`Design::Belt`).
     fn meshes(&mut self, drawn: Drawn, part: &Part, meshes: &mut Assets<Mesh>) -> Vec<(Skin, Handle<Mesh>)> {
-        if let Some((_, made)) = self.0.iter().find(|(d, _)| *d == drawn) {
-            return made.clone();
+        if let Some(i) = self.entries.iter().rposition(|item| item.drawn == drawn) {
+            let hit = self.entries.remove(i).unwrap();
+            let made = hit.meshes.clone();
+            self.entries.push_back(hit);
+            return made;
         }
-        // The parts on screen hold their own: a rope that changes length all day leaves no pile of old ones here.
-        if self.0.len() > 256 {
-            self.0.clear();
-        }
+        let mut bytes = 0;
         let made: Vec<_> = pieces(drawn.design, drawn.made, part)
             .into_iter()
             .flatten()
-            .map(|(skin, solid)| (skin, meshes.add(solid.mesh())))
+            .map(|(skin, solid)| {
+                bytes += solid.bytes();
+                (skin, meshes.add(solid.mesh()))
+            })
             .collect();
-        self.0.push((drawn, made.clone()));
+        if bytes <= CACHE_BYTES {
+            while self.entries.len() >= 256 || self.bytes + bytes > CACHE_BYTES {
+                self.bytes -= self.entries.pop_front().unwrap().bytes;
+            }
+            self.bytes += bytes;
+            self.entries.push_back(CachedSolid { drawn, meshes: made.clone(), bytes });
+        }
         made
     }
 
@@ -793,6 +821,24 @@ mod tests {
 
     fn part(id: &'static str, shape: Shape) -> Part {
         Part::new(id, shape, [0.0; 3], [0.62, 0.64, 0.68])
+    }
+
+    #[test]
+    fn reuse_keeps_the_recent_mesh_and_evicts_the_oldest() {
+        let mut cache = Solids::default();
+        let mut assets = Assets::default();
+        let p = part("thing", Shape::Box { size: [1.; 3] });
+        let key = |n: u16| Drawn { design: design(&p, &[]), made: Vec3::splat(f32::from(n) / 100.) };
+        let first = cache.meshes(key(1), &p, &mut assets)[0].1.clone();
+        for n in 2..=256 {
+            cache.meshes(key(n), &p, &mut assets);
+        }
+        assert_eq!(cache.meshes(key(1), &p, &mut assets)[0].1, first);
+        cache.meshes(key(257), &p, &mut assets);
+        assert!(cache.bytes <= CACHE_BYTES && cache.entries.len() <= 256);
+        assert!(!cache.entries.iter().any(|e| e.drawn == key(2)));
+        assert_eq!(cache.meshes(key(1), &p, &mut assets)[0].1, first);
+        assert_eq!(cache.bytes, cache.entries.iter().map(|e| e.bytes).sum::<usize>());
     }
 
     /// A part's solid comes from its kind (the words of its id) and, for a kind nobody named, from its shape: a long bar

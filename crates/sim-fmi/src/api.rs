@@ -315,6 +315,9 @@ fn apply(sim: &mut Sim, applied: &Applied) -> Vec<&'static str> {
     for _ in 0..applied.steps {
         sim.step();
     }
+    if let Some(reason) = sim.pick_refused {
+        refused.push(reason);
+    }
     refused
 }
 

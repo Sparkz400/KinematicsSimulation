@@ -30,7 +30,18 @@ pub fn solve(m: &[f64], b: &[f64]) -> Option<Vec<f64>> {
 /// `solve` without its copies: eliminates `a` in place and leaves the solution in `x`; `false` where `a` is singular or
 /// the solution not finite (`a` and `x` are then of no use).
 pub fn solve_in_place(a: &mut [f64], x: &mut [f64]) -> bool {
-    let n = x.len();
+    // Let the optimiser specialise the hot small systems. Same pivots and
+    // arithmetic order as the general path, including the last tied pivot.
+    match x.len() {
+        3 => eliminate(&mut a[..9], x, 3),
+        4 => eliminate(&mut a[..16], x, 4),
+        8 => eliminate(&mut a[..64], x, 8),
+        n => eliminate(a, x, n),
+    }
+}
+
+#[inline(always)]
+fn eliminate(a: &mut [f64], x: &mut [f64], n: usize) -> bool {
     for c in 0..n {
         let Some(p) = (c..n).max_by(|&i, &j| a[i * n + c].abs().total_cmp(&a[j * n + c].abs())) else { return false };
         if !(a[p * n + c].abs() > 1e-300) {
@@ -2299,11 +2310,12 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         process.iter_mut().zip(&self.axis_push).for_each(|(p, f)| *p += f);
         for k in 0..n {
             let j = &self.joints[k].drive;
-            let u = self.arm(s, k);
+            let slot = self.arm_slot(k);
+            let u = slot.map_or(0.0, |i| s[i]);
             let (gear, arm_rate) = j.gearbox.torque_and_arm([s[2 * n + k], s[3 * n + k], q[k], qd[k]], u);
             let (rotor_acc, brake_rate) =
                 j.rotor_under(torque[k], s[2 * n + k], s[3 * n + k], gear, s[4 * n + k], self.brake_engaged);
-            if let Some(i) = self.arm_slot(k) {
+            if let Some(i) = slot {
                 out[i] = arm_rate;
             }
             (rhs[k], own[k]) = (gear.output, j.output_torque(q[k], qd[k]));

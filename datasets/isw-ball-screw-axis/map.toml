@@ -6,7 +6,7 @@
 format = "csv"
 time = "time"
 
-[[motor]]
+[[motor]] # [estimate] The conversion depends on the assumed lead.
 id = "x"
 setpoint = { signal = "position setpoint", per_rev = 0.04, time_offset_s = 1e-3 }
 angle = { signal = "position actual", per_rev = 0.04 }

@@ -6,6 +6,34 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::process::Command;
 
+// Distinguish a file's role from a stated source. Never attribute a
+// legacy fallback to the manufacturer or propagate it to a live config.
+fn classification(file: &str, row: &sim_components::provenance::Input) -> &'static str {
+    match row.coverage() {
+        "switch" => return "switch",
+        "bound" => return "interval",
+        _ => {}
+    }
+    let path = row.path.as_str();
+    if row.source != sim_components::marks::Source::NotStated {
+        return row.source.id();
+    }
+    match () {
+        _ if matches!(path, "schema_version" | "version") => "format",
+        _ if file.contains("/tests/") => "unverified-fixture",
+        _ if file.contains("/simple/") || file.ends_with("/simple.toml") => "slider-setting",
+        _ if file.ends_with("/sound.toml") => "sound-design",
+        _ if file.ends_with("/upgrades.toml") => "legacy-default",
+        _ if file.ends_with("/design.toml") && path.ends_with(".count") => "design-count",
+        _ if file.ends_with("/design.toml") => "design-assumption",
+        _ if file.ends_with("/validation.toml") => "validation-setting",
+        _ if file.starts_with("examples/") || file.starts_with("datasets/example-synthetic-") => "example",
+        _ if file.starts_with("datasets/template/") => "template",
+        _ if file.ends_with("/faults.toml") && path == "mains_frequency_hz" => "scenario-setting",
+        _ => "unknown",
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let list = Command::new("git")
@@ -28,7 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut out = BufWriter::new(std::io::stdout().lock());
     for name in std::str::from_utf8(&list.stdout)?.split_terminator('\0') {
         let config = name.ends_with(".toml") && !name.ends_with("/Cargo.toml");
-        let code = name.ends_with(".rs") && name.contains("/src/");
+        let code = name.ends_with(".rs");
         if !config && !code && !name.ends_with("/estimates-and-open-items.md") {
             continue;
         }
@@ -40,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     out,
                     "{}",
                     json!({"kind":"input","file":name,"path":row.path,"value":row.value.to_string(),
-                    "source":row.source.id(),"bounds":row.bounds,"coverage":row.coverage()})
+                    "class":classification(name,&row),"source":row.source.id(),"bounds":row.bounds,"coverage":row.coverage()})
                 )?;
             }
         }

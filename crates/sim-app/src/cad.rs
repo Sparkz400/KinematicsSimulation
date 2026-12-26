@@ -18,6 +18,7 @@ pub struct CadWork {
     pub read: std::time::Instant,
     pub model: step::Model,
     pub matches: cad_machine::mates::Matches,
+    pub connections: cad_machine::mates::Graph,
     pub plan: Plan,
     /// Explicit choice before replacing a plan when a file changes.
     pub replacement: Option<Box<CadWork>>,
@@ -61,9 +62,11 @@ fn wrong(e: sim_core::ConfigError) -> Message {
 pub fn read(file: &str) -> Result<CadWork, Message> {
     let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| (e.key, e.detail))?;
+    let (matches, connections) = cad_machine::mates::assembly(&model, step::TOLERANCE_M);
     let mut work = CadWork {
         read: std::time::Instant::now(),
-        matches: cad_machine::mates::find(&model, step::TOLERANCE_M),
+        matches,
+        connections,
         model,
         plan: Plan { up: 2, ..Plan::default() },
         replacement: None,

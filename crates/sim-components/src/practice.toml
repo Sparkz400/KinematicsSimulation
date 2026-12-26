@@ -34,13 +34,13 @@ detection_capability_m = 0.014
 field_height_m = 0.3
 # How far a hand gets through a guard's openings (ISO 13857); 0 for a guard without any. Where a config does not say, an arm up
 # to the shoulder, which openings from 40 to 120 mm let through (ISO 13857, reprinted by the BG ETEM).
-guard_reach_m = 0.85
+guard_reach_m = 0.85 # [requirement]
 # A light curtain's upper edge over the floor; 0 for none given: reaching over it is then not judged. The upper edge of the
 # hazard zone over the floor; where only this one is missing, the height that asks for the largest distance is taken.
-curtain_top_m = 0.0
-hazard_height_m = 0.0
+curtain_top_m = 0.0 # [placeholder]
+hazard_height_m = 0.0 # [placeholder]
 # What the makers of the device and of the measuring instrument ask for on top (a scanner's tolerance, reflections).
-supplement_z_m = 0.0
+supplement_z_m = 0.0 # [placeholder]
 # [estimate] Response times: a type 4 curtain some 15 ms, a safety controller 20 to 50 ms, a drive's safe input some ms.
 device_response_s = 0.015
 controller_response_s = 0.03
@@ -48,18 +48,18 @@ drive_response_s = 0.01
 # [requirement] The stop the safety function triggers: 0, 1 or 2 (IEC 60204-1).
 stop_category = 1
 # The distance the device is mounted at; 0 for none yet.
-distance_m = 0.0
+distance_m = 0.0 # [placeholder]
 # The speed below which an axis counts as standing: 10 mm/s, the safe low speed of presses (EN 12622), and for a turning
 # axis the same at an arm of 1 m.
-standstill_speed_m_s = 0.01
-standstill_speed_rad_s = 0.01
+standstill_speed_m_s = 0.01 # [chosen]
+standstill_speed_rad_s = 0.01 # [chosen]
 # [estimate] What an axis that has come to rest may still swing by on its belt and brake, from one turning point to the next:
 # 1 mm, and 1 mm at an arm of 1 m. A drive's safe operating stop (SOS) watches such a window while people are in the machine
 # (Siemens SINAMICS S120, Safety Integrated function manual). 0: it moves until its swing is slow too.
 standstill_window_m = 0.001
 standstill_window_rad = 0.001
 # How many times the torque gravity asks for a holding brake has to hold: the test torque of DGUV FBHM-005 (vertical axes).
-brake_reserve = 1.3
+brake_reserve = 1.3 # [requirement]
 # [estimate] What wear and oil leave of a brake's holding torque where the config has no [bounds] for it (DGUV FBHM-005 says that
 # it can fall below the nominal one, not by how much).
 brake_torque_low_share = 0.8
@@ -101,31 +101,31 @@ other_power_w = 200.0
 [mains]
 # A dip of the mains the machine has to run on through: the share of the voltage left and how long, and an interruption it has to
 # run on through (IEC 60204-1, 4.3.2: 20 % for more than one cycle, 3 ms).
-dip_share = 0.8
-dip_s = 0.02
-interruption_s = 0.003
+dip_share = 0.8 # [requirement]
+dip_s = 0.02 # [requirement]
+interruption_s = 0.003 # [requirement]
 # [estimate] How long the control takes to notice an outage, and whether it then stops every axis on its ramp from what the DC links
 # hold (a category 1 stop); without it the drives run on until their DC link is empty.
 outage_detection_s = 0.02
 outage_stop = true
 # The DC link voltage the drives switch off below, of that without load, where the config has no ratings.dc_link_undervoltage_v:
 # 330 V of 540 V (Siemens S210 at 400 V, F30003); an S120 line-up with 360 V has 0.67.
-undervoltage_share = 0.61
+undervoltage_share = 0.61 # [requirement]
 
 [supply_24v]
 # The supply: 0 takes the smallest one of the catalogue that suffices, with its own data; else its rated current and, of it, what it
 # limits a lasting overload to, what it gives for 5 s and for 25 ms, how long it holds up at the rated current without mains and
 # the least share of the mains voltage it runs on (Siemens SITOP PSU8200, 20 A, three phases).
-rated_current_a = 0.0
-overload = 1.15
-boost = 1.5
-short_time = 3.0
-hold_up_s = 0.015
-least_input_share = 0.8
+rated_current_a = 0.0 # [chosen]
+overload = 1.15 # [catalogue]
+boost = 1.5 # [catalogue]
+short_time = 3.0 # [catalogue]
+hold_up_s = 0.015 # [catalogue]
+least_input_share = 0.8 # [catalogue]
 # How much longer a buffer module or a DC UPS holds the 24 V.
-buffer_s = 0.0
-voltage_v = 24.0
-tolerance = 0.03
+buffer_s = 0.0 # [chosen]
+voltage_v = 24.0 # [chosen]
+tolerance = 0.03 # [estimate]
 # [estimate] What switches each branch off: "electronic" (a selectivity module), "breaker-b" or "breaker-c".
 protection = "electronic"
 # [estimate] The controller with its inputs and outputs, its cable (0 chooses the cross-section), the least voltage it works on and how
@@ -169,13 +169,13 @@ depth_m = 0.3
 # "free" (standing with every side open) or "wall".
 placement = "wall"
 # Heat through painted sheet steel, W/(m^2 K), as the cabinet makers calculate with (Rittal).
-heat_transfer_w_m2k = 5.5
+heat_transfer_w_m2k = 5.5 # [estimate]
 # [estimate] The air around the cabinet, and the warmest its inside may get.
 ambient_c = 30.0
 max_inside_c = 40.0
 # What a breaker loses of its rated current per kelvin above 30 °C, which it is set at (ABB S 200 S, characteristics B and C:
 # about 6 % per 10 K).
-breaker_derating_1_k = 0.006
+breaker_derating_1_k = 0.006 # [estimate]
 # [estimate] The heat of what is not a drive (24 V supplies, controller, contactors), and whether the braking resistors are inside.
 other_heat_w = 50.0
 resistor_inside = false

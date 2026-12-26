@@ -200,6 +200,48 @@ pub fn inventory(text: &str, cfg: &Table, origins: Option<&Origins>) -> Vec<Inpu
         .collect()
 }
 
+/// Compare authored inputs with the reference before building a
+/// machine. This still works when several missing fields prevent a build.
+/// Do not infer the required length of a user-defined trajectory.
+pub fn omissions(reference: &Config, supplied: &Config) -> Vec<String> {
+    fn walk(path: &str, want: &Value, given: Option<&Value>, out: &mut Vec<String>) {
+        match want {
+            Value::Table(t) => {
+                for (k, v) in t {
+                    walk(&format!("{path}.{k}"), v, given.and_then(|g| g.get(k)), out);
+                }
+            }
+            Value::Array(a) if !a.is_empty() => {
+                if let Some(items) = given.and_then(Value::as_array) {
+                    for (i, item) in items.iter().enumerate() {
+                        walk(&format!("{path}[{i}]"), a.get(i).unwrap_or(&a[0]), Some(item), out);
+                    }
+                    if a.iter().all(|v| v.is_float() || v.is_integer() || v.is_array()) {
+                        for i in items.len()..a.len() {
+                            out.push(format!("{path}[{i}]"));
+                        }
+                    }
+                } else {
+                    out.push(path.to_string());
+                }
+            }
+            Value::Float(_) | Value::Integer(_)
+                if !given.is_some_and(|v| v.is_integer() || v.as_float().is_some_and(f64::is_finite)) =>
+            {
+                out.push(path.to_string())
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    for (key, value) in reference.table() {
+        if !matches!(key.as_str(), "bounds" | "format_version") {
+            walk(key, value, supplied.table().get(key), &mut out);
+        }
+    }
+    out
+}
+
 /// The hash of a config's values (`canonical`).
 pub fn config_hash(cfg: &Config) -> String {
     let text: String = canonical(cfg).iter().map(|(path, value)| format!("{path} = {value}\n")).collect();

@@ -79,7 +79,7 @@ pub fn list(parts: &[Part], shown: &Shown) -> Vec<(Key, bool)> {
 }
 
 /// Whether a part is one of a storage rack's, which stand on either side of a crane.
-fn racked(part: &Part) -> bool {
+pub(crate) fn racked(part: &Part) -> bool {
     matches!(part.id, "rack-post" | "rack-foot" | "rack-lace" | "rack-beam" | "rack-angle" | "tote")
 }
 
@@ -106,17 +106,25 @@ pub fn hide_parts(
         return;
     }
     *hid = !state.shown.all() || before != 0.0;
-    let keys = keys(&state.drawn.parts);
+    // A rack occludes a whole side. In the common all-parts view this
+    // needs neither belt grouping nor an occurrence table.
+    let keys = (!state.shown.all()).then(|| keys(parts));
     let mut set = |entity: Entity, on: bool| {
         if let Ok(mut visible) = visible.get_mut(entity) {
             visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         }
     };
-    for (((entity, _), key), part) in state.parts.iter().zip(&keys).zip(parts) {
-        set(*entity, state.shown.has(*key) && !(racked(part) && part.pos[1] * before > 0.0));
+    for (i, ((entity, _), part)) in state.parts.iter().zip(parts).enumerate() {
+        let on = keys.as_ref().is_none_or(|keys| state.shown.has(keys[i]));
+        set(*entity, on && !(racked(part) && part.pos[1] * before > 0.0));
     }
     for (entity, belt) in &belts {
-        set(entity, belt.0.first().and_then(|i| keys.get(*i)).is_none_or(|key| state.shown.has(*key)));
+        set(
+            entity,
+            keys.as_ref()
+                .and_then(|keys| belt.0.first().and_then(|i| keys.get(*i)))
+                .is_none_or(|key| state.shown.has(*key)),
+        );
     }
 }
 

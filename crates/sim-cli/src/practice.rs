@@ -154,6 +154,58 @@ pub(super) fn from_cad(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let bytes = sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| Failure(e.key, format!("{path} {}", e.detail)))?;
     model.skipped.iter().for_each(|(key, what)| eprintln!("{}: {what}", tr.tr(key)));
+    if let Some(tol) = args.number("--connections-m")? {
+        use sim_machines::cad_machine::mates::{Kind, assembly};
+        if args.flag("--faces") || args.option("--plan").is_some() || args.option("--mates-m").is_some() {
+            return Err(Failure("cli-error-conflict", "--connections-m / --mates-m / --faces / --plan".into()));
+        }
+        if !tol.is_finite() || tol <= 0. {
+            return Err(Failure("cli-error-bad-argument", "--connections-m".into()));
+        }
+        let (_, graph) = assembly(&model, tol);
+        let mut out = output(args, "--out")?;
+        writeln!(
+            out,
+            "component,solid_a,solid_b,path_a,path_b,plane_a,plane_b,cylinder_a,cylinder_b,surface_pairs,candidate"
+        )
+        .map_err(io)?;
+        let name = |s: usize| {
+            let p = &model.solids[s];
+            super::project::field(&p.path.iter().chain([&p.name]).cloned().collect::<Vec<_>>().join("/"))
+        };
+        let mut used = vec![false; model.solids.len()];
+        for e in &graph.edges {
+            let [a, b] = e.solids;
+            used[a] = true;
+            used[b] = true;
+            let ids = |faces: Option<[usize; 2]>| faces.map_or_else(|| ",".into(), |[i, j]| format!("{i},{j}"));
+            let kind = match e.kind {
+                Kind::Coaxial => "coaxial",
+                Kind::Shoulder => "axial_stop",
+                Kind::Plane => "plane",
+                Kind::Interference => "interference",
+            };
+            writeln!(
+                out,
+                "{},{a},{b},{},{},{},{},{},{kind}",
+                graph.component[a],
+                name(a),
+                name(b),
+                ids(e.planes),
+                ids(e.cylinders),
+                e.evidence
+            )
+            .map_err(io)?;
+        }
+        for (i, _) in used.iter().enumerate().filter(|(_, u)| !**u) {
+            writeln!(out, "{i},{i},,{},,,,,,0,unconnected", name(i)).map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        if graph.truncated {
+            return Err(Failure("cli-error-mates-limit", String::new()));
+        }
+        return Ok(());
+    }
     if let Some(tol) = args.number("--mates-m")? {
         if args.flag("--faces") || args.option("--plan").is_some() {
             return Err(Failure("cli-error-conflict", "--mates-m / --faces / --plan".into()));

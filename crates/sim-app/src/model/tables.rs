@@ -282,7 +282,14 @@ impl Model {
         let motor = |k: Option<usize>| k.map_or(String::new(), |k| tr(self.session.motors[k].key));
         let row = |name: String, k: Option<usize>, value: f64, n: &sim_components::numerics::Numerical| {
             let order = n.order.map_or("–".into(), |p| format!("{p:.1}"));
-            vec![name, motor(k), short(value), format!("± {:.1e}", n.error), order]
+            vec![
+                name,
+                motor(k),
+                short(value),
+                format!("± {:.1e}", n.error),
+                order,
+                tr(&format!("resolution-{}", n.method())),
+            ]
         };
         let figures = study
             .figures

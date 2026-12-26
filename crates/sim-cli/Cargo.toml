@@ -17,3 +17,8 @@ sim-fmi = { path = "../sim-fmi" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Only for the offline source inventory.
+proc-macro2.workspace = true
+serde_json.workspace = true

@@ -175,7 +175,7 @@ gearbox_viscous_loss_share = 0.5
 seal_viscosity_exponent = 0.33
 belt_stiffness_coefficient_1_k = 3.0e-4
 
-[profile]
+[profile] # [chosen] Replay does not use this example path.
 cycle_s = 1.0e-3
 fieldbus_delay_cycles = 1
 fieldbus_jitter_cycles = 1
@@ -219,14 +219,14 @@ cycle_timing = "axis_limits"
 min_clearance_m = 0.0
 
 
-[sim]
+[sim] # [chosen]
 dt_s = 62.5e-6
 substeps = 4
 
 [mass]
 # [source] the table
 carriage_kg = 400.0
-payload_kg = 0.0
+payload_kg = 0.0 # [estimate]
 
 # The carriage on its guides. [estimate] two ball guides of size 20, four carriages.
 [slide]
@@ -370,11 +370,11 @@ max_jerk_m_s3 = 400.0
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
-current_cycle_s = 62.5e-6
-velocity_cycle_s = 250.0e-6
-position_cycle_s = 1.0e-3
-current_delay_cycles = 1
-velocity_delay_cycles = 1
+current_cycle_s = 62.5e-6 # [estimate]
+velocity_cycle_s = 250.0e-6 # [source]
+position_cycle_s = 1.0e-3 # [source]
+current_delay_cycles = 1 # [estimate]
+velocity_delay_cycles = 1 # [estimate]
 # [source] control.p.K_v of the recordings. The speed loop (PI) ran on the dSPACE board at 4 kHz; the recordings name
 # its gains 166 and 69.2 without units (DaRUS-3252, recorded later: Kp = 175, Ki = 11). [estimate] from the S-profile's
 # signals: its torque command regressed on the speed error and that error's integral with Ki / Kp = 69.2 1/s gives
@@ -394,9 +394,9 @@ friction_feedforward_speed_rad_s = [10.0]
 friction_feedforward_torque_nm = [0.0]
 # The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
 # it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
-precontrol_balance_s = 0.0
+precontrol_balance_s = 0.0 # [chosen]
 # With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
-load_encoder_step = 1.0e-6
+load_encoder_step = 1.0e-6 # [estimate]
 # The current loop's gain on the one winding's 9.3 mH: three times the 40 V/A it had on the phase's 3.1 mH, so the loop's
 # bandwidth L / Kp (77.5 us) and its Tn are what they were. [estimate] both.
 current_kp_v_a = 120.0
@@ -411,7 +411,7 @@ peak_torque_nm = 105.0
 rated_torque_nm = 38.0
 rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.27357 V s/rad
-no_load_speed_rad_s = 519.3
+no_load_speed_rad_s = 519.3 # [derived]
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -452,10 +452,10 @@ braking_module = false
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged. The
 # screw's own checks (speed, d n, buckling, static load, life) come from [screw] and ratings.required_life_h.
 [ratings]
-settling_tolerance_m = 0.00005
+settling_tolerance_m = 0.00005 # [chosen]
 # The DC link: the Motor Module in [parts] sets the capacitance and the drive currents below.
-dc_link_capacitance_uf = 66.0
-braking_threshold_v = 770.0
+dc_link_capacitance_uf = 66.0 # [estimate]
+braking_threshold_v = 770.0 # [estimate]
 # [catalogue] internal braking resistor and trip level of the S210 (catalog/siemens/braking_s210.csv)
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 5700.0
@@ -474,8 +474,8 @@ line_module_efficiency = 0.98
 required_life_h = 20000.0
 bearing_reliability_percent = 90.0
 # Set by the Motor Module in [parts].
-drive_rated_current_a = 45.0
-drive_max_current_a = 90.0
+drive_rated_current_a = 45.0 # [estimate]
+drive_max_current_a = 90.0 # [estimate]
 # With effects.drive_overload [estimate]: the base load current the drive falls back to when its thermal image trips
 # (0.85 of the rated current, as the S120 Motor Modules up to 30 A have it; a drive by name sets it), the time constant
 # of the image, and how long the drive gives its maximum current from the rated load.
@@ -488,17 +488,17 @@ drive_chip_time_constant_s = 1.0
 drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 
-[start]
+[start] # [chosen]
 pose = [0.01]
 
-[[cycle.segment]]
-target = [0.7]
-dwell_s = 0.1
+[[cycle.segment]] # [chosen]
+target = [0.7] # [chosen]
+dwell_s = 0.1 # [chosen]
 payload = false
 
-[[cycle.segment]]
-target = [0.1]
-dwell_s = 0.1
+[[cycle.segment]] # [chosen]
+target = [0.1] # [chosen]
+dwell_s = 0.1 # [chosen]
 payload = true
 
 # With effects.base_compliance [estimate]: the machine bed the axis is bolted to, about 100 kg, swaying along the

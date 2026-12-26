@@ -396,7 +396,9 @@ impl Runner {
                 self.drawn.push_back(self.sim.control.set_pos.clone());
                 self.drawn_at = self.sim.time() - self.sim.dt;
             }
-            if let (true, Some(last), Some(tool)) = (self.recording, self.trail, self.sim.tool_point())
+            if self.recording
+                && let Some(last) = self.trail
+                && let Some(tool) = self.sim.tool_point()
                 && (0..3).map(|i| (tool[i] - last[i]).powi(2)).sum::<f64>() > 1e-8
             {
                 travelled.push(tool);

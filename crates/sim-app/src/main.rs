@@ -132,6 +132,7 @@ struct State {
     themed: bool,
     /// Where the drawn parts were told to find their CAD meshes (`MeshSource`): another, and they are drawn anew.
     meshes: MeshSource,
+    mesh_version: Option<(u64, bool)>,
     /// The user's folder of makers' CAD files, kept in the settings.
     cad_folder: Option<String>,
     cad_files: cad_files::Files,
@@ -705,6 +706,7 @@ fn add_app(app: &mut App, model: Model) {
             panels: ui::PanelState::default(),
             themed: false,
             meshes: MeshSource::default(),
+            mesh_version: None,
             cad_folder: None,
             cad_files: Default::default(),
             part_ids: Vec::new(),
@@ -1506,23 +1508,40 @@ fn sync_scene(
         state.model.settle(&mut state.drawn);
     }
     let scene = &state.drawn;
-    let ids: Vec<&'static str> = scene.parts.iter().map(|p| p.id).collect();
     // Nothing is drawn before the panels have been laid out once: the camera is fitted to the view they leave.
     if state.view_rect[2] <= state.view_rect[0] {
         return;
     }
     // A recorded line may be of several configs, so its parts are drawn as boxes, not as the machine's CAD meshes.
     let line = state.model.views.machine_hidden();
-    let source =
-        if line { MeshSource::default() } else { MeshSource::with(&state.model, state.cad_files.library.as_ref()) };
-    let source = MeshSource { read: state.cad_files.read, ..source };
-    if ids != state.part_ids || source != state.meshes {
+    let version = (state.model.config.version(), line);
+    let same_library = match (&state.meshes.library, &state.cad_files.library) {
+        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    let refresh = state.mesh_version != Some(version)
+        || state.meshes.read != state.cad_files.read
+        || (!line && (state.meshes.file != state.model.file || !same_library));
+    let source = refresh.then(|| {
+        let source =
+            if line { MeshSource::default() } else { MeshSource::with(&state.model, state.cad_files.library.as_ref()) };
+        MeshSource { read: state.cad_files.read, ..source }
+    });
+    state.mesh_version = Some(version);
+    let same_source = source.as_ref().is_none_or(|s| s == &state.meshes);
+    if !same_source || scene.parts.iter().map(|p| p.id).ne(state.part_ids.iter().copied()) {
+        let ids: Vec<_> = scene.parts.iter().map(|p| p.id).collect();
+        let mut counts = std::collections::HashMap::new();
+        for &id in &ids {
+            *counts.entry(id).or_insert(0usize) += 1;
+        }
         // The parts changed order, or one came or went (the payload), or it is another machine or config file.
         // The drawn parts stay, matched again by id and by how many of that id came before (the second
         // "post"): the belt reorders its parts nearly every frame, and a CAD mesh spawned anew takes frames to
         // load. Another config file may bring other CAD meshes, so then everything is drawn anew.
         // Drawn parts that were forgotten (`part_ids` cleared for a new machine or config) are drawn anew too.
-        let same_config = source == state.meshes && state.part_ids.len() == state.parts.len();
+        let same_config = same_source && state.part_ids.len() == state.parts.len();
         let anew = !same_config || state.parts.is_empty();
         let mut kept = std::collections::HashMap::new();
         let mut seen = std::collections::HashMap::new();
@@ -1533,7 +1552,9 @@ fn sync_scene(
                 commands.entity(entity).despawn();
             }
         }
-        state.meshes = source;
+        if let Some(source) = source {
+            state.meshes = source;
+        }
         seen.clear();
         for (index, part) in scene.parts.iter().enumerate() {
             let (id, nth) = occurrence(&mut seen, part.id);
@@ -1547,7 +1568,7 @@ fn sync_scene(
             // The colour and finish are set by the move below, as the part is drawn.
             let material = materials.add(StandardMaterial::default());
             // Its simple shape until the file is read, and where it cannot be.
-            let count = ids.iter().filter(|other| **other == part.id).count();
+            let count = counts[part.id];
             if let Some(mut found) = state.meshes.found(part.id, nth, count)
                 && let Some(world) = state.cad_files.take(&found.file)
                 && let Some(lies) = found
@@ -1663,10 +1684,24 @@ fn sync_scene(
     let belt_cut = marks::belt_cut(state);
     let field = if line { Field::Off } else { state.overlays.field };
     if field != Field::Off {
-        state.overlays.field_top = field.top(&scene.parts, state.overlays.field_top);
+        let mut high = state.overlays.field_top;
+        if field == Field::Temperature {
+            for path in &scene.paths {
+                if let Some(t) = path.peak() {
+                    high = high.max(t as f32)
+                }
+            }
+        }
+        state.overlays.field_top = field.top(&scene.parts, high);
     }
     let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
+    let show_keys = (!state.shown.all()).then(|| shown::keys(&scene.parts));
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
+        // Visibility is synchronised separately. A restored part will take
+        // its current pose and finish here on the same frame.
+        if show_keys.as_ref().is_some_and(|keys| !state.shown.has(keys[index])) {
+            continue;
+        }
         let (mut cad, mut design, mut share) = (false, None, 1.0);
         if let Ok((mut transform, file, drawn)) = transforms.get_mut(*entity) {
             // A CAD mesh is drawn at its true size, and so is a part's own, stretched only until it is made anew.

@@ -784,6 +784,8 @@ fn numerics(
     out.set_item("ok", rows.iter().map(|r| r.4).collect::<Vec<_>>())?;
     out.set_item("undecided", rows.iter().map(|r| r.5).collect::<Vec<_>>())?;
     out.set_item("error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.error).collect()))?;
+    out.set_item("numerical_method", rows.iter().map(|r| r.6.method()).collect::<Vec<_>>())?;
+    out.set_item("empirical_validation", vec!["not_evaluated"; rows.len()])?;
     out.set_item("sampling_error", PyArray1::from_vec(py, rows.iter().map(|r| r.6.sampling).collect()))?;
     out.set_item("order", PyArray1::from_vec(py, rows.iter().map(|r| r.6.order.unwrap_or(f64::NAN)).collect()))?;
     out.set_item("unit", rows.into_iter().map(|r| r.7).collect::<Vec<_>>())?;

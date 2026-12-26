@@ -49,10 +49,12 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Select-String -LiteralPath $log -SimpleMatch '1 passed' -Quiet) -or
         (Select-String -LiteralPath $log -Pattern 'ERROR ' -Quiet)) { throw "Renderer failed. See $log" }
     if ($Frames) {
+        $prepare = $null
         $targets = @{}
         $scales = @{}
         $rows = foreach ($line in (Get-Content -LiteralPath $log)) {
             if ($line -match '^subject (.+)$') { $subject = $Matches[1]; $view = 'front' }
+            if ($line -match '^view preparation ([0-9.]+) ms') { $prepare = [double]$Matches[1] }
             if ($line -match '^setup GPU wait ([0-9.]+) ms') { $setup = [double]$Matches[1] }
             if ($line -match '^target (setup|start|end) (\d+x\d+) scale ([0-9.]+)$') {
                 $targets[$Matches[1]] = $Matches[2]
@@ -64,12 +66,14 @@ try {
                     subject=$subject; view=$view; setup_ms=$setup; median_ms=[double]$Matches[1]
                     p95_ms=[double]$Matches[2]; p99_ms=[double]$Matches[3]; worst_ms=[double]$Matches[4]
                     late=[int]$Matches[5]; frames=$Frames
+                    preparation_ms=$prepare; switch_ms=if ($null -ne $prepare) { $prepare+$setup }
                     setup_target=$targets.setup; start_target=$targets.start; end_target=$targets.end
                     setup_scale=$scales.setup; start_scale=$scales.start; end_scale=$scales.end
                 }
                 $targets.Clear()
                 $scales.Clear()
                 $setup = $null
+                $prepare = $null
                 $view = 'back'
             }
         }

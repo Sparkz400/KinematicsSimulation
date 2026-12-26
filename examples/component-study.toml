@@ -3,7 +3,7 @@
 # examples. Replace with identified material and geometry data before use.
 # A quoted signal name reads the indicated machine cycle, motors from zero.
 
-[[case]]
+[[case]] # [chosen]
 id = "shaft"
 model = "cantilever"
 source = "Uniform circular test shaft, illustrative values"

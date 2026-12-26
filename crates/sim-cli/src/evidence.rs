@@ -9,6 +9,7 @@ use sim_core::{Config, MachineEntry, Translations};
 use toml::{Table, Value};
 
 pub(super) struct Evidence<'a> {
+    pub study: &'a sim_components::numerics::Study,
     pub entry: &'a MachineEntry,
     pub config: &'a Config,
     pub named: &'a Config,
@@ -63,8 +64,36 @@ impl Evidence<'_> {
             }
             item
         };
+        // Conservative, run-wide warning. No dependency analysis is implied.
+        let uncertain_inputs = inventory.iter().any(|r| {
+            !matches!(r.coverage(), "switch" | "bound")
+                && (r.source.uncertain() || matches!(r.coverage(), "outside" | "invalid"))
+        });
+        let quality = |item: &mut Table, n: Option<sim_components::numerics::Numerical>| {
+            item.insert("empirical_validation".into(), "not_evaluated".into());
+            item.insert("run_has_uncertain_inputs".into(), uncertain_inputs.into());
+            item.insert("numerical_method".into(), n.map_or("not_evaluated", |n| n.method()).into());
+        };
+        let figures = self.study.figures.iter().map(|f| {
+            let mut item = Table::new();
+            item.insert("figure".into(), f.id.into());
+            if let Some(k) = f.motor {
+                item.insert("motor".into(), self.motors[k].into());
+            }
+            item.insert("unit".into(), f.unit(f.motor.is_some_and(|k| self.machine.motor_linear(k))).into());
+            item.insert("value".into(), f.value.into());
+            item.insert("numerical_error".into(), f.numerical.error.into());
+            item.insert("sampling_error".into(), f.numerical.sampling.into());
+            if let Some(order) = f.numerical.order {
+                item.insert("order".into(), order.into());
+            }
+            quality(&mut item, Some(f.numerical));
+            Value::Table(item)
+        });
+        record.insert("figure".into(), Value::Array(figures.collect()));
         let missing = omitted.iter().map(|n| {
             let mut item = identity(n.check, n.motor);
+            quality(&mut item, None);
             item.insert("reason".into(), n.reason.into());
             item.insert("detail".into(), n.detail.as_str().into());
             item.insert("gap".into(), n.is_gap().into());
@@ -74,6 +103,7 @@ impl Evidence<'_> {
         let rows = bands.iter().map(|b| {
             let v = &b.verdict;
             let mut item = identity(v.check, v.motor);
+            quality(&mut item, b.numerical);
             item.insert("unit".into(), marks::unit(self.machine, v).into());
             item.insert("limit_source".into(), self.origins.verdict(v, self.motors).id().into());
             let notes = marks::notes(b, banded, tr).into_iter().map(|n| Value::from(n.id()));

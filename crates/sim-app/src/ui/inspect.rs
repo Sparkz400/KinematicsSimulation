@@ -52,6 +52,14 @@ pub fn rows(ui: &mut Ui, model: &Model, overlays: Overlays, looked: &Looked, ope
             ui.checkbox(&mut shown.engagement, tr("ui-engagement")).on_hover_text(tr("ui-engagement-hint"));
             ui.checkbox(&mut shown.axial, tr("ui-axial")).on_hover_text(tr("ui-axial-hint"));
             if shown.axial {
+                for (i, path) in looked.scene.paths.iter().enumerate() {
+                    if let Some(force) = path.force_n {
+                        ui.colored_label(
+                            ink(if force >= 0. { measured() } else { planned() }),
+                            format!("{} {}   {force:+.3} {}", tr("ui-force-path"), i + 1, tr("unit-newton")),
+                        );
+                    }
+                }
                 let peak = crate::mechanism::axial_peak(&looked.scene.parts);
                 if peak > 0.0 {
                     ui.colored_label(ink(measured()), tr("ui-axial-pull"));
@@ -319,10 +327,20 @@ pub fn legends(ui: &mut Ui, model: &Model, overlays: Overlays, scene: &Scene) {
             let (factor, unit) = if overlays.field == Field::Stress { (1e-6, "MPa") } else { (1.0, "K") };
             let id = overlays.field.id();
             ui.label(tr(&format!("ui-legend-{id}"))).on_hover_text(tr(&format!("ui-view-field-{id}-hint")));
-            if scene.parts.iter().any(|p| overlays.field.known(p)) {
+            let paths = scene
+                .paths
+                .iter()
+                .filter(|_| overlays.field == Field::Temperature)
+                .filter_map(|p| p.peak())
+                .map(|x| x as f32);
+            if paths.clone().next().is_some() {
+                ui.label(tr("ui-thermal-path"));
+            }
+            if paths.clone().next().is_some() || scene.parts.iter().any(|p| overlays.field.known(p)) {
                 let top = format!("{:.0} {}", overlays.field_top * factor, unit);
                 scale_bar(ui, "0", &top, crate::field::field_color);
-                let mut values = scene.parts.iter().filter_map(|p| overlays.field.peak(p)).filter(|x| x.is_finite());
+                let mut values =
+                    scene.parts.iter().filter_map(|p| overlays.field.peak(p)).chain(paths).filter(|x| x.is_finite());
                 if let Some(peak) = values.next().map(|x| values.fold(x, f32::max)) {
                     ui.monospace(format!("{} {:.3} {unit}", tr("ui-field-maximum"), peak * factor));
                 }

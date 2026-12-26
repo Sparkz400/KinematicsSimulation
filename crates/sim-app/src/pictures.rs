@@ -18,6 +18,7 @@
 //! release` and nothing else at work.
 
 use super::*;
+mod compute;
 mod visual;
 use bevy::diagnostic::DiagnosticsStore;
 use bevy::render::RenderPlugin;
@@ -148,6 +149,7 @@ impl Studio {
     }
 
     fn shoot(&mut self, yaw: f32, pitch: f32, near: Option<(&str, usize, f32)>, path: &std::path::Path) {
+        let started = std::time::Instant::now();
         let mut state = self.state();
         (state.orbit.yaw, state.orbit.pitch, state.fit) = (yaw, pitch, true);
         self.until("the machine framed", |s| !s.state().fit);
@@ -161,10 +163,14 @@ impl Studio {
             let state = s.state();
             state.seen == Some(state.orbit)
         });
-        (0..12).for_each(|_| self.0.update());
         if std::env::var_os("SIM_PICTURES_TIMING_ONLY").is_some() && std::env::var_os("SIM_PICTURES_FRAMES").is_some() {
+            // Do not queue twelve identical full-resolution redraws for
+            // an image that is never taken. Keep all transition time visible.
+            self.0.update();
+            println!("view preparation {:.2} ms", started.elapsed().as_secs_f64() * 1000.);
             return;
         }
+        (0..12).for_each(|_| self.0.update());
         // The inset is a separate image composited by the UI. Capture
         // both cameras in the same frame and never save a dormant view.
         let inset = path.with_extension("inset.png");
@@ -386,6 +392,10 @@ fn every_machine_from_two_sides() {
     subjects.retain(|(name, _)| wanted.as_ref().is_none_or(|w| w.contains(&name.as_str())));
     assert!(!subjects.is_empty(), "no machine of {wanted:?}");
     let at: f64 = env("SIM_PICTURES_AT").map_or(1.0, |t| t.parse().unwrap());
+    if let Some(config) = env("SIM_PICTURES_CONFIG") {
+        assert_eq!(subjects.len(), 1, "one machine per explicit config");
+        subjects[0].1 = Some(config);
+    }
     let near = env("SIM_PICTURES_NEAR");
     let near = near.as_deref().map(|n| {
         let mut of = n.split(':');
@@ -408,6 +418,9 @@ fn every_machine_from_two_sides() {
         let mut model = if let Some(file) = &file {
             let opened = Model::of_start_file(file, "en");
             assert_eq!(&opened.file, file, "could not load {file}");
+            if env("SIM_PICTURES_CONFIG").is_some() {
+                assert_eq!(opened.entry.id, name);
+            }
             opened
         } else {
             Model::new(entry, "en")
@@ -560,7 +573,7 @@ fn repeated_machine_changes_in_one_renderer() {
     let mut studio = Studio::of(Model::new(machines[0], "en"), false);
     let card = studio.0.world().resource::<RenderDevice>().clone();
     println!(
-        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis"
+        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis,cache_items,cache_bytes"
     );
     for round in 1..=repeat {
         for &entry in machines {
@@ -593,7 +606,7 @@ fn repeated_machine_changes_in_one_renderer() {
             let scene = model.scene.time;
             assert!(scene > 0. && scene.is_finite() && !model.history.is_empty(), "{}", entry.id);
             println!(
-                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{}",
+                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{},{},{}",
                 start.elapsed().as_secs_f64(),
                 entry.id,
                 took.len(),
@@ -602,7 +615,9 @@ fn repeated_machine_changes_in_one_renderer() {
                 world.resource::<Assets<Mesh>>().len(),
                 world.resource::<Assets<Image>>().len(),
                 world.resource::<Assets<StandardMaterial>>().len(),
-                model.cycle_report.is_some()
+                model.cycle_report.is_some(),
+                world.resource::<crate::look::Solids>().retained().0,
+                world.resource::<crate::look::Solids>().retained().1
             );
         }
     }

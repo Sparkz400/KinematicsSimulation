@@ -27,6 +27,19 @@ pub struct Numerical {
 }
 
 impl Numerical {
+    /// Evidence of temporal resolution only. Equal runs can all be biased.
+    pub fn method(&self) -> &'static str {
+        if self.undecided || !self.error.is_finite() {
+            "unresolved"
+        } else if self.error == 0. {
+            "unchanged"
+        } else if self.confirmed() {
+            "richardson"
+        } else {
+            "spread"
+        }
+    }
+
     /// Relative to the result in its own unit. A zero needs zero absolute
     /// error. An identical infinite life means no damage in any run.
     pub fn within(&self, value: f64, relative: f64) -> bool {
@@ -111,7 +124,13 @@ pub(crate) fn figure_unit(id: &str, linear: bool) -> &'static str {
     match id.rsplit('_').next() {
         Some("nm") => ["N m", "N"][usize::from(linear)],
         Some("s") if id.ends_with("rad_s") => ["rad/s", "m/s"][usize::from(linear)],
+        Some("s") if id.ends_with("_m_s") => "m/s",
         Some("s") => "s",
+        Some("n") => "N",
+        Some("w") => "W",
+        Some("v") => "V",
+        Some("deg") => "°",
+        Some("count" | "ratio") => "1",
         Some("a") => "A",
         Some("k") => "K",
         Some("j") => "J",
@@ -138,7 +157,44 @@ pub(crate) fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64
         let measured = errors.into_iter().filter(|(id, _)| !unmeasured && !(load.undwelt && id.starts_with("dwell")));
         out.extend(measured.map(|(id, value)| (id, None, value)));
     }
+    out.push(("braking_peak_w", None, load.braking_power_peak));
+    for (id, value) in [
+        ("belt_min_n", load.belt_tension.map(|p| p.0)),
+        ("belt_max_n", load.belt_tension.map(|p| p.1)),
+        ("slack_s", load.belt_slack_time),
+        ("tooth_jumps_count", load.belt_tooth_jumps),
+        ("span_detuning_ratio", load.belt_span_detuning),
+        ("shaft_peak_n", load.radial_load_peak),
+        ("condition_ratio", load.condition_peak),
+        ("guide_peak_n", load.guide_load.map(|p| p.0)),
+        ("guide_equivalent_n", load.guide_load.map(|p| p.1)),
+        ("guide_speed_m_s", load.guide_speed),
+        ("clearance_m", load.clearance),
+        ("self_clearance_m", load.own_clearance),
+        ("space_margin_m", load.space_margin),
+        ("press_margin_deg", load.press_margin),
+        ("wave_m", load.liquid_wave),
+        ("slip_m", load.grip.map(|p| p[0])),
+        ("placement_m", load.grip.map(|p| p[1])),
+    ] {
+        if let Some(value) = value {
+            out.push((id, None, value));
+        }
+    }
     for (k, m) in load.motors.iter().enumerate() {
+        for (id, value) in [
+            ("load_angle_rad", m.load_angle),
+            ("gearbox_peak_nm", m.gearbox_torque.map(|p| p.0)),
+            ("gearbox_cubic_nm", m.gearbox_torque.map(|p| p.1)),
+            ("gearbox_life_nm", m.gearbox_life_torque),
+            ("radial_equivalent_n", m.radial_load_equivalent),
+            ("radial_peak_n", m.radial_load_peak),
+            ("wrap_rad", m.belt_wrap),
+        ] {
+            if let Some(value) = value {
+                out.push((id, Some(k), value));
+            }
+        }
         let of = [
             ("peak_torque_nm", m.peak_torque),
             ("rms_torque_nm", m.rms_torque),
@@ -147,6 +203,27 @@ pub(crate) fn figures(load: &CycleLoad) -> Vec<(&'static str, Option<usize>, f64
             ("winding_rise_k", m.winding_rise),
             ("energy_in_j", m.energy_in),
             ("energy_regenerated_j", m.energy_regenerated),
+            ("cubic_torque_nm", m.cubic_mean_torque),
+            ("utilisation_ratio", m.utilisation),
+            ("demand_nm", m.hardest[0]),
+            ("available_nm", m.hardest[1]),
+            ("thermal_ratio", m.thermal_utilisation),
+            ("peak_current_a", m.peak_current),
+            ("thermal_current_a", m.thermal_current),
+            ("iron_loss_w", m.iron_loss),
+            ("housing_rise_k", m.housing_rise),
+            ("overload_ratio", m.drive_overload),
+            ("regenerated_peak_w", m.peak_regenerated_power),
+            ("regeneration_event_j", m.largest_regeneration),
+            ("resistor_j", m.resistor_energy),
+            ("resistor_peak_w", m.peak_resistor_power),
+            ("dc_link_peak_v", m.peak_dc_link_voltage),
+            ("mains_j", m.mains_energy),
+            ("line_module_j", m.line_module_energy),
+            ("line_module_peak_w", m.peak_line_module_power),
+            ("discharge_j", m.discharge_energy),
+            ("mean_speed_rad_s", m.mean_speed),
+            ("heat_speed_rad_s", m.heat_speed),
         ];
         out.extend(of.map(|(id, value)| (id, Some(k), value)));
     }
@@ -209,20 +286,73 @@ fn base_steps(cfg: &Config) -> Result<i64, ConfigError> {
     Ok(n as i64)
 }
 
+/// Three fixed internal intervals with identical control clocks and
+/// setpoints. A pointwise comparison does not estimate unsampled peaks.
+pub struct Trace {
+    runs: [Sim; 3],
+    samples: [Vec<f64>; 3],
+}
+
+impl Trace {
+    pub fn new(entry: &MachineEntry, cfg: &Config, command: Option<&crate::Command>) -> Result<Self, ConfigError> {
+        let n = base_steps(cfg)?;
+        let build = |factor: i64| -> Result<Sim, ConfigError> {
+            let fixed = fixed_config(cfg, n * factor)?;
+            let mut sim = Sim::new(entry, &fixed)?;
+            if let Some(cmd) = command {
+                sim.command(cmd.clone()).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+            }
+            Ok(sim)
+        };
+        Ok(Self { runs: [build(1)?, build(2)?, build(4)?], samples: Default::default() })
+    }
+
+    pub fn command(&mut self, command: &crate::Command) -> Result<(), crate::CommandError> {
+        for sim in &mut self.runs {
+            sim.command(command.clone())?;
+        }
+        Ok(())
+    }
+
+    pub fn step(&mut self) {
+        for sim in &mut self.runs {
+            sim.step();
+        }
+    }
+
+    /// The observed integration error at one output instant. A refused
+    /// command or a failed domain makes the comparison indeterminate.
+    pub fn sample(&mut self, nominal: &Sim, out: &[f64], errors: &mut Vec<Numerical>) {
+        let mut valid = nominal.pick_refused.is_none();
+        for (sim, row) in self.runs.iter().zip(&mut self.samples) {
+            sim.sample(row);
+            valid &= sim.pick_refused.is_none() && sim.time() == nominal.time() && row.len() == out.len();
+        }
+        errors.clear();
+        errors.extend(out.iter().enumerate().map(|(i, &y)| {
+            let steps = if valid && y.is_finite() { self.samples.each_ref().map(|r| r[i]) } else { [f64::NAN; 3] };
+            compare(y, steps, y)
+        }));
+    }
+}
+
+fn fixed_config(cfg: &Config, n: i64) -> Result<Config, ConfigError> {
+    let mut changed = cfg.clone();
+    changed.set("sim.substeps", n.into())?;
+    if cfg.get("sim.step_tolerance").is_ok() {
+        changed.set("sim.step_tolerance", 0.0.into())?;
+    }
+    Ok(changed)
+}
+
 fn integrate(
     entry: &MachineEntry,
     cfg: &Config,
     fixed: Option<i64>,
     stride: u64,
 ) -> Result<Arc<CycleLoad>, ConfigError> {
-    let mut changed = cfg.clone();
-    if let Some(n) = fixed {
-        changed.set("sim.substeps", n.into())?;
-        if cfg.get("sim.step_tolerance").is_ok() {
-            changed.set("sim.step_tolerance", 0.0.into())?;
-        }
-    }
-    let mut sim = Sim::new(entry, &changed)?;
+    let fixed = fixed.map(|n| fixed_config(cfg, n)).transpose()?;
+    let mut sim = Sim::new(entry, fixed.as_ref().unwrap_or(cfg))?;
     sim.tally_stride = stride;
     analyse_cycle_with(&mut sim, false).map(Arc::new).map_err(|e| ConfigError::Invalid(e.key.into()))
 }

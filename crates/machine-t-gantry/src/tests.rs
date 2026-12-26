@@ -1550,9 +1550,10 @@ fn the_tool_position_includes_the_frame_deflection() {
 
 /// The optimiser switches input shaping on where it is what a faster cycle needs. A traverse low down,
 /// where the Z axis leans most easily, with a dwell at both ends; the axes start at 0.5 m/s and 0.25 m/s.
-/// At 1.5 times the speed the tool is 0.19 mm off its target in the second half of the dwell, beyond the
-/// 0.18 mm this config allows, and nothing else fails: with the shaper it is 0.07 mm off, and the cycle is
-/// a quarter shorter than at the start although every stop waits one period of the shaper. The optimiser
+/// Use the previous velocity gain of 0.037 N m s/rad. At 1.5 times the speed
+/// the tool misses by 0.188 mm in the second half of the dwell, beyond the allowed 0.18 mm.
+/// With shaping it misses by 0.096 mm. At the newer gain of 0.029 even the unshaped move
+/// passes at 0.177 mm (26 December 2026), so it no longer exercises this branch. The optimiser
 /// used to try the shaper only at unchanged limits, where it makes the cycle longer and never was taken.
 #[test]
 fn the_optimiser_switches_input_shaping_on_where_a_faster_cycle_fails_settling() {
@@ -1565,6 +1566,7 @@ fn the_optimiser_switches_input_shaping_on_where_a_faster_cycle_fails_settling()
         "start.pose = [0.1, 0.05]",
         "axis.x.max_velocity_m_s = 0.5",
         "axis.z.max_velocity_m_s = 0.25",
+        "drive.velocity_kp_nm_s_rad = 0.037",
         "ratings.settling_tolerance_m = 1.8e-4",
     ] {
         cfg.set_text(e).unwrap();

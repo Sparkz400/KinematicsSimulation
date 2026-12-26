@@ -120,6 +120,7 @@ pub struct Tally {
     pushed: (f64, f64),
     /// `Sim::fault_energy` when the measurement began and after the last step counted.
     fault: (f64, f64),
+    coupling: (f64, f64),
     supply: f64,
     copper: Vec<f64>,
     /// What each servo winding took beyond copper, shaft and stored energy where its back-EMF constant is not its torque
@@ -309,6 +310,7 @@ impl Tally {
             crash: (sim.crash_energy, sim.crash_energy),
             pushed: (sim.obstacle_energy, sim.obstacle_energy),
             fault: (sim.fault_energy, sim.fault_energy),
+            coupling: (sim.coupling.work(), sim.coupling.work()),
             losses,
             energies,
             supply: 0.0,
@@ -652,6 +654,9 @@ impl Tally {
                 self.end = (windings, capacitors, sim.payload_energy);
                 (self.crash.1, self.pushed.1) = (sim.crash_energy, sim.obstacle_energy);
                 self.fault.1 = sim.fault_energy;
+                if !sim.coupling.empty() {
+                    self.coupling.1 = sim.coupling.work();
+                }
             }
         }
         for (k, (i, sums)) in self.gear.iter_mut().enumerate().filter_map(|(k, gear)| Some((k, gear.as_mut()?))) {
@@ -944,6 +949,9 @@ impl Tally {
             if sim.obstacles.iter().any(|o| o.motion.is_some()) {
                 rows.push(row("obstacles", "group-energy", "budget-obstacles", self.pushed.0 - self.pushed.1));
             }
+        }
+        if !sim.coupling.empty() {
+            rows.push(row("coupling", "group-energy", "budget-coupling", self.coupling.1 - self.coupling.0));
         }
         // What setting a fault took out of the machine's stored energy (a belt torn with its elastic energy), or put in.
         if !sim.injection.is_empty() {
