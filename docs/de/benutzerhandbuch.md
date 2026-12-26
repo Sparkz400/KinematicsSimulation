@@ -3648,3 +3648,17 @@ Lauf. `sim-cli rerun result` wiederholt ihn und vergleicht die Zahlenwerte.
 Die Zusatzrechnungen wirken nicht auf den Maschinenlauf zurück. Getrennt ermittelte Spitzenwerte müssen nicht
 gleichzeitig auftreten. Für Spannungsbereich, Verschleißparameter, Gültigkeit der Materialgesetze und Zuordnung der
 Bauteile werden unabhängige Nachweise benötigt.
+
+### Varianten und Ursachen vergleichen
+
+~~~text
+sim-cli search single-axis --series 1FK2104 --alternatives shortlist.csv --out candidates.csv
+sim-cli from-cad assembly.step --mates-m 0.0001 --out fits.csv
+sim-cli project history examples/project --out history.csv
+sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cycle.csv
+~~~
+
+* `--alternatives` wählt aus den bestandenen Konfigurationen mit vollständigen Zielgrößen die Pareto-Front nach Einbaumasse, Zyklusenergie und Zykluszeit. Mit `--prices DATEI` zählt auch der Preis und unvollständig bepreiste Varianten entfallen. Die letzte Kennzahl ist der größte normierte Abstand zum jeweils besten Einzelwert. Vor der Auswahl die Schätzwerte und die vollständige Tabelle prüfen.
+* `--mates-m` gibt die Suchtoleranz in Metern an. Die vorgeschlagenen Wellen und Bohrungen lassen sich im CAD-Reiter anwählen. Überdeckung und Radialspiel sind geometrische Hinweise. Auch eine feste Verbindung kann so aussehen. Bei geänderter Geometrie fragt die App vor dem Verwerfen der Zuordnungen nach. STEP-Einheiten und die Quadernäherung bei offenen Körpern prüfen.
+* `history ORDNER [BASIS]` vergleicht die aktuell wirksamen Parameter mit der angegebenen oder der ersten Variante. Ein leeres Feld bedeutet, dass der Eintrag fehlt. Das Änderungsprotokoll folgt separat in Dateireihenfolge. Frühere Dateistände werden daraus nicht rekonstruiert. Die App zeigt Unterschiede unter der Variantentabelle. Fehlende Kennwerte und separate Stoppnachweise können das Urteil offen lassen. Bei offenen Anforderungen gilt ein Angebot nicht als bestanden.
+* `--responses` vergleicht dieselbe verletzte Prüfung am selben Motor in abgeschlossenen Einzelversuchen. Beide Grenzwerte, die einzelne Prüfung und das Zyklusergebnis beachten. Im Beispiel mit 30 kg reduziert eine Erhöhung des Rucks von 100 auf 120 m/s³ den Haltefehler von 109,08 auf 21,35 µm. Der Zyklus fällt weiterhin durch. Das zeigt die Wirkung im Modell. Die Ursache eines realen Fehlers ist damit nicht bewiesen.

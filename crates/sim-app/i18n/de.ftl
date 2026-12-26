@@ -1637,6 +1637,7 @@ ui-project-not-run = läuft nicht
 ui-project-incomplete = unvollständig
 ui-project-open = Öffnen
 ui-project-offer = Angebot…
+ui-project-differences = Wirksame Parameter im Vergleich zu
 ui-project-changes = Änderungen
 ui-project-wrong = Das Projekt lässt sich nicht verwenden: { $arg }
 ui-project-written = Geschrieben: { $arg }

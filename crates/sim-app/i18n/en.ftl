@@ -1637,6 +1637,7 @@ ui-project-not-run = does not run
 ui-project-incomplete = incomplete
 ui-project-open = Open
 ui-project-offer = Offer…
+ui-project-differences = Effective parameters compared with
 ui-project-changes = Changes
 ui-project-wrong = The project cannot be used: { $arg }
 ui-project-written = Written: { $arg }

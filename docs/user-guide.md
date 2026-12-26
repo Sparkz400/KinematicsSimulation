@@ -3558,3 +3558,17 @@ Each CSV row carries the resolved inputs, source, SI unit, equation and status `
 These are separate component calculations. They do not feed a second load into the machine solver. Combining
 independent cycle peaks does not establish that they occur together. The reported stress range, wear parameters,
 material law range and component identification need independent evidence.
+
+### Comparing engineering choices
+
+~~~text
+sim-cli search single-axis --series 1FK2104 --alternatives shortlist.csv --out candidates.csv
+sim-cli from-cad assembly.step --mates-m 0.0001 --out fits.csv
+sim-cli project history examples/project --out history.csv
+sim-cli why single-axis --set mass.payload_kg=30 --responses trials.csv --out cycle.csv
+~~~
+
+* `--alternatives` keeps the nondominated passing configurations with complete objectives. It minimises installed mass, cycle energy and duration. Add `--prices FILE` to include price and exclude unpriced rows. The last score is the largest normalised distance to the best of each objective. Inspect estimates and the full candidate table before selecting a drive.
+* `--mates-m` gives a search tolerance in metres. Inspect the indicated shaft and bore in the CAD tab. Axial overlap and radial clearance are geometric evidence only. A matching pair could also be fixed. A changed geometry prompts before discarding assignments. Check the STEP units and any box approximation for an open solid.
+* `history FOLDER [BASE]` compares today's resolved parameters, by default to the first variant. An empty field marks an absent input. The project log is separate and in file order. It does not reconstruct past files. The app shows the differences under the variant table. Missing ratings and checks left to a separate stop study can leave a result open. An offer with open requirements does not pass.
+* `--responses` compares the same failed check and motor across completed single-change trials. Review both limits, the individual check and the whole cycle. For the 30 kg example increasing jerk from 100 to 120 m/s³ reduces the dwell error from 109.08 to 21.35 µm, but the cycle still fails. This measures a response in the model. It cannot prove the cause of an observed fault.

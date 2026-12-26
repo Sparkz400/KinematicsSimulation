@@ -3553,6 +3553,12 @@ fn a_project_goes_from_the_folder_to_the_offer() {
     let none = cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy()]);
     assert_eq!(none.status.code(), Some(2), "no variant is chosen");
     fine(&["project", "status", &folder, "B", "chosen"]);
+    let history = fine(&["project", "history", &folder]);
+    assert!(history.contains(r#"input,"Light, small",B,"#) && history.contains(",3.5,,"), "{history}");
+    assert_eq!(history.lines().filter(|l| l.starts_with("change,")).count(), 3);
+    let reversed = fine(&["project", "history", &folder, "B"]);
+    assert!(reversed.contains(",mass.payload_kg,3.5,"));
+    assert_eq!(cli(&["project", "history", &folder, "unknown"]).status.code(), Some(2));
     cli(&["project", "offer", &folder, "--out", &dir.join("o.html").to_string_lossy(), "--lang", "de"]);
     let offer = std::fs::read_to_string(dir.join("o.html")).unwrap();
     assert!(offer.contains("Angebot") && offer.contains("1FK2104-5AK") && offer.contains("unvollständig"));

@@ -60,8 +60,14 @@ fn applying_a_lever_gives_what_it_says() {
     }
 }
 
-/// Where a check fails the question turns round: with 30 kg on the shuttle it fails, and the first lever makes it pass
-/// or comes nearest to it, none of them moves away from it.
+#[test]
+fn a_cycle_with_no_checks_is_not_a_passing_lever() {
+    let entry = find("single-axis").unwrap();
+    let cfg = entry.config();
+    let load = sim_components::analysis::configured_cycle(entry, &cfg).unwrap();
+    assert!(!sim_components::why::Standing::of(&cfg, (*load).clone(), Vec::new()).passes());
+}
+
 #[test]
 fn where_a_check_fails_the_levers_bring_it_back() {
     let entry = find("single-axis").unwrap();
@@ -69,6 +75,15 @@ fn where_a_check_fails_the_levers_bring_it_back() {
     cfg.set_text("mass.payload_kg = 30.0").unwrap();
     let answer = answer(entry, &cfg).unwrap();
     assert!(!answer.base.passes(), "{:?}", answer.base);
+    let failed = answer.base.rows.iter().find(|r| !r.ok).unwrap();
+    let responses = answer.responses(failed);
+    assert!(!responses.is_empty());
+    assert!(responses.iter().all(|(l, r)| !l.result.tripped && r.motor == failed.motor && r.check == failed.check));
+    let mut broken = answer.clone();
+    for l in &mut broken.trials {
+        l.result.rows.retain(|v| v.motor != failed.motor || v.check != failed.check);
+    }
+    assert!(broken.responses(failed).is_empty());
     assert!(!answer.levers.is_empty());
     let u: Vec<f64> = answer.levers.iter().map(|l| l.result.utilisation()).collect();
     assert!(u.iter().zip(&answer.levers).all(|(u, l)| l.result.passes() || *u < answer.base.utilisation()), "{u:?}");

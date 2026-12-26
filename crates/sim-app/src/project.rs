@@ -18,6 +18,7 @@ pub struct ProjectForm {
 pub struct Opened {
     pub project: Project,
     pub checked: Vec<Checked>,
+    pub differences: Result<Vec<Vec<sim_components::project::Difference>>, String>,
 }
 
 /// What the project tab asks for besides the check, which is a job of `search_views`.
@@ -40,7 +41,8 @@ fn wrong(e: String) -> Message {
 pub fn check(form: &ProjectForm) -> Result<Opened, Message> {
     let project = project::load(Path::new(form.folder.trim())).map_err(wrong)?;
     let checked = project.check();
-    Ok(Opened { project, checked })
+    let differences = project.differences(0);
+    Ok(Opened { project, checked, differences })
 }
 
 impl Model {
@@ -83,7 +85,7 @@ impl Model {
     }
 
     pub fn write_offer(&mut self, i: usize, path: &str) {
-        let Some(Opened { project, checked }) = &self.views.project else { return };
+        let Some(Opened { project, checked, .. }) = &self.views.project else { return };
         let Some((variant, checked)) = project.variants.get(i).zip(checked.get(i)) else { return };
         let tr = crate::model::texts(self.lang, variant.entry);
         let (lang, path) = (self.lang, path.to_string());

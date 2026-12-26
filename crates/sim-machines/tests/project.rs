@@ -74,6 +74,30 @@ fn a_project_holds_its_variants_to_what_was_asked_and_makes_the_offer() {
 
     let tr = translations("de", entry);
     let offer = found.offer(1, &checked[1], "de", &tr).unwrap();
+    // Isolate the aggregate. No verdict is no evidence. A genuine missing
+    // rating blocks approval, a physically inapplicable check does not.
+    let mut trial = checked[1].clone();
+    trial.held.clear();
+    let facts = trial.facts.as_mut().unwrap();
+    facts.not_judged.clear();
+    facts.bands.retain(|b| b.verdict.ok);
+    assert_eq!(trial.meets(), Some(true));
+    let gap = |reason| sim_components::marks::NotJudged {
+        check: "gearbox-life",
+        motor: Some(0),
+        reason,
+        detail: String::new(),
+    };
+    trial.facts.as_mut().unwrap().not_judged.push(gap("not-judged-no-dwell"));
+    assert_eq!(trial.meets(), Some(true));
+    trial.facts.as_mut().unwrap().not_judged.push(gap("not-judged-missing"));
+    assert_eq!(trial.meets(), None);
+    assert!(!found.offer(1, &trial, "de", &tr).unwrap().passed);
+    trial.facts.as_mut().unwrap().not_judged.clear();
+    trial.facts.as_mut().unwrap().bands.clear();
+    assert_eq!(trial.meets(), None);
+    trial.held.push(Held { value: Some(0.0), ok: Some(false) });
+    assert_eq!(trial.meets(), Some(false));
     let html = offer.html("de");
     for part in ["Miller &amp; Sons", "Angebot A-1", "Robots Ltd", "Without the guard", "data:image/png;base64,iVBOR"] {
         assert!(html.contains(part), "{part}");

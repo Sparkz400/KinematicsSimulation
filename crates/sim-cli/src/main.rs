@@ -497,7 +497,7 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("aas") => &["--shell", "--binary", "--fmi"],
         Some("parameters") => &["--family"],
         Some("report") => &["--bands", "--numerics", "--full-physics"],
-        Some("why") => &["--path", "--time-optimal"],
+        Some("why") => &["--path", "--time-optimal", "--responses"],
         Some("order") => &["--write"],
         Some("place") => &["--goal", "--write"],
         Some("stand") => &["--table", "--profile", "--at", "--choose", "--write"],
@@ -2040,7 +2040,7 @@ fn search(args: &Args, tr: &Translations) -> Result<(), Failure> {
     if let Some((_, changed)) = &robust {
         eprintln!("{}", tr.tr(if *changed { "cli-search-robust-changed" } else { "cli-search-robust-same" }));
     }
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = sim_components::analysis::threads().min(found.len());
     let tried = found.iter().filter(|c| !c.article.is_empty());
     eprintln!(
         "{}",
@@ -3010,7 +3010,7 @@ fn tuning(args: &Args) -> Result<(), Failure> {
     writeln!(out, "axis,rise_time_s,overshoot,settling_time_s,bandwidth_hz").map_err(io)?;
     // The bandwidth needs the response up to its first point below -3 dB: measured a batch of frequencies at a time, as
     // many as there are processors, lowest first, up to the batch that has that point.
-    let batch = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let batch = sim_components::analysis::threads();
     for (i, axis) in axes.iter().enumerate() {
         let step = step_response(entry, &cfg, i, number(args, "--size", 0.001)?, 0.5)?;
         let mut response = Vec::new();
