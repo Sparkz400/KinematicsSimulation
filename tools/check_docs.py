@@ -15,6 +15,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import mdbook_repo_links
+
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 PAIRS = {
     "fieldbus-emulation": "feldbus-emulation",
@@ -210,6 +212,7 @@ def test():
     assert broken_rows(en) == broken_rows(de) == []
     assert [n for n, _ in broken_rows(en.replace("| 1.5", "\n| 1.5"))] == [6]
     assert "cells" in broken_rows(en.replace("| a |", "| |a| |"))[0][1]
+    mdbook_repo_links.test()
     print("ok")
 
 
