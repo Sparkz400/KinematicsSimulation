@@ -2,6 +2,7 @@
 //! recording a trace file with its mapping. `check` says what keeps a folder from being published; the
 //! format is described in datasets/README.md.
 
+use crate::gear_bench;
 use crate::identify::parse_sweep;
 use crate::import::{Mapping, decode, import};
 use sim_core::files;
@@ -10,7 +11,7 @@ use toml::{Table, Value};
 
 pub const LICENSES: [&str; 5] = ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "ODbL-1.0", "PDDL-1.0"];
 /// The test moves of docs/measurement-procedure.md.
-pub const TESTS: [&str; 7] = [
+pub const TESTS: [&str; 9] = [
     "inertia-sines",
     "friction-map",
     "slow-reversal",
@@ -18,6 +19,9 @@ pub const TESTS: [&str; 7] = [
     "noise-excitation",
     "frequency-response",
     "cycle",
+    // A gearbox on a bench of its own: no machine, no map, fixed columns (`gear_bench`).
+    gear_bench::TESTS[0],
+    gear_bench::TESTS[1],
 ];
 
 /// (table, key, required, kind): `s` text, `n` number, `b` true/false, `a` a list of texts.
@@ -50,7 +54,7 @@ const SCHEMA: &[(&str, &str, bool, char)] = &[
     ("recording", "file", true, 's'),
     ("recording", "map", false, 's'),
     ("recording", "test", true, 's'),
-    ("recording", "sample_time_s", true, 'n'),
+    ("recording", "sample_time_s", false, 'n'),
     ("recording", "notes", false, 's'),
 ];
 
@@ -237,9 +241,17 @@ pub fn check(dir: &Path) -> Vec<String> {
     for key in table.keys().filter(|k| !["dataset", "machine", "drive", "motor", "recording"].contains(&k.as_str())) {
         problems.push(format!("{key} is not a known table"));
     }
+    let recordings = table.get("recording").and_then(Value::as_array).cloned().unwrap_or_default();
+    let test_of = |r: &Value| r.get("test").and_then(Value::as_str).is_some_and(|t| gear_bench::TESTS.contains(&t));
+    let bench = !recordings.is_empty() && recordings.iter().all(test_of);
+    if !bench && recordings.iter().any(test_of) {
+        problems.push(format!("{} do not go together with other tests", gear_bench::TESTS.join(" and ")));
+    }
     for name in ["dataset", "machine", "drive", "motor"] {
         match table.get(name).and_then(Value::as_table) {
             Some(t) => check_table(name, t, &mut problems),
+            // A gearbox's bench need not know its motor and drive.
+            None if bench && matches!(name, "drive" | "motor") => {}
             None => problems.push(format!("[{name}] is missing")),
         }
     }
@@ -260,7 +272,6 @@ pub fn check(dir: &Path) -> Vec<String> {
             problems.push("dataset.recorded has to be year and month only, YYYY-MM".into());
         }
     }
-    let recordings = table.get("recording").and_then(Value::as_array).cloned().unwrap_or_default();
     if recordings.is_empty() {
         problems.push("[[recording]] is missing".into());
     }
@@ -297,6 +308,10 @@ pub fn check(dir: &Path) -> Vec<String> {
         if problems.len() > before {
             continue;
         }
+        if !bench && r.get("sample_time_s").is_none() {
+            problems.push("recording.sample_time_s is missing".into());
+            continue;
+        }
         let field = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         let (file, map, test) = (field("file"), field("map"), field("test"));
         let name = format!("recording {} ({file})", i + 1);
@@ -320,6 +335,20 @@ pub fn check(dir: &Path) -> Vec<String> {
                 Ok(points) if points.len() >= 10 => {}
                 Ok(_) => problems.push(format!("{name}: fewer than 10 points")),
                 Err(e) => problems.push(format!("{name}: {} {}", e.key, e.detail)),
+            }
+            continue;
+        }
+        if gear_bench::TESTS.contains(&test.as_str()) {
+            if !map.is_empty() || !get("machine", "simulator").is_empty() {
+                problems.push(format!("{name}: a gearbox's bench takes no map and no machine.simulator"));
+            }
+            let read = if test == gear_bench::TESTS[0] {
+                gear_bench::parse_warm_up(&trace).map(|_| ())
+            } else {
+                gear_bench::parse_error_curve(&trace).map(|_| ())
+            };
+            if let Err(e) = read {
+                problems.push(format!("{name}: {} {}", e.key, e.detail));
             }
             continue;
         }
@@ -429,6 +458,37 @@ map = \"map.toml\"
         assert!(contents(&dir).is_err_and(|e| e.contains("escape.csv")));
         std::fs::write(dir.join("dataset.toml"), toml("cycle.csv")).unwrap();
         assert_eq!(contents(&dir).unwrap().recordings[0].file, "cycle.csv");
+    }
+
+    /// A gearbox's bench needs no drive, motor, map or sample time, but no machine to be replayed on and no recording of
+    /// another test beside it; a column that is missing is named.
+    #[test]
+    fn a_gearboxs_bench_is_checked_by_its_own_rules() {
+        let dir = std::env::temp_dir().join("dataset-gear-bench");
+        std::fs::create_dir_all(&dir).unwrap();
+        let curve =
+            |head: &str| (0..200).fold(format!("{head}\n"), |s, i| s + &format!("{},{}\n", 0.01 * i as f64, 1e-5));
+        let toml = |machine: &str, more: &str| {
+            format!(
+                "[dataset]\nid='dataset-gear-bench'\ntitle='t'\ndescription='d'\nlicense='CC0-1.0'\n\
+                 contributor='anonymous'\nrecorded='2026-12'\nsynthetic=true\n\
+                 [machine]\nkind='k'\ntransmission='t'\nmounting='m'\n{machine}\
+                 [[recording]]\nfile='a.csv'\ntest='transmission-error'\n{more}"
+            )
+        };
+        let problems = |toml: String, head: &str| {
+            std::fs::write(dir.join("README.md"), "x").unwrap();
+            std::fs::write(dir.join("dataset.toml"), toml).unwrap();
+            std::fs::write(dir.join("a.csv"), curve(head)).unwrap();
+            check(&dir)
+        };
+        let head = "output angle,transmission error";
+        assert_eq!(problems(toml("", ""), head), Vec::<String>::new());
+        assert!(problems(toml("", ""), "angle,transmission error")[0].contains("output angle"));
+        assert!(problems(toml("simulator='rack-axis'\n", ""), head)[0].contains("machine.simulator"));
+        let mixed = problems(toml("", "[[recording]]\nfile='a.csv'\nmap='m'\ntest='cycle'\nsample_time_s=1.0\n"), head);
+        assert!(mixed.iter().any(|p| p.contains("do not go together")), "{mixed:?}");
+        assert!(mixed.iter().any(|p| p == "[motor] is missing"), "{mixed:?}");
     }
 
     /// A `machine.config` that is a path is refused by name, whether or not the file is there: the folder's own

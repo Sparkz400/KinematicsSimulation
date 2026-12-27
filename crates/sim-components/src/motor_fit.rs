@@ -75,7 +75,7 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 
 /// Solves a x = b for a symmetric positive (semi)definite `a` whose diagonal spans many decades, by
 /// solving the system scaled to a unit diagonal.
-fn solve_scaled(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
+pub(crate) fn solve_scaled(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     let d: Vec<f64> = (0..b.len()).map(|i| a[i][i].max(f64::MIN_POSITIVE).sqrt()).collect();
     let scaled = (0..b.len()).map(|i| (0..b.len()).map(|j| a[i][j] / (d[i] * d[j])).collect()).collect();
     let x = solve(scaled, b.iter().zip(&d).map(|(b, d)| b / d).collect())?;
@@ -83,9 +83,9 @@ fn solve_scaled(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
 }
 
 /// A least-squares fit: the values, their standard errors and the residuals at the values.
-struct Fitted {
-    values: Vec<f64>,
-    errors: Vec<f64>,
+pub(crate) struct Fitted {
+    pub(crate) values: Vec<f64>,
+    pub(crate) errors: Vec<f64>,
     residuals: Vec<f64>,
 }
 
@@ -93,7 +93,7 @@ struct Fitted {
 /// `scale` (the size each value is expected to have). The covariance is σ² (JᵀJ)⁻¹, with σ² widened by
 /// (1 + ρ) / (1 - ρ) for a lag-one correlation ρ of the residuals: rows of a filtered trace are not
 /// independent measurements. `None` where the values cannot be told apart (singular normal equations).
-fn least_squares(start: &[f64], scale: &[f64], residuals: &dyn Fn(&[f64]) -> Vec<f64>) -> Option<Fitted> {
+pub(crate) fn least_squares(start: &[f64], scale: &[f64], residuals: &dyn Fn(&[f64]) -> Vec<f64>) -> Option<Fitted> {
     let n = start.len();
     let cost = |r: &[f64]| r.iter().map(|v| v * v).sum::<f64>();
     let mut p = start.to_vec();

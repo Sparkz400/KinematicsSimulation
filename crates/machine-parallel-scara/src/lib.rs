@@ -1093,7 +1093,8 @@ impl Machine for ParallelScara {
             let joint = &self.joints[k];
             // At rest the gearbox holds the arm against the stops; gravity gives it nothing to hold.
             let out = -joint.output_torque(t[k], 0.0);
-            let rotor = joint.ratio() * (t[k] + if self.elastic { joint.gearbox.static_twist(out) } else { 0.0 });
+            let rotor =
+                joint.ratio() * (t[k] + if self.elastic { joint.gearbox.static_twist_at(t[k], out) } else { 0.0 });
             if self.elastic {
                 state.push(rotor);
             }

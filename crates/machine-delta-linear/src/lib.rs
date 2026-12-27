@@ -1421,7 +1421,7 @@ impl Machine for LinearDelta {
             let m: [f64; 2] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
             // The pulley at rest: what the coupling passes on balances the belt, r (m2 - m1).
             let gear = -self.r_mat * (m[1] - m[0]);
-            rotors[k] = ratio * (pulleys[k] + self.gears[k].static_twist(gear));
+            rotors[k] = ratio * (pulleys[k] + self.gears[k].static_twist_at(pulleys[k], gear));
             torque[k] = self.ripple.invert(gear / ratio, rotors[k]);
         }
         state.extend(pulleys);
@@ -1608,8 +1608,9 @@ impl Machine for LinearDelta {
             for k in 0..3 {
                 let geo = self.geo(state[k] - self.h_min())[0];
                 state[3 + k] = (self.held(k)[0] - geo + signal(format!("{}.stretch", SECTIONS[2 * k]))) / self.r_mat;
-                state[6 + k] = self.gearbox.ratio
-                    * (state[3 + k] + self.gears[k].static_twist(signal(format!("gearbox.{}.output_torque", k + 1))));
+                let passed = signal(format!("gearbox.{}.output_torque", k + 1));
+                state[6 + k] =
+                    self.gearbox.ratio * (state[3 + k] + self.gears[k].static_twist_at(state[3 + k], passed));
             }
         }
         state

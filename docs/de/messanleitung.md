@@ -35,7 +35,7 @@ Tragen Sie einen Wert mit seiner Unsicherheit ein: `[bounds]` nimmt den Schlüss
 
 ## Eine vermessene Maschine beitragen, Schritt für Schritt
 
-Nur Messdaten zeigen, dass der Simulator mit einer realen Maschine übereinstimmt, und jeder Datensatz, der hereinkommt, ergibt eine Zeile in [datasets/RESULTS.md](../../datasets/RESULTS.md). Was ein Datensatz braucht, der Reihe nach:
+Nur Messdaten zeigen, dass der Simulator mit einer realen Maschine übereinstimmt, und jeder Datensatz, der hereinkommt, ergibt eine Zeile in [datasets/RESULTS.md](../../datasets/RESULTS.md). Auch ein Getriebe allein auf einem Prüfstand ist willkommen, seine Reibung und Temperatur ohne Last oder sein Übertragungsfehler: Es braucht keine Maschine, nur die Spalten aus [datasets/README.md](../../datasets/README.md), und die Schritte 2 bis 5 entfallen. Was der Datensatz einer Maschine braucht, der Reihe nach:
 
 1. **Die Maschine wählen.** Eine, die der Simulator hat (`sim-cli list`): eine Riemen- oder Spindelachse, ein Portal, ein Delta, ein SCARA, ein Roboterarm. Die Achse muss sich mit eingeschalteten Sicherheitsfunktionen über einen Teil ihres Hubs frei bewegen können (Abschnitt 1).
 2. **Mindestens zwei Aufzeichnungen der echten Arbeit der Maschine machen**, ohne dazwischen etwas zu ändern:

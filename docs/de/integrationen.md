@@ -214,8 +214,10 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — Dateiexport einzelner Eingaben | — vollständige Liste über die CLI | — kein Sammelabruf der Eingaben |
 | `component` | — wertet eine Studiendatei aus | — CLI mit der Studiendatei aufrufen | — keine Eingabe für Studiendateien |
+| `milling` | — wertet eine Studiendatei aus | — CLI mit der Studiendatei aufrufen | — keine Eingabe für Studiendateien |
 | `numerics` | „Zyklus prüfen“, „numerischer Fehler“ | `numerics` | `check_sizing` |
 | `uncertainty` | — erfordert ein explizites Kovarianzmodell | — CLI mit den Korrelationen aufrufen | — keine Eingabe für Kovarianzen |
+| `posterior` | — rechnet minutenlang an einer Aufzeichnung | `posterior` | — rechnet minutenlang an einer Aufzeichnung |
 | `sensitivity` | „Empfindlichkeit“ | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | „Sprungantwort und Frequenzgang messen“ | `step` | `loop_response` |
 | `bode` | „Sprungantwort und Frequenzgang messen“ | `bode` | `loop_response` |
@@ -228,7 +230,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `modes` | „Eigenfrequenzen über dem Hub“, „Eigenformen in der Lage“ | `modes` | `resonances` |
 | `linearise` | „Lineares Modell…“ | `linearise` | `linear_model` |
 | `workspace` | „Arbeitsraumkarte“ | `workspace` | `workspace_map` |
-| `faults` | „Fehler“ | `faults` | `list_faults`, `inject_fault`, `clear_faults` |
+| `faults` | „Fehler“ | `faults`, `fault_dataset` | `list_faults`, `inject_fault`, `clear_faults` |
 | `diagnose` | „Diagnose“ | `diagnose` | `diagnose_faults` |
 | `replay` | „Nachfahren und anpassen“ | `replay` | `replay_recording` |
 | `fit` | „Nachfahren und anpassen“, „Riemensteifigkeit anpassen“ | `fit` | `fit_recording` |

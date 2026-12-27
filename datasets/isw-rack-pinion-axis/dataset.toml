@@ -1,0 +1,88 @@
+# Measured on the rack-and-pinion test bench of ISW, University of Stuttgart, and published by them on DaRUS under
+# CC BY 4.0: J. Lehner et al., "Replication Data for: Feedback-based adaptive trajectory planning for backlash
+# compensation in rack-and-pinion drives", DaRUS, 2026, https://doi.org/10.18419/darus-6452. Three of its recordings,
+# all without the authors' compensation, converted to CSV (README.md says how).
+
+[dataset]
+id = "isw-rack-pinion-axis"
+title = "Rack and pinion axis with backlash, position loop on the table's scale (ISW Stuttgart, measured)"
+description = "A SIEMENS 1FT7086 motor on a SINAMICS S120 drives a table over a two-stage planetary gearbox and a helical pinion on a rack, the position loop closed on the scale in the guide rail: 1.8 m to 0.7 m at 0.3 m/s with 0.5, 1 and 2 m/s2. Table setpoint, table position, motor angle as table travel and motor torque setpoint, every fourth sample of the 4 kHz recording. The play between motor and table (15 to 54 um over this stroke) is crossed while braking. Measured by ISW, University of Stuttgart (Lehner et al.), CC BY 4.0, doi:10.18419/darus-6452."
+license = "CC-BY-4.0"
+contributor = "ISW, University of Stuttgart (data published on DaRUS, doi:10.18419/darus-6452)"
+recorded = "2026-11" # [source] the month the data was deposited; the day of the recording is not stated
+synthetic = false
+validation = "validation.toml"
+
+[machine]
+simulator = "rack-axis"
+kind = "single rack and pinion axis, linear direct drive below the table (idle in these recordings)"
+transmission = "planetary gearbox Wittenstein RP040S, ratio 16, pinion RMT400 with 20 teeth of module 4, rack ZST400"
+mounting = "horizontal"
+travel_per_motor_rev_m = 0.01666654
+payload_kg = 0.0
+# What differs from the simulator's rack axis. [source] the bench's own papers and files, [catalogue] a maker's figure,
+# [derived] calculated from one of them, [estimate] ours; the README has each with its place and its calculation.
+set = [
+    "parts.motor_supply = \"s120\"",
+    "parts.motor = \"1FT7086-5AH7\"", # [source] DaRUS metadata; its values [catalogue]
+    "gearbox.ratio = 16.0", # [source] Steinle et al. 2021, table 2
+    "rack.module_m = 0.004", # [source] RMT400
+    "rack.teeth = 20.0", # [source] Steinle et al. 2021, table 2
+    "rack.helix_angle_deg = 19.5283", # [source] Steinle et al. 2021, table 2
+    "mass.carriage_kg = 342.0", # [source] table_weight in figure3.m of doi:10.18419/darus-6333
+    "mass.payload_kg = 0.0",
+    "slide.friction_coulomb_n = 174.4", # [derived] a line through the authors' friction curve, figure3.m
+    "slide.friction_viscous_n_s_m = 1201.6", # [derived] the same line
+    "slide.friction_breakaway_n = 174.4", # [derived] the curve has no level above it at rest
+    "rack.backlash_m = 36.5e-6", # [derived] the play the slow run leaves without its friction's twist
+    "rack.stiffness_n_m = 7.45e7", # [derived] what the flanks give more at 0.3 m/s than at 10 mm/s
+    "gearbox.stiffness_nm_rad = 618794.0", # [estimate] the maker's TP+050 with ratio 16, the size he sets beside an RP+ 040
+    "gearbox.inertia_at_input_kgm2 = 1.03e-3", # [estimate] TP+050
+    "gearbox.no_load_torque_nm = 2.8", # [estimate] TP+050, at 3000 r/min
+    "gearbox.efficiency = 0.94", # [estimate] TP+050
+    "effects.gearbox_backlash = true",
+    "effects.gearbox_drag = true",
+    "effects.load_encoder = true",
+    # [source] The bench adds the speed's feed-forward alone to its position loop (Steinle et al. 2021, section 2).
+    "effects.torque_feedforward = false",
+    "effects.friction_feedforward = false",
+    # [derived] the pinion's own errors (orders 1, 2, 3 and 20, its teeth) and the rack's long waves (2.4 m and its
+    # parts) of the slow run, backlash_boundaries.csv of doi:10.18419/darus-6452: none of the recordings here.
+    "effects.transmission_error = true",
+    "gearbox.transmission_error_orders = [0.11111, 0.222221, 0.333331, 0.444441, 1.0, 2.0, 3.0, 20.0]",
+    "gearbox.transmission_error_amplitudes_rad = [7.0846e-4, 4.3575e-4, 2.1052e-4, 1.19e-4, 2.8793e-4, 4.8638e-5, 2.9003e-5, 4.1141e-5]",
+    "gearbox.transmission_error_phases_deg = [-162.04, -118.92, -90.5, -25.03, -68.04, 59.98, 45.39, -1.15]",
+    "drive.kv_1_s = 20.0", # [source] K_v without compensation, figure5_data.csv of doi:10.18419/darus-6333
+    "drive.velocity_kp_nm_s_rad = 6.65", # [source] Steinle et al. 2021, table 2
+    "drive.velocity_tn_s = 2.26e-3", # [source] Steinle et al. 2021, table 2
+]
+
+[drive]
+vendor = "Siemens"
+family = "SINAMICS S120, CU320-2 PN, setpoints and recording on a Speedgoat real-time target at 4 kHz"
+
+[motor]
+family = "1FT7 Compact, natural cooling"
+rated_torque_nm = 10.0 # [catalogue]
+rotor_inertia_kg_m2 = 6.36e-3 # [catalogue]
+
+[[recording]]
+file = "reversal-a10.csv"
+map = "map.toml"
+test = "cycle"
+sample_time_s = 1e-3 # [source]
+notes = "Source file acc_1_0_comp_off.csv: 1.8 m to 0.7 m, 0.3 m/s, 1 m/s2, compensation off."
+
+[[recording]]
+file = "reversal-a05.csv"
+map = "map.toml"
+test = "cycle"
+sample_time_s = 1e-3 # [source]
+notes = "Source file acc_0_5_comp_off.csv: there and back at 0.5 m/s2, compensation off."
+
+[[recording]]
+file = "reversal-a20.csv"
+map = "map.toml"
+test = "cycle"
+sample_time_s = 1e-3 # [source]
+notes = "Source file acc_2_0_comp_off.csv: 1.8 m to 0.7 m, 0.3 m/s, 2 m/s2, compensation off."

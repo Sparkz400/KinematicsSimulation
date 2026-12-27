@@ -2575,7 +2575,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         for (joint, rate) in self.joints.iter().zip(qd) {
             let (f, lever) = (&joint.drive.friction, 1.0 / (joint.drive.ratio() * joint.drive.extra_efficiency));
             let sign = if rate == 0.0 { 0.0 } else { rate.signum() };
-            out.push([f.coulomb * sign * lever, f.viscous * rate * lever]);
+            out.push([f.coulomb * sign * lever, f.viscous_at(rate) * lever]);
         }
     }
 

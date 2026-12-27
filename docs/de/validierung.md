@@ -117,11 +117,13 @@ Das Skript prüft, dass die sechs Effekte, die es modelliert, an sind (Schwerkra
 
 | Was verglichen wird | Gegen | Toleranz | Test |
 | --- | --- | --- | --- |
-| Je URDF (`six-axis`, `scara`, `five-axis`, `seven-axis`, `palletiser`, `arm-on-track`), an 60 zufälligen Zuständen (q, q̇, q̈) innerhalb der Gelenkgrenzen, Startwert 20261114: die Gelenkmomente der inversen Dynamik mit Schwerkraft, die Schwerkraftmomente allein, die Massenmatrix, Ort und Drehung des Flanschs | [MuJoCo](https://mujoco.org) 4.0.1, das dieselben URDF-Dateien liest (`mj_inverse`, `mj_fullM`, die Bias-Kräfte in Ruhe, die Pose des Flanschkörpers), von [`mujoco_reference.py`](../../crates/machine-joint-kit/reference/mujoco_reference.py) in je eine eingecheckte CSV je URDF in [`reference/`](../../crates/machine-joint-kit/reference/) geschrieben | 1e-9 des größten Betrags jeder Größe in einem Zustand (die größte gesehene Abweichung ist 2e-14) | `*_matches_mujoco` in `machine-joint-kit/tests/reference.rs` |
+| Je URDF (`six-axis`, `scara`, `five-axis`, `seven-axis`, `palletiser`, `arm-on-track`, `franka-fr3`, `kuka-iiwa14`), an 60 zufälligen Zuständen (q, q̇, q̈) innerhalb der Gelenkgrenzen, Startwert 20261114: die Gelenkmomente der inversen Dynamik mit Schwerkraft, die Schwerkraftmomente allein, die Massenmatrix, Ort und Drehung des Flanschs | [MuJoCo](https://mujoco.org) 4.0.1, das dieselben URDF-Dateien liest (`mj_inverse`, `mj_fullM`, die Bias-Kräfte in Ruhe, die Pose des Flanschkörpers), von [`mujoco_reference.py`](../../crates/machine-joint-kit/reference/mujoco_reference.py) in je eine eingecheckte CSV je URDF in [`reference/`](../../crates/machine-joint-kit/reference/) geschrieben | 1e-9 des größten Betrags jeder Größe in einem Zustand (die größte gesehene Abweichung ist 2e-14) | `*_matches_mujoco` in `machine-joint-kit/tests/reference.rs` |
 
 Die Seite der Crate ist die Maschine, wie sie aus ihrer Konfiguration gebaut wird (die Standardkonfigurationen; `arm5-tool.toml` und `arm7-tool.toml` im Gelenkraum für die fünf- und siebenachsigen Arme): ihre verlustfreien starren Momente mit festgehaltenen Rotoren (`Machine::rigid_split_torque` ohne Rotorbeschleunigung). Die Newton-Euler-Kette von `rigid::Chain`, die Massenmatrix aus den Jacobi-Matrizen der Körper, die Übersetzungen der Motoren und die Verschaltung des Arms sind also alle darin; der Flansch kommt aus `rigid::Chain::tip`. MuJoCo ist eine unabhängige Implementierung anderer Leute: Anders als die SciPy-Referenz kann es eine falsche Gleichung finden, nicht nur einen Programmierfehler. Pinocchio, die erste Wahl, hat kein Wheel für Windows; MuJoCo hat eines und läuft unter Linux aus den festgelegten [`requirements.txt`](../../crates/machine-joint-kit/reference/requirements.txt) ebenso. Am 14. November 2026 ausgeführt, ergab das Skript genau die eingecheckten CSV-Dateien. Wird die Masse eines Glieds (Sechsachser, Glied 3) oder eine Trägheit (Palettierer, Unterarm iyy) um 1 % geändert, fallen die Tests mit 6e-3 und 6e-4 durch.
 
 Der Arm auf seiner Schiene (`arm-on-track.csv`, am 15. November 2026 am Ende der Liste des Skripts hinzugefügt, damit die zufälligen Zustände der Dateien davor dieselben bleiben: erneut ausgeführt, ließ das Skript die fünf früheren CSV-Dateien Byte für Byte unverändert) hat das Schubgelenk der Schiene als erstes in der Kette: Dessen Kraft mit der Rückwirkung des Arms entlang der Schienen und das Moment jedes Armgelenks bei beschleunigter Schiene, die ganze Kopplung zwischen beiden, werden über die Übersetzung der Zahnstange (Motorradiant je Meter) mit denen von MuJoCo verglichen. Der größte relative Fehler ist der der anderen Arme.
+
+Die zwei echten Arme (`franka-fr3.csv`, `kuka-iiwa14.csv`, 27. Dezember 2026, ebenfalls am Ende der Liste) werden ebenso verglichen. Ihre URDFs, hier aus Dateien anderer Projekte neu geschrieben, wurden außerdem einmal von Hand an 50 zufälligen Posen gegen die Modelle der beiden Roboter aus MuJoCo Menagerie gehalten: Massenmatrix, Schwerkraftmomente und Ort des letzten Glieds stimmen beim iiwa 14 auf 3e-15 überein und beim FR3, dessen Massen Menagerie rundet, auf 8e-7. Waagerecht ausgestreckt trägt Gelenk 2 des iiwa mit seinen 14 kg 218,7 N m, von Hand aus Massen und Längen gerechnet, innerhalb von KUKAs 320 N m (`the_real_arms_hold_their_rated_payload_stretched_out`).
 
 Das Parallelogramm des Palettierers ist `arm.joint_coupling` der Konfiguration (die fünf Gelenke der URDF als Summen der Gelenke der vier Motoren, q_urdf = C q). MuJoCo rechnet an der seriellen URDF-Kette bei C q, C q̇, C q̈; das Skript überträgt dessen Zahlen auf die Gelenke der Motoren, M = Cᵀ M_urdf C und τ = Cᵀ τ_urdf, wie es ein Mimic-Gelenk täte. Diese Abbildung ist zweimal geschrieben (dort und in `arm.rs`), also so geprüft wie die Gleichungen des T-Portals: auf einen Flüchtigkeitsfehler, nicht auf eine falsche Idee.
 
@@ -234,6 +236,8 @@ Was sie nicht abdeckt: Feldschwächung, Eisenverluste, die Überlast des Antrieb
 | Reibungsfaktor mit Führungsbelastung | (Vorspannung + Last) / (Vorspannung + Nennlast) | 1e-12 | `friction_grows_with_payload_when_load_dependent`, axis; `guide_friction_grows_with_acceleration_and_overhang`, gantry |
 | Lose bei der Umkehr | Das eingestellte Spiel, 8,7e-4 rad | 1 % | `lost_motion_on_reversal_equals_the_backlash`, axis |
 | Getriebe: Totbereich, Flanken, die nie ziehen, Wirkungsgrad in beide Richtungen | τη treibend, τ/η getrieben | 1e-9 N m | `gearbox_transmits_nothing_inside_the_backlash`, `gearbox_flanks_in_contact_never_pull`, `gearbox_efficiency_loses_torque_in_the_direction_of_power_flow`, mech |
+| Getriebe mit einem Übertragungsfehler e(s) = 1e-4 sin(20 s + 90°): bei s = 0 und eine Viertelwelle weiter, wo e′ = −2e-3 ist | 1 N m am Abtrieb, 0,2 N m am Rotor; dort 0,998 / 5 = 0,1996 N m; keine eigene Arbeit | 1e-9 N m | `a_transmission_error_moves_the_output_and_does_no_work` (`mech.rs`) |
+| Jede Maschine mit einem Übertragungsfehler von 5e-4 rad gestartet (Wickler und Planarmotor haben kein elastisches Getriebe) | der Rotor steht um den Fehler voraus, die Achsen halten ihre Startlage wie ohne ihn | 1e-6 rad oder m | `every_gearbox_takes_a_transmission_error_and_starts_at_rest_with_it` (`control.rs`) |
 | Reibungsvorsteuerung aus dem Modell der Maschine (`drive.friction_feedforward_model = "machine"`), Einzelachse in ihrer Konstantfahrt mit 1 m/s | Führung 15 N · 1,082012 (Lastfaktor mit den 2 kg Nutzlast) + 20 N s/m · 1 m/s über 0,02 m / (5 · 0,95), Welle 0,02 + 1e-4 · 250: 0,197548 N m; der Mittelwert des Integrators im Drehzahlregler trägt unter 1 % davon (ohne die Vorsteuerung alles) | 1e-4 relativ; 1 %; 2 % | `the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing`, axis |
 | Dasselbe an jeder anderen Maschinen-Crate | Spindelachse 0,529807 N m bei 0,8 m/s; Werkzeugdrehung des Parallel-SCARA 0,878065 N m bei 30 rad/s; fliegende Säge 1,440917 N m bei 1,2 m/s (ihre mitgelieferte Kennlinie 1,440936); T-Portal 0,114638 / 0,107704 N m bei 0,8 m/s in X (mit dem Getriebeverlust am Gewicht der Z-Achse); Linear-Delta −0,267867 N m; D3 0,233030, D2 0,223461, H4 0,225393 N m abwärts mit 0,5 m/s; D4 Arme 0,138255 (mit dem Getriebeverlust am Gewicht, 0,114165 ohne), Werkzeug 0,025778 N m; Hexapod 0,254378 N m aufwärts mit 0,1 m/s; ebener Seilroboter −0,0960803 / 0,0946509 N m beim Einholen und Ablassen; in den Konstantfahrten tragen die Integratoren unter 1 bis 3 % davon | 1e-4 relativ (Handwerte), 1e-5 N m (Hexapod), 1e-6 N m (Seil); 1 bis 3 % | `the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing` in jeder Crate; `the_flying_saw_s_machine_friction_feedforward_is_its_characteristic_and_the_integrator_carries_nothing`; `the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one`; `the_planar_winches_steady_friction_at_the_centre_is_the_hand_calculated_one`, `the_planar_machine_friction_feedforward_takes_the_friction_off_the_integrators` |
 | Reibungsvorsteuerung gegen den stationären Zustand des Modells selbst: die Momente, unter denen die Ableitungen des starren Modells bei stetiger Geschwindigkeit keine Beschleunigung ergeben (Newton, die Jacobi-Matrix durch Differenzen), gegen die verlustfreie Vorsteuerung plus `steady_friction` | T-Portal bei (0,5; 0,25) m, Z auf und ab mit 0,5 m/s, η 0,95, ohne Führungsreibung: ±0,147822 und ±0,133410 N m; D4 bei z = −0,85 m ab und auf mit 0,5 m/s bei drehendem Werkzeug, und seitwärts: Arme −0,470195 und −0,753110 N m (der Getriebeverlust der Arme am Gewicht in `steady_friction`, wie am ebenen Gelenkgetriebe) | 1e-9 N m (T-Portal); 5e-4 des Moments (D4: der Verlust an den Geschwindigkeitstermen, die die Vorsteuerung verlustfrei lässt) | `the_steady_friction_has_the_gearbox_loss_on_the_weight`, gantry; `the_friction_feedforward_takes_the_loss_on_the_weight`, D4 |
@@ -914,6 +918,10 @@ Die Fehler aus `[[fault]]` ([Modellreferenz](modellreferenz.md#fehlereinspeisung
 | Führungsreibung bei Schwere 0,5 mit dem Gesetz 5 | 1 + 0,5 (5 − 1) = das 3-Fache der Coulomb-, Haft- und viskosen Reibung; mit einer Rampe von 0,1 s ab 0,01 s das 2-Fache bei 0,06 s | 1e-12 (Rampe: 1e-9) | `a_guide_friction_fault_scales_the_friction_by_the_law`, `the_severity_follows_the_start_and_the_ramp` |
 | Ein Fehler der Schwere 0, mit dem eigenen Planungsmodell der Regelung | der gesunde Lauf, Bit für Bit | 0 (Bit für Bit; auch die Matrix jeder Maschine und Maschinendatei) | `a_fault_at_severity_zero_leaves_the_run_bit_for_bit_as_it_was`, `faults_matrix.rs` |
 | Ein Motor, der 0,2 seines Flusses verloren hat und eine senkrechte Achse hält | dasselbe Moment beim 1 / 0,8 = 1,25-Fachen des Stroms | 1 % | `a_motor_that_lost_flux_holds_the_same_torque_at_more_current` |
+| Die Aufnahme eines Motors, der 0,2 seines Flusses verloren hat, gegen ihren gesunden Zwilling | dasselbe Moment beim 1 / 0,8 = 1,25-Fachen des Stroms | 1 % | `a_recording_shows_the_current_weaker_magnets_take` (`fault_data.rs`, wie die nächsten drei) |
+| Der aufgenommene Winkel eines Gebers mit Rauschen der Schwere 1 | weißes Rauschen von 1 mrad (`encoder_noise_at_full_rad`), aus den zweiten Differenzen gelesen | 15 % | `a_recording_is_of_the_readings_and_not_of_the_truth` |
+| Eine Aufnahme, in der der Fehler erst beginnt, bis dahin | die gesunde Aufnahme derselben Maschine | 0 (Bit für Bit) | `a_run_is_its_healthy_twin_until_the_fault_begins` |
+| Die Maschinen, die ein Datensatz zieht | dieselben beim selben Seed; bei 3 Ziehungen eine in jedem Drittel einer Grenze | 0 | `a_seed_gives_its_machines_again` |
 | Ein um 0,2 rad verstellter Geber | der Schlitten ruht 0,2 · 0,02 / 5 = 0,8 mm zu früh | 2 % | `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio` |
 | Eine um 0,5 schwerere Nutzlast als angenommen | Moment 7 / 6 des gesunden | 1 % | `a_payload_heavier_than_believed_takes_that_much_more_torque_to_hold` |
 | Eine bei 0,1 m verlorene Nutzlast von 2 kg | das Gewicht beträgt 4 kg statt 6, und 2 · 9,81 · 0,1 = 1,96 J sind die Zeile `fault` der Bilanz | 1 % (Moment), 0,05 J | `a_dropped_payload_makes_the_drive_hold_less_and_the_energy_goes_to_the_fault_row` |
@@ -1185,7 +1193,7 @@ Diese Prüfungen vergleichen den Simulator mit sich selbst. Sie belegen Wiederho
 
 ## Gegen Messdaten
 
-Ein öffentlicher Prüfstand, nicht von diesem Projekt gebaut oder vermessen: die Kugelgewindeachse des ISW der Universität Stuttgart, in drei Datensätzen auf DaRUS, alle CC BY 4.0 (Lizenz auf der Seite jedes Datensatzes geprüft): C. Hinze, L. Zeh 2022, [doi:10.18419/darus-3003](https://doi.org/10.18419/darus-3003) (die drei Aufzeichnungen unten), C. Hinze u. a. 2023, [doi:10.18419/darus-3252](https://doi.org/10.18419/darus-3252) (Frequenzgangmessungen der Geschwindigkeit, die Verstärkungen des Drehzahlreglers) und [doi:10.18419/darus-2563](https://doi.org/10.18419/darus-2563) (die Kraftkompensation des linearen Direktantriebs; gelesen, nicht übernommen: Ihre Läufe mit konstanter Geschwindigkeit enthalten nichts, was die drei Aufzeichnungen und ihre Mutterkraft nicht enthalten, ihre README erklärt die Kraftspalte des Antriebs). Umgewandelt in [datasets/isw-ball-screw-axis](../../datasets/isw-ball-screw-axis/). Ein Motor 1FT7085 an einem SINAMICS S120 dreht einen Kugelgewindetrieb mit 40 mm Durchmesser, der einen Tisch von 400 kg bewegt; Drehzahl- und Lageregelkreis laufen auf einer dSPACE-Karte. Die Maschine ist die `screw-axis` des Joint-Kits mit der `machine.toml` des Datensatzes.
+Drei öffentliche Prüfstände, keiner von diesem Projekt gebaut oder vermessen, alle vom ISW der Universität Stuttgart: eine Kugelgewindeachse, eine [Zahnstangenachse](#eine-zahnstangenachse) und ein [Robotergetriebe](#ein-robotergetriebe). Die Kugelgewindeachse steht in drei Datensätzen auf DaRUS, alle CC BY 4.0 (Lizenz auf der Seite jedes Datensatzes geprüft): C. Hinze, L. Zeh 2022, [doi:10.18419/darus-3003](https://doi.org/10.18419/darus-3003) (die Aufzeichnungen unten), C. Hinze u. a. 2023, [doi:10.18419/darus-3252](https://doi.org/10.18419/darus-3252) (Frequenzgangmessungen der Geschwindigkeit, die Verstärkungen des Drehzahlreglers) und [doi:10.18419/darus-2563](https://doi.org/10.18419/darus-2563) (die Kraftkompensation des linearen Direktantriebs; gelesen, nicht übernommen: Ihre Läufe mit konstanter Geschwindigkeit enthalten nichts, was die drei Aufzeichnungen und ihre Mutterkraft nicht enthalten, ihre README erklärt die Kraftspalte des Antriebs). Umgewandelt in [datasets/isw-ball-screw-axis](../../datasets/isw-ball-screw-axis/). Ein Motor 1FT7085 an einem SINAMICS S120 dreht einen Kugelgewindetrieb mit 40 mm Durchmesser, der einen Tisch von 400 kg bewegt; Drehzahl- und Lageregelkreis laufen auf einer dSPACE-Karte. Die Maschine ist die `screw-axis` des Joint-Kits mit der `machine.toml` des Datensatzes.
 
 **Die Aufzeichnungen und ihre Rollen.** Das S-Profil (10 bis 700 mm und zurück, 0,3 m/s, 1 m/s², 6,2 s) ist die, an der alles angepasst wird. Der Sinus (±100 mm mit 0,1 Hz, 21 s) und der Lauf mit 0,1 m/s hin und zurück (15 s, zwei Monate früher aufgezeichnet) sind Prüfungen: Aus ihnen wurde nichts eingestellt. Die Frequenzgangmessungen der Geschwindigkeit (darus-3252, bei 0, 350 und 700 mm) prüfen die Steifigkeit der Spindel und die Steigung und werden verglichen, nicht angepasst.
 
@@ -1197,6 +1205,11 @@ Ein öffentlicher Prüfstand, nicht von diesem Projekt gebaut oder vermessen: di
 | Sinus, 0,1 bis 19,9 s | Prüfung | 3,52 N m | 0,502 N m, 14,3 % | 0,461 N m, 13,1 % | 1,88 N m, 53 % | 1,20 N m, 34 % |
 | Sinus, ganze Datei | Prüfung | 34,16 N m | 1,62 N m, 4,7 % | 0,709 N m, 2,1 % | 95 N m, 278 % | 24,5 N m, 72 % |
 | Konstante Geschwindigkeit 0,1 m/s | Prüfung | 14,63 N m | 0,746 N m, 5,1 % | 0,896 N m, 6,1 % | 6,17 N m, 42 % | 3,65 N m, 25 % |
+| Konstante Geschwindigkeit 0,3 m/s | Prüfung | 18,49 N m | - | 0,881 N m, 4,8 % | - | 3,79 N m, 21 % |
+| Konstante Geschwindigkeit 0,75 m/s | Prüfung | 18,57 N m | - | 0,925 N m, 5,0 % | - | 3,52 N m, 19 % |
+| S-Profil, 0,75 m/s, 5 m/s² | Prüfung | 21,36 N m | - | 1,078 N m, 5,0 % | - | 3,10 N m, 15 % |
+
+Die letzten drei kamen am 26. Dezember 2026 dazu; an der `machine.toml` wurde für sie nichts geändert.
 
 Am S-Profil, Schritt für Schritt (Effektivwert, Spitze): der Sollwert auf der Uhr des Simulators (unten) 0,842 N m, 7,23 N m; die Drehmomentvorsteuerung aus 0,711, 3,85; die Verstärkungen des Drehzahlreglers 0,686, 2,75; die Reibung der Führungen im Vorgleiten 0,425, 2,24; die angepasste Reibung und konstante Kraft 0,430, 2,27; der Wirkungsgrad der Spindel aus ihrem Steigungswinkel (`effects.screw_lead_efficiency`, 0,990 statt 0,9) 0,441, 2,26; ihre neu angepasste Coulomb-Reibung 0,370, 2,19. Vor den letzten beiden Schritten (16. November 2026) stand in der Spalte „jetzt“ der Tabelle 0,430 N m, 5,3 % und 2,27 N m, 28 % am S-Profil; 0,470, 13,3 % und 1,23, 35 % am Sinus; 0,895, 6,1 % und 3,59, 25 % bei konstanter Geschwindigkeit. Das Nachfahren aus dem eigenen Zustand der Aufzeichnung ändert hier nichts (das S-Profil beginnt in Ruhe) und den Stoß des ganzen Sinus von 95 auf 30 N m. Seit dem 17. November 2026 fährt das Nachfahren die Aufzeichnung eines Antriebs mit Geschwindigkeiten und Beschleunigungen, die je Zeile aus den Zeilen ringsum abgeleitet sind (`trace::replay`), nicht mit einem kubischen Verlauf, dessen Beschleunigung an jeder Zeile springt: S-Profil 0,370 auf 0,368 N m und 2,19 auf 2,17 N m, das Fenster des Sinus 0,462 auf 0,461 und 1,20 wie zuvor, der ganze Sinus 0,789 auf 0,719 und 30,0 auf 27,5 N m, konstante Geschwindigkeit unverändert. Seit dem 17. November 2026 ist die Wicklung des Motors die eine Wicklung des Modells: das Dreifache der Strangwerte des Datenblatts, 0,36 Ω und 9,3 mH für 0,12 Ω und 3,1 mH, und seine gedruckte Spannungskonstante (77 V je 1000 1/min, Leiter gegen Leiter): S-Profil 0,368 N m wie zuvor und 2,17 auf 2,20 N m, der ganze Sinus 0,719 auf 0,709 und 27,5 auf 24,5 N m (der Stoß an seinem Ende: L di/dt gegen denselben Zwischenkreis an der dreifachen Induktivität), das Fenster des Sinus und die konstante Geschwindigkeit unverändert. Seit dem 17. November 2026 verliert die von der Last zurückgetriebene Spindel nach ihrem eigenen Wirkungsgrad, dem von THK (1 − μ / tan β) / (1 + μ tan β) = 0,98963 statt des treibenden 0,98972: der schlechteste Wert bei konstanter Geschwindigkeit 3,65 auf 3,62 N m, der Rest innerhalb der letzten Ziffer. Dieser eine Wert ist gegen alles in seiner Nähe ebenso empfindlich: 3,615 und 3,616 N m, wenn das μ der Spindel 1 % kleiner oder größer ist. Seit dem 20. November 2026 überbrückt der Dämpfer der Kupplung nur ihre eigene Feder und nicht auch die der Spindel (zwei gedämpfte Federn in Reihe, `Converter::apply_back`), und die Spindel hat ihr eigenes Dämpfungsmaß 0,04 (`screw.axial_damping_ratio`): Das Erste allein ergibt 3,6156 N m bei konstanter Geschwindigkeit und am S-Profil einen Effektivwert von 0,3716 N m, beides zusammen 3,6487 und 0,3681 (3,62 auf 3,65 N m, der Rest innerhalb der letzten Ziffer). Dieser schlechteste Wert liegt bei 14,5 s, wo das Nachfahren −1,1 N m gegen gemessene +2,5 N m ergibt: eine Lücke, die die Dämpfung um 0,03 N m verschiebt, nicht eine, die sie erzeugt.
 
@@ -1241,16 +1254,61 @@ Am S-Profil neu angepasst, landet die Konfiguration innerhalb ihrer Standardfehl
 - Die bewegte Masse (oben) und der größte Unterschied am S-Profil von 2,20 N m am Anfang des Rückwegs (2,62 s), wo der Drehzahlregler des Prüfstands stärker überschwingt als der Ersatz.
 - Das Moment je Kraft am Tisch beträgt in der Regression der Mutter wie des Antriebs 0,0078 bis 0,0083 N m je N, das 1,23- bis 1,30-Fache der 0,04 / 2π = 0,00637 der Steigung: ein Wirkungsgrad von 0,77 bis 0,81 oder eine Momentenanzeige, ein Sensor oder eine Steigung, die um diesen Faktor daneben liegt. Die 0,9 der Konfiguration sind die Zahl der Hersteller; mit `effects.screw_lead_efficiency` nimmt die Konfiguration 0,990 (oben).
 - Die gehaltene Kraft am Lauf mit konstanter Geschwindigkeit und der zweite Längenmaßstab des Umschlags bei einer Umkehr (oben).
+- Der Anstieg der Reibung mit der Geschwindigkeit. Das mittlere Motormoment der 21 Läufe der Quelle mit konstanter Geschwindigkeit (5 bis 750 mm/s) gegen die Reibung der Konfiguration: +1 % bei 5 mm/s (2,02 N m), −7 bis −9 % von 0,1 bis 0,25 m/s, −1 % bei 0,4 m/s, +10 % bei 0,6 m/s und +15 % bei 0,75 m/s (4,97 N m gemessen, 5,70 simuliert). Die gemessene Kurve flacht ab, die viskose Reibung des Modells ist eine Gerade: Kleinste Quadrate über die 21 Läufe lassen mit einer Geraden 0,21 N m übrig, mit a + b v^(2/3), dem Gesetz für den Widerstand eines Lagers in seinem Schmierstoff, 0,085 und mit a + b v^(1/2) 0,060. Die Läufe wurden von Hand verglichen; im Datensatz sind nur die der Tabelle.
+
+**Was das S-Profil über die Reibung sagt, als Wahrscheinlichkeiten** (`sim-cli posterior`, auf s-profile-v300, 16 Läufer, 120 Schritte). Die mittleren 90 % sind 144 bis 205 N Coulomb-Reibung (Konfiguration 97,7), 344 bis 589 N s/m viskose Reibung (723) und 335 bis 386 kg Schlitten (400): Die drei Werte der Konfiguration liegen außerhalb. Die beiden Reibungen erkennt die Aufzeichnung nur gemeinsam (Korrelation −0,93). Was ein solcher Bereich wert ist, zeigen die eingesetzten Mediane: Sie gelten für die Aufzeichnung, aus der sie stammen, und für das Gesetz des Modells. Effektivwert des Moments in N m mit beiden Gesetzen der viskosen Reibung (Schlitten 400 kg, Mediane eines Laufs nur über die beiden Reibungen: 182 N und 489 N s/m; mit `effects.film_friction` bei 0,3 m/s 179 N und 481 N s/m):
+
+| Aufzeichnung | Konfiguration | Mediane | Mediane, Film |
+| --- | --- | --- | --- |
+| s-profile-v300 (angepasst) | 0,368 | 0,345 | 0,362 |
+| sine-a100-v100 | 0,709 | 0,840 | 0,887 |
+| constant-speed-v100 | 0,896 | 0,706 | 0,719 |
+| constant-speed-v300 | 0,881 | 1,065 | 1,066 |
+| constant-speed-v750 | 0,925 | 0,974 | 1,039 |
+| s-profile-v750-a5000 | 1,08 | 0,892 | 0,762 |
+
+Keine Spalte gewinnt, also bleibt die Konfiguration des Datensatzes, wie sie war, mit der viskosen Reibung als Gerade. Das Gesetz des Films ist nur am schnellen S-Profil das beste und an zwei anderen das schlechteste.
 
 **In den Werkzeugen gefunden** durch diese Daten: Das Nachfahren erzwang einen Start aus der Ruhe; jetzt läuft es auf die erste eigene Lage und Geschwindigkeit der Aufzeichnung an (`a_replay_starts_from_the_traces_own_speed`, cli: Der Sinus ab 3 s, innerhalb von ±3,42 N m gemessen, gab dem Nachfahren vorher einen Stoß von 86 N m). Aus 1.0.0: Beim Lauf mit konstanter Geschwindigkeit ist die Geschwindigkeit ihr Vorzeichen mal 0,1 m/s, viskose und Coulomb-Reibung lassen sich also nicht trennen, und die Anpassung meldet beide als einen Coulomb-Wert (`at_one_speed_each_way_viscous_friction_is_left_in_the_coulomb_value`); `check-dataset .` im Ordner eines Datensatzes (`the_checker_takes_the_name_of_the_folder_it_runs_in`); die Trägheit, die `identify` am S-Profil abliest, liegt zwischen den Schranken, die die Massen der Quelle von Hand ergeben (`the_measured_ball_screw_has_the_inertia_its_masses_give`).
 
-**Was das nicht zeigt.**
+### Eine Zahnstangenachse
 
-- Eine Maschine, eine waagerechte Achse mit Kugelgewindetrieb. Nichts über Riemen, Getriebe, Deltas, Arme oder Gewichtslasten.
+[datasets/isw-rack-pinion-axis](../../datasets/isw-rack-pinion-axis/): ein Tisch von 342 kg an einer Zahnstange, ein Planetengetriebe mit der Übersetzung 16 und ein Ritzel mit 20 Zähnen, mit einem Maßstab am Tisch; J. Lehner u. a., [doi:10.18419/darus-6452](https://doi.org/10.18419/darus-6452) und [doi:10.18419/darus-6333](https://doi.org/10.18419/darus-6333), CC BY 4.0. Die Maschine ist die `rack-axis` des Gelenkbaukastens mit der `machine.toml` des Datensatzes. Die Reibung ist die Kurve der Autoren; Spiel, Steifigkeit und Übertragungsfehler kommen aus der langsamen Fahrt zwischen den Flanken, nicht aus den drei Aufzeichnungen, die hier verglichen werden (0,3 m/s hin und her):
+
+| Aufzeichnung | Spitzenmoment | Moment, Effektivwert | Größter Unterschied | Tisch gegen Motor, Effektivwert | Ohne `transmission_error` | Ohne `rack.backlash_m` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 m/s² | 6,61 N m | 0,554 N m, 8,4 % | 3,07 N m, 46 % | 14,3 % | 22,0 % | 15,8 % |
+| 0,5 m/s² | 5,73 N m | 0,796 N m, 13,9 % | 3,07 N m, 54 % | 6,0 % | 18,1 % | 11,4 % |
+| 2 m/s² | 9,33 N m | 0,581 N m, 6,2 % | 3,76 N m, 40 % | 13,8 % | 21,0 % | 15,6 % |
+
+„Tisch gegen Motor“ ist, wie weit der Tisch seinem Motor voraus steht, ohne den Mittelwert, als Anteil der gemessenen Spanne. Für den gemessenen Verlauf braucht es beides, den Übertragungsfehler und das Spiel. Das Moment ist der Sollwert des Antriebs, keine Messung, und die simulierten 2,95 N m bei 0,3 m/s liegen unter den gemessenen 3,15 bis 3,69. Die Werte des Getriebes sind die der nächsten Größe im Katalog des Herstellers. Die Rechnungen und was nicht bekannt ist, stehen in der README des Datensatzes.
+
+### Ein Robotergetriebe
+
+Ein Zykloidgetriebe Nabtesco RH380-N, Übersetzung 185, auf einem eigenen Prüfstand; C. Bauer u. a., beide CC BY 4.0. Hier wird keine Maschine nachgefahren: Die Gesetze des Simulators für ein Getriebe werden an einer Aufzeichnung angepasst und sagen die anderen voraus (`sim_components::gear_bench`). **Ein Getriebe einer Bauart.** Für ein anderes ist das ein Hinweis, kein Beweis.
+
+**Erwärmung ohne Last** ([datasets/isw-cycloidal-warm-up](../../datasets/isw-cycloidal-warm-up/), [doi:10.18419/darus-5015](https://doi.org/10.18419/darus-5015)). Das Leerlaufmoment des Simulators ist ein Niveau und ein Widerstand, der mit der Potenz 2/3 von Geschwindigkeit mal Viskosität wächst (das Niveau mit ihrer Potenz 0,33); die Öltemperatur folgt aus der Reibungswärme über zwei Wärmespeicher. Angepasst an einer stundenlangen Fahrt mit 12 und 3 1/min am Abtrieb:
+
+| Wert | Angepasst |
+| --- | --- |
+| Widerstand bei 3000 1/min und 20 °C | 5,05 ± 0,42 N m |
+| Niveau, das dazukommt, bei jeder Geschwindigkeit gleich | 1,94 ± 0,22 N m |
+| Steigung der Viskosität über der Temperatur | 4350 ± 540 K |
+| Wärmespeicher: Schmierstoff, Gehäuse | 39,6 kJ/K, 10,0 kJ/K |
+
+An den 11 anderen Fahrten mit einem Reibmoment liegt es bei neun um 0,8 bis 10 % im Effektivwert daneben, bei 6 1/min um 18 % und **bei 3 1/min um 35 %**; beide schwingen aus dem Kalten hin und her, und das Modell hat dort zu viel Reibung. Die Öltemperatur, allein aus Geschwindigkeit und Umgebung, stimmt an allen 12 Prüfungen auf 0,4 bis 1,6 K im Effektivwert, bei Erwärmungen von 3,7 bis 31,5 K. Die Geschwindigkeiten sind als die des Abtriebs genommen, was die Quelle nicht sagt; die README des Datensatzes nennt den Grund.
+
+**Übertragungsfehler** ([datasets/isw-cycloidal-transmission-error](../../datasets/isw-cycloidal-transmission-error/), [doi:10.18419/darus-4454](https://doi.org/10.18419/darus-4454)). Sieben Ordnungen, an einer Umdrehung ohne Last angepasst, lassen dort 36 % vom Effektivwert der Kurve übrig. Am selben Getriebe rückwärts, warm und unter ±1000 N m sind es 43 bis 59 %, bei der vierfachen Geschwindigkeit 74 %, wo eine Störung des Prüfstands mit 0,125 Hz in der Kurve liegt. Der Fehler einmal je Umdrehung von 34e-6 rad und die Ordnungen 45 und 46 behalten ohne Last Größe und Phase. Unter Last ändern sich 45, 46 und 90, was das Modell weglässt.
+
+Ein Robotergelenk desselben Instituts ([doi:10.18419/darus-5760](https://doi.org/10.18419/darus-5760)) wurde gelesen und nicht übernommen: Der langsame Teil seines Fehlers unterscheidet sich zwischen den eigenen Messreihen um das Dreifache, ist also nicht der des Getriebes.
+
+### Was die Messungen nicht zeigen
+
+- Zwei waagerechte Achsen und ein Getriebe. Nichts über Riemen, Deltas, Arme oder Gewichtslasten.
 - Nicht das Antriebsmodell: Drehzahl- und Lageregelkreis des Prüfstands liefen auf einer dSPACE-Karte, nicht im S120; die simulierten Regelkreise des S120 haben die Lageverstärkung des Prüfstands und an seinen Signalen abgelesene Drehzahlverstärkungen, nicht sein Regelgesetz.
 - Nicht den Stromregler, den Zwischenkreis, die Erwärmung des Motors, das Rauschen oder die Grenzwerte und die Lebensdauer der Spindel.
-- Die Reibung bei den Geschwindigkeiten dieser Aufzeichnungen (0,5 mm/s bis 0,3 m/s), ihren Umschlag bei langsamen Umkehrungen und was sie nach einem Halt in Ruhe hält; nicht ihre Haftzeit und nicht die Geschwindigkeiten der anderen Läufe mit konstanter Geschwindigkeit aus darus-3003 (1 bis 750 mm/s, nicht übernommen).
-- Eine Anpassung an einer Aufzeichnung, geprüft an zwei anderen und drei Frequenzgangmessungen, alle von einem Prüfstand, aus 2022 und 2023.
+- Die Reibung bei den Geschwindigkeiten dieser Aufzeichnungen (0,5 mm/s bis 0,75 m/s), ihren Umschlag bei langsamen Umkehrungen und was sie nach einem Halt in Ruhe hält; nicht ihre Haftzeit.
+- Je Prüfstand eine Anpassung an einer Aufzeichnung, geprüft an anderen desselben Prüfstands, alle von einem Institut.
 
 ## Handrechnungen: Positioniergenauigkeit
 
@@ -1280,6 +1338,31 @@ Am S-Profil neu angepasst, landet die Konfiguration innerhalb ihrer Standardfehl
 | Einzelachse: Führungsreibung gegen die Viskosität des Schmierstoffs (die nur die Lebensdauer der Lager liest) | Effektivmoment: beide Reibungen μ* > 0 mit μ = μ* (mehr Reibung, mehr Moment bei jedem Schritt); der Schmierstoff μ* = σ = 0 und S_T nach Sobol' = 0 mit Intervall (0, 0) | exakt | `friction_moves_the_rms_torque_and_the_lubricant_does_not`, global_sensitivity |
 | T-Portal, Morris mit 10 Pfaden: der Abstand des schlaffsten Riemenabschnitts gegen die Vorspannung (200 bis 400 N) | Die Zugkraft des Abschnitts steigt eins zu eins mit der Vorspannung: μ* = 200 N, σ ≈ 0 (gefunden 200,0 N, σ 0,002 N) | wie gefunden, im Benutzerhandbuch gezeigt | von Hand gerechnet, kein Test |
 | Python gegen die Befehlszeile | Dieselben Zeilen und dasselbe μ* | 1e-3 relativ | `test_global_sensitivity_matches_the_cli`, sim-py |
+
+## Handrechnungen: Wahrscheinlichkeiten aus einer Aufzeichnung
+
+`sim-cli posterior`, `ks.posterior` (`sim_components::posterior`).
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Der Ensemble-Sampler an einer normalen Wolke aus zwei Werten, Abweichungen 0,01 und 0,1, Korrelation 0,8 | Mittelwerte, Abweichungen und Korrelation der Wolke | 1e-3 und 1e-2; 5 %; 0,02 | `the_ensemble_samples_a_known_cloud`, posterior |
+| Die herausintegrierte Größe der Unterschiede: 20 Zeilen mit der Quadratsumme 19 um ihren Mittelwert | Students t mit 19 Freiheitsgraden: Abweichung √(1/20) · √(19/17) = 0,2364 | 3 % | `the_unknown_size_of_the_differences_is_integrated_out`, posterior |
+| Zeilen einer korrelierten Reihe | Die unabhängigen Zeilen, die sie wert sind | wie im Test | `a_correlated_series_is_worth_fewer_rows`, posterior |
+| Python gegen die Kommandozeile | Dieselben Zeilen | 1e-3 relativ | `test_posterior_matches_the_cli`, sim-py |
+
+## Handrechnungen: Reibung von Lagern, Führungen und Zähnen
+
+`sim-cli component` mit den Modellen `ball_bearing`, `guide` und `tooth_mesh` (`sim_components::part_friction`) und `effects.film_friction`.
+
+| Was verglichen wird | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Ohlendorfs Verlustfaktor zweier schrägverzahnter FZG-Radpaare | Fernandes u. a., Mech. Sci. 6 (2015) 81, Tabelle 2: 0,1639 und 0,0739 (Überdeckungen 1,45 und 0,93) | 0,1 %; 0,015 | `the_loss_factors_of_the_fzg_gears_are_the_published_ones`, part_friction |
+| Ein geradverzahntes Ritzel mit 20 Zähnen, Modul 2, auf seiner Zahnstange, 2000 N bei 1 m/s | Von Hand: Überdeckung 1,76882, H_V 0,128493, μ 0,0673572, Wirkungsgrad 0,991345; ein Rad mit einer Million Zähnen gibt den der Zahnstange | 2e-5; 1e-6 | `a_pinion_on_its_rack_loses_the_hand_calculated_share`, part_friction |
+| Das SKF-Modell für ein 6205 mit und ohne Axiallast und für ein 7205 B | Von Hand: 14,826 + 1,969, 34,724 + 4,557 und 33,835 + 18,157 N mm; in Ruhe 0,15 G_sl | 1e-5 | `a_ball_bearings_friction_is_the_skf_models_by_hand`, part_friction |
+| Zwei berührende RS1-Dichtungen auf 31,8 mm | 0,023 · 31,8^2,25 + 2 = 57,23 N mm | 1e-6 N m | `the_contact_seals_take_what_the_table_says`, part_friction |
+| Die Filmreibung eines Schlittens | c v_f (v / v_f)^(2/3) von Hand; die geplante Kraft bei einem Achtel von v_f ist das Doppelte der Geraden | wie im Test | `the_film_drag_goes_with_the_speed_to_the_power_two_thirds`, mech; `the_film_friction_of_a_slide_reaches_the_plan`, Gelenkbaukasten |
+
+Das prüft das Rechnen. Für dieses Projekt wurde keine Reibung eines Lagers, einer Führung oder eines Zahnpaars gemessen; SKF und die Getriebeliteratur geben ihre Formeln für eingelaufene Teile bei fester Temperatur an.
 
 ## Handrechnungen: Ausgleiche, Produkte, Gestelle und Größengesetze
 
@@ -1412,6 +1495,27 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 | Zwei Regelkreise, die einander drehen, jeder für sich bei jeder Verstärkung stabil | instabil ab einer Kopplung von 1; bei 0,9 alle Verstärkungen +1,830 dB | dasselbe |
 | Riemenachse, ein Motor | Spitze von S, Phasen- und Amplitudenreserve ihres einzelnen Regelkreises, mit `margins` gemessen | auf 1 %, 0,5°, 0,2 dB |
 
+## Fräsen
+
+`sim-cli milling` (`sim_components::milling`).
+
+| Was | Gegen | Toleranz | Test |
+| --- | --- | --- | --- |
+| Mittlere Kräfte, Moment, Leistung und Abtrag einer Nut, mit und ohne Drall | Von Hand: N b (c kr / 4 + kre / π) = 29,0986 N längs, 65,4648 N quer, 0,454648 N m, 285,664 W | 2e-3 | `the_mean_forces_of_a_slot_are_the_hand_calculated_ones` |
+| Größtes Moment einer Nut | Von Hand, 0,482843 N m | 1e-4 | `the_peak_torque_of_a_slot_is_the_hand_calculated_one` |
+| Kienzles Kraft und ihr Anstieg | Von Hand, 124,480 N und 933,597 N/mm² | 1e-3 | `kienzles_force_and_its_rise_are_the_hand_calculated_ones` |
+| Kleinste Grenztiefe und Frequenz mit einer Mode | Von Hand, 8 ζ (1 + ζ) k / (N kr) = 4,08 mm bei 1019,80 Hz | 1e-3 | `the_least_limit_of_one_mode_is_the_hand_calculated_one` |
+| Die zwei Wege zur Grenze, Nut mit vier Zähnen, drei Moden, sechs Drehzahlen | Einander: Die gemittelten Beiwerte sind dort exakt | 2 % (gesehen: 0,45 %) | `the_integration_in_time_finds_the_slots_limits` |
+| Schmaler Schnitt (1 % einer Umdrehung) mit Periodenverdopplung | Von Hand, der Zahn als Stoß: q = det(E + I) / (2 e12) | 3 % (gesehen: 1,4 %) | `a_narrow_cut_doubles_its_period_at_the_hand_calculated_depth` |
+| 42 gemessene Grenzen einer Nut in 7075-T651, vierschneidiger 10-mm-Fräser | [Eynian, Mendeley Data](https://doi.org/10.17632/x9vvn84xgw.2) (CC BY 4.0), sein Impulshammerversuch, Kraftbeiwerte aus [Olvera u. a. 2018](https://doi.org/10.3390/app8081316); nichts angepasst | kleinste Tiefe 0,38 mm gegen gemessene 0,30 mm; Frequenz 2,7 % quadratisch gemittelt | `a_measured_slot_chatters_near_the_calculated_depth_and_frequency` |
+| Die eigene Nachgiebigkeit einer Maschine am Werkzeug, Regelkreise geschlossen | Von Hand: langsam Riemen und Getriebe in Reihe, schnell die 4 kg des Schlittens | 2e-3 | `a_machine_gives_way_as_its_springs_when_slow_and_as_its_mass_when_fast` |
+| Dasselbe für jede Maschine und Achse | Endlich; die Symmetrie des Hexapods | 1e-6 | `every_machine_gives_way_to_a_force_along_its_own_axes` |
+
+Die gemessene Grenze liegt 21 % unter der gerechneten, also auf der unsicheren Seite, und je Drehzahl unterscheiden sich
+beide bis zum Faktor 2,6, wo sich die Spitze eines stabilen Bereichs verschoben hat: Der Datensatz soll gerade zeigen,
+dass die Moden der drehenden Spindel tiefer liegen als die der stehenden. Die Beiwerte wurden mit einem anderen Werkzeug
+an 7075-T6 gemessen; der Aufsatz nennt sie ohne Einheit, und mit N/mm² passen sie zu den üblichen Werten der Legierung.
+
 ## Was nicht validiert ist
 
 - **Festigkeit und Reserven einer realen Maschine.** Kein Teil wurde bis zum Versagen geprüft und keine Scheibenreserve eines Regelkreises an einem Antrieb gemessen.
@@ -1424,7 +1528,7 @@ Tests in [`mimo.rs`](../../crates/sim-components/src/mimo.rs) und [`full_physics
 
 **Gegen eine reale Maschine: eine öffentliche Messung.**
 
-- Eine gemessene Maschine wurde mit der Simulation verglichen: eine Kugelgewindeachse des ISW Stuttgart, drei Aufzeichnungen und drei Frequenzgangmessungen der Geschwindigkeit ([oben](#gegen-messdaten)). Die Prüfung „Reale Aufzeichnungen“ des Projektplans (Stufe D4) an den eigenen Achsen des Projekts gibt es nicht.
+- Zwei gemessene Maschinen wurden mit der Simulation verglichen, eine Kugelgewindeachse (sechs Aufzeichnungen und drei Frequenzgangmessungen der Geschwindigkeit) und eine Zahnstangenachse (drei Aufzeichnungen) des ISW Stuttgart, dazu ein Robotergetriebe auf eigenem Prüfstand ([oben](#gegen-messdaten)). Die Prüfung „Reale Aufzeichnungen“ des Projektplans (Stufe D4) an den eigenen Achsen des Projekts gibt es nicht.
 - Die Testläufe an einer realen Achse (Stufe D2) wurden nicht gefahren.
 - Import, Nachfahren und Anpassung haben die Aufzeichnungen einer einzigen realen Maschine gesehen, von einem Skript in CSV umgewandelt; der eigene Export eines Antriebs (Startdrive, TwinCAT, CODESYS) mit seinen Spaltennamen, Einheiten und Abtastzeiten ist noch nicht getestet.
 - Der Schleppfehler ist nur an diesem einen Prüfstand verglichen, dessen Regelkreise auf einer dSPACE-Karte liefen; die Hersteller der Antriebe dokumentieren ihre inneren Filter nicht.

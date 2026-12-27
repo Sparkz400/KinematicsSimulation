@@ -495,6 +495,19 @@ def test_replay_matches_the_cli(trace, tmp_path):
         np.testing.assert_allclose(result["overlay"][column], floats(written, column), rtol=1e-8, atol=1e-15, err_msg=column)
 
 
+def test_posterior_matches_the_cli(trace):
+    """The same seed gives the same draws in both, and the friction the trace was written with lies in its range."""
+    key, low, high = "friction_x.coulomb_n", 5.0, 40.0
+    result = ks.posterior(configured(), trace_file=trace, parameters={key: (low, high)}, steps=16)
+    rows = cli("posterior", FIRST, "--trace", str(trace), "--parameter", f"{key}={low}:{high}", "--steps", "16", *SETS)
+    assert result["rows"]["parameter"] == [r["name"] for r in rows] == [key]
+    for column in ("config", "low_5", "median", "high_95"):
+        np.testing.assert_allclose(result["rows"][column], floats(rows, column), rtol=1e-6, err_msg=column)
+    assert len(result["draws"][key]) == 16 * 8 and "results" not in result
+    with pytest.raises(ValueError):
+        ks.posterior(configured(), trace_file=trace, parameters={key: (high, low)}, steps=16)
+
+
 def test_compare_matches_the_cli(tmp_path):
     cfg = ks.Config(FIRST)
     signals = ks.signals(cfg)

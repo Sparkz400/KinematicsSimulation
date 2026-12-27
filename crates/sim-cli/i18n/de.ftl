@@ -267,6 +267,11 @@ cli-help-linearise-5 = --out DATEI  Wohin geschrieben wird; .m für MATLAB, .py 
 cli-help-faults-1 = sim-cli faults MASCHINE [OPTIONEN]
 cli-help-faults-2 = Listet jedes Bauteil und jede Fehlerart, die die Maschine annimmt (--fault TEIL:ART[:SCHWERE[:START_S]]), mit Tabulator getrennt: `ok`, wo die Konfiguration sie annimmt, sonst warum nicht (ein einzuschaltender Effekt, fehlende Konfigurationswerte).
 cli-help-faults-3 = --campaign  Simuliert Einzelstörungen ab Start mit voller Stärke und vergleicht Bremsen, Sensoren und Kommunikation mit dem Referenzlauf. --category N wählt die Stoppkategorie, --points N weitere Zeitpunkte. observed bezeichnet eine Beobachtung ohne Freigabe.
+cli-help-faults-4 = --dataset ORDNER  Schreibt beschriftete Aufnahmen, um eine Fehlererkennung zu trainieren und zu prüfen: Maschinen, aus den Grenzen der Konfiguration gezogen, fahren ihren Zyklus gesund und mit jedem Fehler aus --fault (ohne einen: mit jedem, den die Konfiguration annimmt). Darin steht, was die Antriebe messen, nicht die wahren Werte. ORDNER/runs.csv nennt zu jeder Aufnahme Fehler, Schwere und Maschine.
+cli-help-faults-5 = --samples N  So viele Maschinen werden gezogen (10), mit --seed N (1).
+cli-help-faults-6 = --severities S1,S2,...  Fährt jeden Fehler mit diesen Anteilen seiner Schwere (1).
+cli-help-faults-7 = --onset  Jeder Fehler beginnt irgendwo in seiner Aufnahme, statt von Anfang an da zu sein.
+cli-help-faults-8 = --time S  Die Länge jeder Aufnahme (zwei Durchläufe des Zyklus); --sample-s S der Abstand der Abtastwerte (0.001).
 cli-help-diagnose-1 = sim-cli diagnose MASCHINE --fault TEIL:ART[:SCHWERE[:START_S]] [OPTIONEN]
 cli-help-diagnose-2 = Fährt zwei Durchgänge des Zyklus mit den Fehlern und ohne sie und vergleicht Moment, Strom, Drehzahl und Schleppfehler der Motoren und die Positionen der Achsen: das Signal, das sich am meisten unterscheidet, wo man darin sucht (eine Ordnung je Motorumdrehung mit ihrer Frequenz oder ein Stück des Wegs, oder dass es nicht eindeutig ist), und die Zahlen dazu.
 cli-help-diagnose-3 = --report DATEI  Auch als Bericht (.pdf oder .html).
@@ -568,6 +573,11 @@ cli-help-measure-6 = --write DATEI  Die Konfiguration mit den abgeglichenen Wert
 cli-help-measure-7 = --report DATEI  Der Bericht „So genau ist das Modell“ (.pdf oder .html).
 cli-help-measure-8 = Rückgabewert 1, wenn der Abgleich eine Gegenprobe verschlechtert oder die Momentreserve den Fehler nicht deckt.
 cli-measure-planned = Messfahrten und Anleitung liegen in { $arg }.
+cli-dataset-draw = Aufgenommene Maschinen: { $arg }
+cli-dataset-runs = Aufnahmen: { $arg }
+cli-dataset-left-out = Fehlerarten, die diese Konfiguration nicht annimmt (die Gründe stehen in dataset.toml): { $arg }
+cli-dataset-refused = Aufnahmen, die eine gezogene Maschine nicht annahm (die Gründe stehen in runs.csv): { $arg }
+cli-dataset-unseen = Aufnahmen, deren Fehler kein Messwert zeigt (difference unter 0.001 in runs.csv); sie kann keine Erkennung lernen: { $arg }
 cli-help-brief-upgrade = Schreibt eine Datei einer früheren Version im heutigen Format.
 cli-help-upgrade-1 = sim-cli upgrade DATEI [--out ANDERE]
 cli-help-upgrade-2 = Eine Maschinenkonfiguration, Maschinendatei, Aufgabe, ein Projekt, eine Linie oder die Einstellungen der App; Kommentare bleiben, jede Änderung wird genannt.
@@ -599,10 +609,32 @@ cli-help-uncertainty-2 = --sigma KEY=SD  Standardabweichung eines stetigen Einga
 cli-help-uncertainty-3 = --correlation KEY1,KEY2=R  -1 ≤ R ≤ 1
 cli-help-uncertainty-4 = Lineare Näherung um den Arbeitspunkt. Nicht angegebene Korrelationen sind null. slope_change und curvature zeigen, wie stark sich Steigung und Mittelpunkt ändern. Kein Nachweis einer Grenzwerteinhaltung.
 cli-uncertainty-note = Lineare Näherung um den Arbeitspunkt. Nicht angegebene Korrelationen sind null. slope_change und curvature zeigen, wie stark sich Steigung und Mittelpunkt ändern. Kein Nachweis einer Grenzwerteinhaltung.
+cli-help-brief-posterior = Wahrscheinlichkeiten unsicherer Werte und Prüfurteile aus einer Aufzeichnung.
+cli-help-posterior-1 = sim-cli posterior MACHINE --trace FILE [--map FILE] --parameter KEY[=LOW:HIGH] [OPTIONS]
+cli-help-posterior-2 = --parameter KEY[=LOW:HIGH]  Ein gesuchter Wert. Mehrfach verwendbar. Ohne Bereich gilt der aus [bounds]; vor der Aufzeichnung ist jeder Wert darin gleich wahrscheinlich.
+cli-help-posterior-3 = --walkers N, --steps N  Mitgeführte Kombinationen (4 je Wert, mindestens 16) und Schritte von jeder (200): zusammen die Zahl der Wiederholungen.
+cli-help-posterior-4 = --predict N  Fährt auch den Zyklus der Maschine mit N der behaltenen Kombinationen: je Prüfurteil die Reserve und der Anteil, der die Grenze einhält.
+cli-help-posterior-5 = --draws FILE  Schreibt jede behaltene Kombination.
+cli-help-posterior-6 = --seed N  Andere Startkombinationen und Schritte, üblich 1.
+cli-help-posterior-7 = learned ist 0, wo die Aufzeichnung über einen Wert nichts sagt. Die Wahrscheinlichkeiten gelten für die Maschine, wie die Konfiguration sie beschreibt.
+cli-posterior-no-range = Kein Bereich für { $arg }: in [bounds] oder als KEY=LOW:HIGH angeben.
+cli-posterior-channel = Zeilen von Kanal { $arg } unabhängige
+cli-posterior-together = Die Aufzeichnung bestimmt diese beiden fast nur zusammen, Korrelation von { $arg }
+cli-posterior-draws = Unabhängige Ziehungen und angenommene Schritte: { $arg }
+cli-posterior-few = Zu wenige unabhängige Ziehungen für die Enden der Bereiche: --steps erhöhen.
 cli-help-brief-component = Berechnet Bauteile aus Zykluswerten und angegebenen Materialdaten.
 cli-help-component-1 = sim-cli component MASCHINE --study DATEI [OPTIONEN]
 cli-help-component-2 = --study DATEI  TOML mit einer oder mehreren [[case]]-Tabellen. Jeder Fall braucht id, model, source und alle Eingangsgrößen.
 cli-help-component-3 = Die Zusatzrechnung ändert den Zyklus nicht. Spitzenwerte können zu verschiedenen Zeiten auftreten. Die Ausgabe enthält keine technische Freigabe.
+cli-help-brief-milling = Fräsen: Kraft, Moment und Leistung des Schnitts und die Tiefe, ab der er rattert.
+cli-help-milling-1 = sim-cli milling [MASCHINE] --study DATEI [--along ACHSE] [--across ACHSE] [--chart DATEI] [OPTIONEN]
+cli-help-milling-2 = --study DATEI  TOML mit dem Werkzeug, dem Schnitt, den Kraftbeiwerten des Werkstoffs und dem Frequenzgang der Werkzeugspitze (examples/milling/slot-7075.toml).
+cli-help-milling-3 = --along ACHSE, --across ACHSE  Die Achse der Maschine entlang des Vorschubs und die quer dazu. Wie die Maschine dort mit geschlossenen Regelkreisen nachgibt, kommt zum Frequenzgang der Werkzeugspitze hinzu.
+cli-help-milling-4 = --chart DATEI  Schreibt je Drehzahl aus [chart] der Studie die Tiefe, ab der der Schnitt rattert.
+cli-help-milling-5 = limit_in_time ist die in der Zeit gerechnete Grenze, Zahn für Zahn. Bei schmalen Schnitten gilt nur sie. Sie braucht einen Frequenzgang nur aus Moden.
+cli-milling-chatter = Der Schnitt rattert mit { $arg }.
+cli-milling-narrow = Es schneiden selten mehrere Zähne zugleich. Die gemittelte Grenze sieht dann nicht jedes Rattern. Für limit_in_time den Frequenzgang der Spitze als Moden angeben und die Maschine weglassen.
+cli-error-milling = Bitte diesen Eintrag der Frässtudie prüfen: { $arg }
 cli-error-component = Bitte Eingabe und Einheit der Bauteilrechnung prüfen. { $arg }
 cli-help-brief-inventory = Zeigt jeden eingesetzten Zahlenwert mit Herkunft und hinterlegtem Intervall.
 cli-help-inventory-1 = sim-cli inventory MACHINE [--missing] [OPTIONS]

@@ -156,6 +156,7 @@ param-block_spacing_m = Guide blocks' spacing along the rails [m]
 param-rack_side = Side of the rack on the carriage: +1 or -1 along the carriage's y
 param-rack_lever_m = Distance of the rack's line from the carriage's centre line [m]
 param-rail_spacing_m = Rails' spacing [m]
+param-orientation_from = Tool turns counted from: "zero" (joints at zero) or "home"
 param-redundancy = Spare joint of a redundant arm: "home" or "joint_limits"
 
 tool-orientation = Tool orientation

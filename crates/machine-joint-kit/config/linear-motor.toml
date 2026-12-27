@@ -23,6 +23,9 @@ incline_deg = 0.0 # [chosen]
 friction_coulomb_n = 20.0
 friction_viscous_n_s_m = 30.0
 friction_smoothing_m_s = 0.002 # [chosen] numerical: friction and process forces fade in below it
+# With effects.film_friction [chosen]: the speed at which friction_viscous_n_s_m holds; the drag goes with the speed to
+# the power 2/3 around it.
+friction_film_speed_m_s = 0.5
 # With effects.slide_presliding [estimate]: the guides' breakaway force, 1.5 times their Coulomb level (as the motor
 # shafts'), the speed over which it falls to that level, and the presliding stiffness: Dahl's sigma, the guides
 # turning over within a few micrometres of travel at a reversal.
@@ -61,6 +64,11 @@ stiffness_t1_nm = 1.0 # [chosen] no knee: one stiffness
 stiffness_t2_nm = 1.0 # [chosen] no knee: one stiffness
 stiffness_k2_nm_rad = 200000000.0 # [derived] one stiffness over the whole torque
 stiffness_k3_nm_rad = 200000000.0 # [derived] one stiffness over the whole torque
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 
 [motor]
 # [catalogue] AL8043-0G: the forcer's mass, kg

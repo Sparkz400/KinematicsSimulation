@@ -498,8 +498,11 @@ impl Induction {
             // Phase a's sensor reads wrong: an error along alpha, turned into the converter's frame.
             let a = rotate(is, d.phases.frame_angle)[0];
             let error = rotate([d.sensor_error(a, SQRT_2), 0.0], -d.phases.frame_angle);
-            [is[0] + error[0], is[1] + error[1]]
+            let read = [is[0] + error[0], is[1] + error[1]];
+            d.current_error = (read[0].hypot(read[1]) - is[0].hypot(is[1])) / SQRT_2;
+            read
         } else {
+            d.current_error = 0.0;
             is
         };
         let gain = d.current_gain();

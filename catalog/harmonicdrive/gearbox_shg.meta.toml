@@ -27,8 +27,7 @@ hysteresis_rad: "Hysteresis loss" (Table 086-2, x10^-4 rad as printed), rows rat
 Left out: backlash_rad. The document prints a "Backlash" table per size and ratio (Table 086-3), but it is the clearance
   of the wave generator's Oldham coupling referred to the output (the
   document's definition of terms: the gear itself has none; what is measured comes from the Oldham coupling's clearance); not a gear backlash, so
-  not put into backlash_rad (task instruction). lost_motion_rad: no table for component sets. no_load_torque: only
-  graphs (ratio 100, plus a compensation table per ratio), left out of the table. Starting torque,
+  not put into backlash_rad (task instruction). lost_motion_rad: no table for component sets. Starting torque,
   backdriving torque, ratcheting and buckling torque, positional accuracy: tables, no schema column.
 The SHG is the hollow-shaft version of the CSG; its rating table is the CSG's except where kept as
   printed: SHG32 limit for average input speed with grease 3000 r/min (CSG32: 3500), SHG65 moment of inertia
@@ -42,6 +41,12 @@ efficiency_full_load: efficiency at the rated torque, 2000 r/min input speed, 25
   vendor draws it; a row whose size group has no graph for its ratio stays empty. Check against the printed example (SHF-20-80 82 % printed, 81.6 % read (0.4 points));
   estimated reading error 1 point (the larger anchor residual, rounded). Not in the model: the efficiency compensation
   coefficient Ke for a load below the rated torque (Graph 046-1 / 090-1), other speeds and temperatures, oil lubrication.
+no_load_torque: the torque at the input that keeps the unloaded gear turning, at 2000 r/min and 20 degC with grease SK-1A or SK-2, read off
+  Illustration 1.4.4 of Harmonic Drive SE's catalogue "Harmonic Drive Gears" (printed page 86; ratio 100) plus Table 1.4.17 for another ratio.
+  Method: tools/extract_harmonicdrive_no_load.py reads the curves' vector paths against the grid lines; every reading (500, 1000, 2000,
+  3500 r/min, -10 to 40 degC) is in tools/harmonicdrive_no_load_readings.csv. The document's chapters on units
+  state a running-in of at least 2 h at 2000 r/min; a new gear takes more. Checked against the efficiency graphs of the other document: at the rated torque the drag alone explains the loss
+  1 / eta - 1 to within what the two readings and 5 K between them leave open (teeth above 100 % by up to 1.5 % (SHG65-160), 2 of 44 rows).
 rated_life_h: the life Ln of the catalogue's life formula L10 = Ln (Tr / Tav)^3 (nr / nav), which the rated torque and the rated
   input speed hold at: 10000 h for the SHG (one value for the whole series; the CSF's is 7000 h, the CSG's and SHG's 10000 h).
   Checked against Harmonic Drive SE's catalogue "Harmonic Drive Getriebe"
@@ -80,3 +85,17 @@ source = "shg-shf-efficiency-graphs"
 rows = ["*"]
 fields = ["rated_life_h"]
 source = "shg-shf-component"
+
+[[sources]]
+id = "no-load-torque-graphs"
+document = "Harmonic Drive SE, Harmonic Drive Gears (EN), 1053522"
+date = "2025-09"
+locator = "Illustration 1.4.4 and Table 1.4.17 (printed pages 86 and 87): no-load running torque against temperature, one curve per size, one graph per input speed"
+method = "script:tools/extract_harmonicdrive_no_load.py"
+url = "https://www.harmonicdrive.de/fileadmin/Downloads/Produkte/Kataloge/Harmonic_Drive_Gears_EN_1053522.pdf"
+retrieved = "2026-12-27"
+
+[[provenance]]
+rows = ["*"]
+fields = ["no_load_torque_nm", "no_load_torque_speed_rad_s"]
+source = "no-load-torque-graphs"

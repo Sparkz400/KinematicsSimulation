@@ -2999,6 +2999,29 @@ Welche Testbewegungen aufzuzeichnen sind, mit welcher Abtastzeit, und wie das Er
 
 Geprüft ist das an synthetischen Aufzeichnungen (LuGre-Reibung, Geberauflösung, Rauschen, Verzögerung des Stromregelkreises) und an Dateien, die nach dem Aufbau der Herstellerexporte gebaut sind. Eine Aufzeichnung eines realen Antriebs wurde noch nicht gelesen.
 
+### Wie sicher sind die angepassten Werte?
+
+`fit` gibt einen besten Wert mit Standardfehler. `posterior` gibt den Bereich an, den jeder Wert haben kann, und welche Werte die Aufzeichnung nicht auseinanderhält. Es fährt die Aufzeichnung mit vielen Kombinationen aus den genannten Bereichen nach und behält die häufiger, die ihr nahe kommen. In `datasets/isw-ball-screw-axis`:
+
+```text
+$ sim-cli posterior screw-axis --config machine.toml --trace s-profile-v300.csv --map map.toml --parameter slide.friction_coulomb_n=20:400 --parameter slide.friction_viscous_n_s_m=0:3000 --parameter mass.carriage_kg=300:600 --steps 120 --draws draws.csv
+kind,name,prior_low,prior_high,config,low_5,median,high_95,learned,holds
+parameter,slide.friction_coulomb_n,2e1,4e2,9.77e1,1.443542e2,1.783364e2,2.045803e2,0.829,
+parameter,slide.friction_viscous_n_s_m,0e0,3e3,7.23e2,3.440326e2,4.644761e2,5.885424e2,0.914,
+parameter,mass.carriage_kg,3e2,6e2,4e2,3.347838e2,3.582015e2,3.862674e2,0.805,
+Rows of channel 1: 6219 / 71 independent ones
+The recording tells these two mostly together, correlation of slide.friction_coulomb_n, slide.friction_viscous_n_s_m: -0.93
+Independent draws, and moves taken: 117 (61 %)
+```
+
+- `low_5` bis `high_95` enthält die mittleren 90 % dessen, was übrig bleibt. `learned` nahe 0: Die Aufzeichnung sagt nichts über diesen Wert.
+- Eine starke Korrelation: Bekannt ist nur die Kombination. Nicht einen Median ohne den anderen übernehmen, und eine Bewegung aufzeichnen, die beide trennt, etwa mehrere Geschwindigkeiten für Coulomb- und viskose Reibung.
+- `--predict N` rechnet den Zyklus der Maschine mit N der Kombinationen. Jedes Prüfurteil hat dann einen Bereich der Reserve und den Anteil der Kombinationen, die die Grenze halten (`holds`). `--draws DATEI` schreibt die Kombinationen.
+- Wenige unabhängige Ziehungen (weit unter 100) oder wenige angenommene Schritte (weit unter 20 %): `--steps` erhöhen.
+- Es kostet `--walkers` mal `--steps` Nachfahrten: hier 1920, etwa zehn Minuten auf acht Kernen.
+
+Die Bereiche gelten für die Maschine, wie die Konfiguration sie beschreibt. Wo ein Gesetz des Modells nicht passt, verbiegen sich die Werte, um es auszugleichen: Mit Medianen aus einem solchen Lauf wurden an dieser Achse drei Aufzeichnungen besser und drei schlechter (docs/de/validierung.md). Angepasste Werte also an einer Aufzeichnung prüfen, die nicht beteiligt war. Python: `ks.posterior`.
+
 ### Wie genau ist mein Modell?
 
 `sim-cli measure meine-maschine --plan fahrten --lang de` schreibt zwei Messfahrten und eine Anleitung: `fit`, langsame und schnelle Bewegungen jeder Achse
@@ -3186,6 +3209,21 @@ Danach: motor.m.torque (RMS: gesund 3.9958e-1 N m, mit Fehler 4.6638e-1 N m, Unt
 ```
 
 Sticht weder ein Muster noch eine Stelle heraus, sagt sie das: Eine Änderung des Niveaus (mehr Reibung, ein schwächerer Motor) hat keine, eine Last, die sich anders ändert, heißt nicht eindeutig, und eine unter der Auflösung des Stroms im Antrieb zu klein. Ein Motor, der im Zyklus nur ein, zwei Umdrehungen macht (die Arme eines Deltas), zeigt selten ein Muster; eine längere oder gleichmäßige Fahrt zeigt es besser. Zwei Achsen, die zusammen fahren, lassen sich nach der Stelle nicht unterscheiden, und ein Zahn, der im ganzen Weg nur einmal herumkommt, sieht wie eine Stelle aus. Verglichen wird eine Simulation mit sich selbst; an einer echten Maschine ist der gesunde Lauf eine Messung aus der Zeit, als sie neu war.
+
+**Aufnahmen, um eine Erkennung zu lehren.** `sim-cli faults MASCHINE --dataset ORDNER` schreibt beschriftete Aufnahmen, um ein Programm, das Fehler erkennt, zu trainieren und zu prüfen. `--samples N` Maschinen (10) werden aus den `[bounds]` der Konfiguration gezogen; jede fährt ihren Zyklus gesund und noch einmal mit jedem Fehler aus `--fault`, ohne einen mit jedem, den die Konfiguration annimmt, mit jedem Anteil seiner Schwere aus `--severities 0.5,1`. Mit `--onset` beginnt der Fehler irgendwo in der Aufnahme, `--time` und `--sample-s` geben ihre Länge (zwei Durchläufe des Zyklus) und den Abstand der Abtastwerte (1 ms) an, `--seed` zieht andere Maschinen.
+
+```text
+$ sim-cli faults single-axis --set effects.sensor_noise=true --set effects.drive_monitoring=true \
+      --samples 4 --severities 0.5,1 --dataset aufnahmen --lang de
+Aufnahmen: 852
+Fehlerarten, die diese Konfiguration nicht annimmt (die Gründe stehen in dataset.toml): 81
+Aufnahmen, die eine gezogene Maschine nicht annahm (die Gründe stehen in runs.csv): 8
+Aufnahmen, deren Fehler kein Messwert zeigt (difference unter 0.001 in runs.csv); sie kann keine Erkennung lernen: 175
+```
+
+Im Ordner liegen ab `runs/00000.csv` die Aufnahmen: die Zeit, je Motor, was sein Antrieb misst (Winkelsollwert und Winkel des Gebers, Drehzahlsollwert und Drehzahl, Momentensollwert, Strom der Stromsensoren, Spannung, Zwischenkreisspannung), und zuletzt die Beschriftung `fault.severity`, 0, bis der Fehler beginnt. `runs.csv` hat eine Zeile je Aufnahme: von welcher Maschine sie ist (`draw`), Teil, Art, Schwere und Beginn des Fehlers, was die Antriebe abgeschaltet hat und wann, wie weit die Messwerte vom gesunden Lauf derselben Maschine liegen (`difference`, bezogen auf die Spanne des gesunden Signals, und in welchem Signal) und jeden Wert, mit dem die Maschine gezogen wurde. `dataset.toml` sagt, womit der Datensatz gemacht ist, nennt die Spalten und die ausgelassenen Fehler mit Grund. Dieser Lauf braucht 22 s und 260 MB. In Python heißt das `ks.fault_dataset`; die App und der MCP-Server haben es nicht.
+
+Worauf zu achten ist: Die Aufnahmen eines `draw` sind dieselbe Maschine; in Training und Prüfung also nach `draw` teilen, nie nach Aufnahme, sonst wird eine Erkennung dafür gelobt, dass sie die Maschine kennt. `effects.sensor_noise` einschalten, sonst lernt sie aus Stellen, die kein Antrieb hat. Zuerst `difference` ansehen: Eine Bremse, die nicht mehr schließt, zeigt sich nicht in einem Zyklus, der sie nie schließt. Die Gesetze, die aus einer Schwere eine Änderung machen, sind Beispiele, solange in `[fault_law]` keine eigenen stehen. `crates/sim-py/examples/fault_detection.py` ist ein ausgearbeitetes Beispiel ([Python-Modul](python.md#datensätze-von-fehlern)).
 
 **Fehler an einer Stelle.** Eine Delle in der Schiene, Schmutz, eine gerissene Litze im Riemen, ein Zahn der Zahnstange: `--set 'fault=[{part="guide", kind="dent", position_m=0.3}]'` sagt, wo an der Achse; ohne `position_m` ist es die Mitte des Wegs. `belt:bald_spot` (ein Stück Riemen ohne Zähne, das nur auf der Riemenscheibe rutscht) und `belt:tracking_off` (ein Riemen, der bis an die Bordscheibe läuft) nehmen die Angabe auch.
 
@@ -3747,10 +3785,43 @@ Die App zeichnet die Zykluskurve während der Lastberechnung auf. Bei wiederholt
 * `faults --campaign` simuliert Bremsen, ausgewählte Geber- und Sensorfehler sowie Busfehler einzeln mit voller Stärke ab Start. Die intermittierende SPS wechselt zwischen gleich langen Phasen mit langsamer und normaler Verarbeitung. Der Telegrammjitter folgt der Konfiguration. Die Ausgabe enthält auch abgewiesene Fälle. `stop --gear-envelope` prüft alle drei Stoppkategorien an Geschwindigkeits- und Energiemaxima sowie auf dem angegebenen Raster. `--bands` ergänzt Einzelgrenzen, `--corners` gemeinsame Eckpunkte von zwei bis sechs gewählten Parametern. Höchstes beobachtetes Drehmoment und kleinste Reserve können in verschiedenen Läufen auftreten. Fehlende Notfallgrenzen bleiben offen.
 * `margins --corners` prüft die Einzelgrenzen, gewählten Eckpunkte, Posen und Lastzustände mit konfigurierter und abgeschalteter Reibung. `tune --bands` prüft die Verstärkungen nach der nominellen Suche und senkt sie bei Bedarf. `tune --corners` ergänzt die gemeinsamen Eckpunkte. Die Aussage gilt für die untersuchten Zustände. Zum reproduzierbaren Archivieren `bundle` nutzen und das Archiv mit `rerun` prüfen. Für eine begrenzte automatische Parallelisierung vor dem Prozessstart `SIM_ANALYSIS_THREADS` auf eine positive ganze Zahl setzen. Die Desktop-App legt ihr eigenes Limit fest.
 
+### Fräsen: Kraft, Leistung und Rattern
+
+`sim-cli milling --study examples/milling/slot-7075.toml --chart chart.csv`
+
+sagt, was ein Schnitt der Spindel abverlangt und ab welcher Tiefe er rattert. Die Studiendatei nennt das Werkzeug, den
+Schnitt, die Kraftbeiwerte des Werkstoffs (als Ktc und Kte oder als kc1.1 und mc nach Kienzle) und den Frequenzgang der
+Werkzeugspitze entlang des Vorschubs (x) und quer dazu (y): Moden oder eine CSV-Datei aus einem Impulshammerversuch mit
+den Spalten `frequency_hz,real_m_n,imaginary_m_n`. Kein Werkstoffwert ist eingebaut, und jeder braucht seine Quelle.
+
+- `mean_force_along`, `mean_force_across`, `peak_force`, `mean_torque`, `peak_torque`, `power`, `removal`: der Schnitt mit
+  einem Werkzeug, das nicht schwingt. Mit `torque_nm` und `power_w` in `[spindle]` werden das größte Moment und die
+  Leistung beurteilt.
+- `depth` gegen ihre Grenze mit gemittelten Beiwerten (Altintas und Budak) und `depth_in_time` gegen die Grenze, die in
+  der Zeit gerechnet ist, Zahn für Zahn. Bei einer Nut stimmen beide überein. Bei einem schmalen Schnitt gilt die zweite:
+  Der ersten entgeht das Rattern, das sich mit jedem zweiten Zahn wiederholt. Eine zu große Tiefe macht den Exit-Code 1.
+- `best_speed` und `depth_limit_there`: die Drehzahl der Karte, die ohne Rattern am meisten abträgt.
+- `--chart` schreibt die Grenze für jede Drehzahl aus `[chart]`.
+
+Mit einer Maschine und `--along` oder `--across` kommt zum Frequenzgang der Spitze hinzu, wie diese Maschine an ihrem
+Werkzeug mit geschlossenen Regelkreisen nachgibt:
+
+`sim-cli milling t-gantry --study cut.toml --along x`
+
+Das zählt, wo die eigenen Moden der Maschine nahe der Zahneingriffsfrequenz liegen, also bei einem Roboter oder einem
+leichten Portal mit langsamer Spindel; die Moden eines kleinen Fräsers um 4 kHz merken nichts davon. `depth_in_time`
+braucht nur Moden und entfällt dann. Der Zyklus der Maschine unter der Schnittkraft ist eine andere Frage: Dafür die
+mittlere Kraft in ihre Tabelle `[process]` eintragen.
+
+Gemessen verglichen (nichts angepasst): eine Nut in 7075-T651, kleinste Grenztiefe gerechnet 0,38 mm, gemessen 0,30 mm,
+Ratterfrequenz auf 2,6 % ([Validierung](validierung.md#fräsen)). Einen Abstand dieser Größe einhalten. Nicht im Modell:
+dass sich die Moden der Spindel mit ihrer Drehzahl ändern (die stabilen Bereiche jener Messung liegen bei 2 bis 5 %
+kleineren Drehzahlen) und das Reiben der Freifläche, das langsame Schnitte beruhigt.
+
 ### Bauteilrechnungen mit Zykluswerten
 
 `sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
-berechnet den eingestellten Zyklus und anschließend die 14 Bauteilfälle im [Rechenbeispiel](../../examples/component-study.toml).
+berechnet den eingestellten Zyklus und anschließend die 17 Bauteilfälle im [Rechenbeispiel](../../examples/component-study.toml).
 Jede benötigte Tabelle lässt sich einzeln übernehmen. Sie braucht eine eindeutige `id`, das `model`, eine Angabe
 `source` zu Versuch, Zeichnung oder Datenblatt und alle Eingangsgrößen in den angegebenen Einheiten. Die Zahlen
 im Beispiel sind für Handrechnungen gewählt. Doppelte Kennungen, fehlende oder unbekannte Felder, falsche
@@ -3773,12 +3844,16 @@ Lauf. `sim-cli rerun result` wiederholt ihn und vergleicht die Zahlenwerte.
 | friction, grip | Haftgrenze, Gleitreibung mit Stribeck-Kennlinie oder Schlupf nach Lastsprung. Positive Relativbeschleunigung treibt in positive Richtung. Verfolgung bis zur Greiferkante. |
 | mesh | Harmonisch veränderliche Steifigkeit bei vorgegebener Eingriffsphase, Flankenspiel, Leistung durch Steifigkeitsänderung und Hysteresefläche eines parallelen Feder-Reibglieds bei symmetrischer Verdrehung. |
 | bearing, electric | Verlustanteile im angegebenen Betriebspunkt. Viskose Lagerreibung mit Referenzmoment. Elektrische Verluste mit Ersatzwiderständen für die gewählte Stromdefinition, konstantem Fluss und Energie je Schaltvorgang. |
+| ball_bearing | Roll-, Gleit- und Dichtungsreibung nach dem veröffentlichten SKF-Modell aus Baureihe, Größe, Lasten, Drehzahl und Fett. Rillenkugellager (`series` etwa "60", "62", "63", "618") und einreihige Schrägkugellager ("72B", "73B", "72AC", "73AC", "angular"). `seals` ist "none", "RSL", "RSH" oder "RS1" (beidseitig). Nur für Fett oder Öl-Luft, ohne Planschverluste im Ölbad. `radial_n` und `axial_n` wirken auf dieses eine Lager. |
+| guide | Verschiebewiderstand einer Profilschienenführung, μW der Hersteller plus Dichtungen der Wagen. Der Katalog nennt die Dichtungsreibung (`seal_drag_n` in den Führungstabellen). Unter einem Zehntel der statischen Tragzahl überwiegt das Fett gegenüber μW. |
+| tooth_mesh | Lastabhängiger Verlust eines Evolventenpaars (`mate = "wheel"`) oder eines Ritzels auf seiner Zahnstange (`mate = "rack"`): Verlustfaktor nach Ohlendorf mal Reibungszahl nach Schlenk. Ohne Lager, Dichtungen und Planschen. |
 | thermal_pair | Zwei nach außen isolierte Körper mit konstanten Wärmekapazitäten und konstantem Leitwert. Linearer E-Modul und lineare Ausdehnung nur im angegebenen Temperaturintervall. |
 | gas, oil | Geschlossene polytrope Gasfüllung und lokale Dynamik einer Hydraulikkammer mit Gasanteil und Leckage. Absolutdrücke. Keine Ergebnisse unter dem angegebenen Dampfdruck. |
 | stop | Konstante Beschleunigung bis zum Aufprall, dann freie Kompression von Feder und Dämpfer. Trennung bei Kraft null. Keine Rückprallangabe bei ausgeschöpftem Hub. |
 | fit, wear | Ungünstigste radiale Passung mit symmetrischen Maßgrenzen und Verkippung. Gleichmäßiger Archard-Verschleiß und ein Schädigungsanteil bei konstanter Amplitude auf der eingegebenen Potenzkurve. |
 
-Die Zusatzrechnungen wirken nicht auf den Maschinenlauf zurück. Getrennt ermittelte Spitzenwerte müssen nicht
+Die Zusatzrechnungen wirken nicht auf den Maschinenlauf zurück. Eine berechnete Reibung kommt über das eigene Feld der
+Konfiguration in die Maschine, etwa `slide.friction_coulomb_n` oder `rack.efficiency`, mit der Studie als Quelle. Getrennt ermittelte Spitzenwerte müssen nicht
 gleichzeitig auftreten. Für Spannungsbereich, Verschleißparameter, Gültigkeit der Materialgesetze und Zuordnung der
 Bauteile werden unabhängige Nachweise benötigt.
 

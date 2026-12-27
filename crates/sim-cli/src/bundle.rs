@@ -13,6 +13,7 @@ use toml::Value;
 const WRITES: &[(&str, &[&str])] = &[
     ("analyze", &["--points", "--breakdown", "--budget", "--balance"]),
     ("compare", &["--differences"]),
+    ("faults", &["--dataset"]),
     ("identify", &["--overlay"]),
     ("learn", &["--table"]),
     ("measure", &["--plan"]),

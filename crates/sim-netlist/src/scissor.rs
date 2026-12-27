@@ -486,7 +486,7 @@ impl Machine for ScissorMachine {
         let (_, _, gravity) = self.load(theta, 0.0);
         let j = &self.joint;
         let out = -gravity - self.joint_torque(theta, 0.0);
-        let rotor = j.ratio() * (theta + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
+        let rotor = j.ratio() * (theta + if self.elastic { j.gearbox.static_twist_at(theta, out) } else { 0.0 });
         state.clear();
         state.extend([theta, 0.0]);
         if self.elastic {

@@ -6,7 +6,9 @@
 //! M q'' + h alone, through the motors' ratios and the palletiser's `arm.joint_coupling`), and the flange from the
 //! URDF's chain (`rigid::Chain::tip`). Payload, swing, bending links and base compliance off: none is in the reference.
 
-use machine_joint_kit::{ARM_ON_TRACK, ARM5_TOOL_CONFIG, ARM7_TOOL_CONFIG, PALLETISER, SCARA, URDF_ARM};
+use machine_joint_kit::{
+    ARM_ON_TRACK, ARM5_TOOL_CONFIG, ARM7_TOOL_CONFIG, FR3_CONFIG, IIWA14_CONFIG, PALLETISER, SCARA, URDF_ARM,
+};
 use sim_components::load_config;
 use sim_components::rigid::Chain;
 use sim_core::{Config, Machine};
@@ -151,6 +153,26 @@ fn seven_axis_arm_matches_mujoco() {
         mechanism_only(load_config(&URDF_ARM, ARM7_TOOL_CONFIG).unwrap()),
         include_str!("../urdf/seven-axis.urdf"),
         include_str!("../reference/seven-axis.csv"),
+    );
+}
+
+#[test]
+fn franka_fr3_matches_mujoco() {
+    compare(
+        "franka-fr3",
+        mechanism_only(load_config(&URDF_ARM, FR3_CONFIG).unwrap()),
+        include_str!("../urdf/franka-fr3.urdf"),
+        include_str!("../reference/franka-fr3.csv"),
+    );
+}
+
+#[test]
+fn kuka_iiwa14_matches_mujoco() {
+    compare(
+        "kuka-iiwa14",
+        mechanism_only(load_config(&URDF_ARM, IIWA14_CONFIG).unwrap()),
+        include_str!("../urdf/kuka-iiwa14.urdf"),
+        include_str!("../reference/kuka-iiwa14.csv"),
     );
 }
 

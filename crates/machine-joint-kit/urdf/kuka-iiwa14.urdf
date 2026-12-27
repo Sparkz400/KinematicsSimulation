@@ -1,0 +1,115 @@
+<?xml version="1.0"?>
+<!-- The KUKA LBR iiwa 14 R820, seven joints, 14 kg payload: kinematics, masses, centres and inertias as in Drake's
+     iiwa_description (Copyright 2012-2022 Robot Locomotion Group @ CSAIL, BSD 3-Clause; from TU Munich's iiwa_stack,
+     Copyright 2015-2016 R. Krug, T. Stoyanov, S. Virga, M. Esposito, BSD 2-Clause), read from the copy in MuJoCo
+     Menagerie, kuka_iiwa_14; the notices are in THIRD-PARTY-LICENSES.md. Written as a plain URDF here, no meshes, the
+     links rigid. Torque and speed limits: KUKA's data sheet of the LBR iiwa 14 R820. The flange frame is 45 mm beyond
+     joint 7's. The masses are the community's, not KUKA's: TU Wien (P. Ban, 2024) names others, 28.5 kg for the seven
+     links where these make 25.6 kg. z up. This project is not affiliated with the maker. -->
+<robot name="kuka-iiwa14">
+  <link name="base_link"/>
+  <link name="link1">
+    <inertial>
+      <origin xyz="0 -0.03 0.12" rpy="0 0 0"/>
+      <mass value="5.76"/>
+      <inertia ixx="0.0333" ixy="0" ixz="0" iyy="0.033" iyz="0" izz="0.0123"/>
+    </inertial>
+  </link>
+  <joint name="joint1" type="revolute">
+    <parent link="base_link"/>
+    <child link="link1"/>
+    <origin xyz="0 0 0.1575" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.96706" upper="2.96706" effort="320" velocity="1.48353"/>
+  </joint>
+  <link name="link2">
+    <inertial>
+      <origin xyz="0.0003 0.059 0.042" rpy="0 0 0"/>
+      <mass value="6.35"/>
+      <inertia ixx="0.0305" ixy="0" ixz="0" iyy="0.011" iyz="0" izz="0.0304"/>
+    </inertial>
+  </link>
+  <joint name="joint2" type="revolute">
+    <parent link="link1"/>
+    <child link="link2"/>
+    <origin xyz="0 0 0.2025" rpy="1.5707963267948966 0 3.141592653589793"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.0944" upper="2.0944" effort="320" velocity="1.48353"/>
+  </joint>
+  <link name="link3">
+    <inertial>
+      <origin xyz="0 0.03 0.13" rpy="0 0 0"/>
+      <mass value="3.5"/>
+      <inertia ixx="0.025" ixy="0" ixz="0" iyy="0.0238" iyz="0" izz="0.0076"/>
+    </inertial>
+  </link>
+  <joint name="joint3" type="revolute">
+    <parent link="link2"/>
+    <child link="link3"/>
+    <origin xyz="0 0.2045 0" rpy="1.5707963267948966 0 3.141592653589793"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.96706" upper="2.96706" effort="176" velocity="1.745329"/>
+  </joint>
+  <link name="link4">
+    <inertial>
+      <origin xyz="0 0.067 0.034" rpy="0 0 0"/>
+      <mass value="3.5"/>
+      <inertia ixx="0.017" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.0164"/>
+    </inertial>
+  </link>
+  <joint name="joint4" type="revolute">
+    <parent link="link3"/>
+    <child link="link4"/>
+    <origin xyz="0 0 0.2155" rpy="1.5707963267948966 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.0944" upper="2.0944" effort="176" velocity="1.308997"/>
+  </joint>
+  <link name="link5">
+    <inertial>
+      <origin xyz="0.0001 0.021 0.076" rpy="0 0 0"/>
+      <mass value="3.5"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.0087" iyz="0" izz="0.00449"/>
+    </inertial>
+  </link>
+  <joint name="joint5" type="revolute">
+    <parent link="link4"/>
+    <child link="link5"/>
+    <origin xyz="0 0.1845 0" rpy="1.5707963267948966 0 3.141592653589793"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.96706" upper="2.96706" effort="110" velocity="2.268928"/>
+  </joint>
+  <link name="link6">
+    <inertial>
+      <origin xyz="0 0.0006 0.0004" rpy="0 0 0"/>
+      <mass value="1.8"/>
+      <inertia ixx="0.0049" ixy="0" ixz="0" iyy="0.0036" iyz="0" izz="0.0047"/>
+    </inertial>
+  </link>
+  <joint name="joint6" type="revolute">
+    <parent link="link5"/>
+    <child link="link6"/>
+    <origin xyz="0 0 0.2155" rpy="1.5707963267948966 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-2.0944" upper="2.0944" effort="40" velocity="2.356194"/>
+  </joint>
+  <link name="link7">
+    <inertial>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <mass value="1.2"/>
+      <inertia ixx="0.001" ixy="0" ixz="0" iyy="0.001" iyz="0" izz="0.001"/>
+    </inertial>
+  </link>
+  <joint name="joint7" type="revolute">
+    <parent link="link6"/>
+    <child link="link7"/>
+    <origin xyz="0 0.081 0" rpy="1.5707963267948966 0 3.141592653589793"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-3.05433" upper="3.05433" effort="40" velocity="2.356194"/>
+  </joint>
+  <link name="flange"/>
+  <joint name="flange_joint" type="fixed">
+    <parent link="link7"/>
+    <child link="flange"/>
+    <origin xyz="0 0 0.045" rpy="0 0 0"/>
+  </joint>
+</robot>

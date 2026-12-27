@@ -80,8 +80,22 @@ fn the_worked_examples_by_hand() {
         ("buffer", "rebound_speed", (-2f64).exp()),
         // Radial minimum (100-10-20)/2-10 µm
         ("bore", "radial_min", 25e-6),
+        // .004*1000 + 4*6.28
+        ("carriages", "total", 29.12),
     ] {
         check(&rows, id, key, value);
+    }
+    // Worked out by hand in part_friction's tests, to five figures there.
+    for (id, key, value) in [
+        ("spindle_bearing", "rolling", 14.8257e-3),
+        ("spindle_bearing", "sliding", 1.96896e-3),
+        ("spindle_bearing", "seals", 57.2318e-3),
+        ("spindle_bearing", "loss", 74.0265e-3 * 50. * PI),
+        ("pinion", "efficiency", 0.991345),
+        ("pinion", "loss", 0.0086550 * 2000.),
+    ] {
+        let v = get(&rows, id, key);
+        assert!((v / value - 1.).abs() < 1e-4, "{id}/{key}: {v}, expected {value}");
     }
 }
 
@@ -149,8 +163,15 @@ fn missing_units_misspellings_unphysical_inputs_and_mixed_axis_types_fail_closed
         ("temperature_a_k = 340", "temperature_a_k = 0"),
         ("mass_kg = 2", "mass_kg = -1"),
         ("closing_m_s = 1", "closing_m_s = 0"),
+        ("series = \"62\"", "series = \"6205\""),
+        ("series = \"62\"", "series = \"72B\""),
+        ("seals = \"RS1\"", "seals = \"RSH2\""),
+        ("mate = \"rack\"", "mate = \"wheel\""),
+        ("tip_radius_m = 0.022", "tip_radius_m = 0.018"),
+        ("carriages = 4", "carriages = 1.5"),
     ] {
         let text = TEST.replace(key, bad);
+        assert_ne!(text, TEST, "{key}");
         assert!(calculate(&text, &inputs()).is_err(), "{bad}");
     }
 }

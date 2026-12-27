@@ -1,0 +1,46 @@
+# A slot in aluminium 7075-T651 with a four-flute 10 mm carbide end mill: the cut whose limit Eynian measured
+# (stability-measured.csv). x is the feed's direction, y across it.
+
+[tool]
+diameter_mm = 10.0
+teeth = 4
+# The flutes' helix, for the peak force and torque. Left out: 0.
+helix_deg = 30.0
+
+[cut]
+# "up" (the chip starts at nothing) or "down". A slot, as wide as the tool, is both.
+direction = "up"
+width_mm = 10.0
+depth_mm = 0.25
+feed_per_tooth_mm = 0.05
+speed_rpm = 8700.0
+
+# Force per tooth: tangential ktc x width x thickness + kte x width, radial krc and kre likewise. Or Kienzle's law with
+# kc1_1_n_mm2, mc, kr1_1_n_mm2, mr in their place.
+[material]
+ktc_n_mm2 = 838.0
+krc_n_mm2 = 179.0
+source = "Olvera et al., Appl. Sci. 8 (2018) 1316, eq. 19, at 273 m/min; 7075-T6, two-flute carbide end mill"
+
+# The tool tip's response: a list of modes, or the name of a CSV file beside this one.
+[tip]
+x = [
+    { frequency_hz = 3890.0, damping_ratio = 0.0196, stiffness_n_m = 22.6e6 },
+    { frequency_hz = 4182.0, damping_ratio = 0.0170, stiffness_n_m = 15.4e6 },
+]
+y = [
+    { frequency_hz = 3872.0, damping_ratio = 0.0220, stiffness_n_m = 23.4e6 },
+    { frequency_hz = 4127.0, damping_ratio = 0.0177, stiffness_n_m = 25.1e6 },
+]
+source = "Eynian, Mendeley Data (2018), doi 10.17632/x9vvn84xgw.2, impact test on the stationary spindle, CC BY 4.0"
+
+# The speeds of the stability chart (--chart) and of the best_speed rows.
+[chart]
+from_rpm = 5500.0
+to_rpm = 9500.0
+step_rpm = 50.0
+
+# The spindle's own limits. Left out: not judged.
+# [spindle]
+# torque_nm = 1.0
+# power_w = 500.0

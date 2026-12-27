@@ -729,6 +729,8 @@ fn every_effect_switch_changes_the_traces() {
             "effects.gearbox_lost_motion" => zero(&["gearbox.lost_motion_band_rad", "gearbox.hysteresis_rad"]),
             // The joint kit's common switch, read by its slides: the table and the arms have no slide.
             "effects.slide_presliding" => zero(&["slide.presliding_stiffness_n_m"]),
+            "effects.film_friction" => zero(&["slide.friction_film_speed_m_s"]),
+            "effects.transmission_error" => base.f64s("gearbox.transmission_error_orders").map_or(true, |n| n.is_empty()),
             // A machine without a screw, or whose efficiencies are off.
             "effects.screw_lead_efficiency" => {
                 base.get("screw.friction_coefficient").is_err() || !base.bool("effects.gearbox_efficiency").unwrap()
@@ -1342,11 +1344,14 @@ fn shipped_configs() -> Vec<(String, Config, &'static MachineEntry)> {
     // The T-gantry's conveyor example: the default's mechanics from another start pose.
     let conveyor = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../machine-t-gantry/conveyor.toml"));
     configs.push(("t-gantry-conveyor".into(), sim_components::load_config(exct, &conveyor.unwrap()).unwrap(), exct));
-    // The arms of five and seven joints: the URDF arm's drives on other joints and poses.
+    // The arms of five and seven joints: the URDF arm's drives on other joints and poses, and two real arms' own.
     let arm = &machine_joint_kit::URDF_ARM;
-    for (name, text) in
-        [("arm5-tool", machine_joint_kit::ARM5_TOOL_CONFIG), ("arm7-tool", machine_joint_kit::ARM7_TOOL_CONFIG)]
-    {
+    for (name, text) in [
+        ("arm5-tool", machine_joint_kit::ARM5_TOOL_CONFIG),
+        ("arm7-tool", machine_joint_kit::ARM7_TOOL_CONFIG),
+        ("franka-fr3", machine_joint_kit::FR3_CONFIG),
+        ("kuka-iiwa14", machine_joint_kit::IIWA14_CONFIG),
+    ] {
         configs.push((name.into(), sim_components::load_config(arm, text).unwrap(), arm));
     }
     configs
@@ -1653,6 +1658,8 @@ mod across_the_bounds {
         t_gantry_conveyor: "t-gantry-conveyor",
         arm5_tool: "arm5-tool",
         arm7_tool: "arm7-tool",
+        franka_fr3: "franka-fr3",
+        kuka_iiwa14: "kuka-iiwa14",
     );
 }
 
@@ -2081,4 +2088,54 @@ fn the_steady_friction_leaves_the_rigid_model_no_acceleration() {
             }
         }
     }
+}
+
+/// Every machine with a gearbox takes a transmission error, and starts at rest with it. By hand: with sum A sin(n s + p) the
+/// rotor stands where s + e(s) is the output's place, so its angle moves by up to i A, and nothing else does: the axes hold their
+/// start pose as they do without it. A start that left the error out would drop them by up to A = 5e-4 rad (the delta D4's tool
+/// did, by 4e-4), or that times the lever of a rack, screw or belt; allowed are 1e-6.
+#[test]
+fn every_gearbox_takes_a_transmission_error_and_starts_at_rest_with_it() {
+    let mut seen = 0;
+    for entry in MACHINES {
+        // The winder's gears are rigid ratios; the planar motor's rigid mover has none.
+        if entry.config().get("effects.transmission_error").is_err() || entry.id == "planar-motor" {
+            continue;
+        }
+        let run = |amplitude: f64| {
+            let mut cfg = entry.config();
+            for edit in [
+                "effects.transmission_error = true".to_string(),
+                "gearbox.transmission_error_orders = [3.0]".into(),
+                format!("gearbox.transmission_error_amplitudes_rad = [{amplitude:?}]"),
+                "gearbox.transmission_error_phases_deg = [50.0]".into(),
+            ] {
+                sim_components::set_config_text(entry, &mut cfg, &edit).unwrap();
+            }
+            // Shipped with rigid gears, on which the effect does nothing.
+            if entry.id == "overhead-crane" {
+                cfg.set("effects.joint_elasticity", true.into()).unwrap();
+            }
+            let mut sim = Sim::new(entry, &cfg).unwrap_or_else(|e| panic!("{}: {e:?}", entry.id));
+            let motors = |sim: &Sim| {
+                let (mut a, mut v) = (vec![0.0; sim.machine.motors().len()], vec![0.0; sim.machine.motors().len()]);
+                sim.machine.motor_state(&sim.state, &mut a, &mut v);
+                a
+            };
+            let axes = |sim: &Sim| {
+                let (mut a, mut v) = (vec![0.0; sim.machine.axes().len()], vec![0.0; sim.machine.axes().len()]);
+                sim.machine.axis_state(&sim.state, &mut a, &mut v);
+                a
+            };
+            let (rotor, from) = (motors(&sim), axes(&sim));
+            sim.run(0.1, |_| {});
+            (rotor, axes(&sim).iter().zip(&from).map(|(a, b)| a - b).collect::<Vec<_>>())
+        };
+        let (on, off) = (run(5e-4), run(0.0));
+        let turned = on.0.iter().zip(&off.0).filter(|(a, b)| (*a - *b).abs() > 1e-5).count();
+        assert!(turned > 0, "{}: {on:?} {off:?}", entry.id);
+        assert!(on.1.iter().zip(&off.1).all(|(a, b)| (a - b).abs() < 1e-6), "{}: {on:?} {off:?}", entry.id);
+        seen += 1;
+    }
+    assert!(seen >= 30, "{seen}");
 }

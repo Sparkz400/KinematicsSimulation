@@ -39,6 +39,8 @@ ARMS = [
     ("seven-axis", ""),
     ("palletiser", "palletiser.toml"),
     ("arm-on-track", ""),
+    ("franka-fr3", ""),
+    ("kuka-iiwa14", ""),
 ]
 
 # Keep the fixed flange frame as a body of its own (MuJoCo fuses fixed links by default), every inertia as written.

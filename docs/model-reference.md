@@ -258,6 +258,20 @@ F_c is the Coulomb level of `[slide]` with the nut's preload drag (screw) or the
 
 Assumptions and shortcuts: Dahl's law closes no small loop, so a carriage that rings on its screw while a load pulls it moves on a little with each swing until the ringing has died (12 µm on the screw axis inclined by 5° with its drive disabled, `a_presliding_slide_holds_its_load_without_creeping`); no damping of the bristles (LuGre's σ₁), no dwell-time growth of the breakaway; the level is evaluated at the speed within the step; the motor shaft's own friction stays smoothed. A reload (`Sim::reconfigure`) starts the state again from 0.
 
+## Slide: friction of the lubricant's film
+
+Source: `ShaftFriction::viscous_at` in [`mech.rs`](../crates/sim-components/src/mech.rs); read by `RotaryJoint::linear_from_config` in [`joint.rs`](../crates/sim-components/src/joint.rs).
+
+Rolling elements running in oil or grease drag with (ν n)^(2/3) (Palmgren's speed-dependent moment; SKF's present model has the power 0.6), so the curve of a guide, a nut or a bearing flattens where a viscous friction keeps rising. With `effects.film_friction` the slides of the joint kit follow it:
+
+```text
+F_v(v) = c v_f (|v| / v_f)^(2/3) sign(v)
+```
+
+c is `slide.friction_viscous_n_s_m`, v_f `slide.friction_film_speed_m_s`: at v_f both laws give the same force, below it the film drags more, above it less. Off, F_v = c v as before, to the bit.
+
+Assumptions: the exponent is the fully flooded one; a grease that starves at high speed drags less, and a warm one too (no temperature acts on the slides' friction). Read off a maker's curves as a check of the exponent: the no-load torque of Harmonic Drive's component sets between 500 and 3500 r/min goes with the speed to the power 0.67 to 0.70 at −10 °C, 0.50 to 0.60 at 20 °C and 0.39 to 0.51 at 40 °C (`catalog/tools/harmonicdrive_no_load_readings.csv`). On the measured ball screw the law is no clear gain (docs/validation.md, "Against measured data"), so its config leaves it off.
+
 ## Tooth meshing
 
 Source: `ToothMesh` in [`mech.rs`](../crates/sim-components/src/mech.rs).
@@ -388,6 +402,15 @@ a              = |s − q_b|                    clamped to [L/1000, L]
 ```
 
 with A the root section, E = 2.06e11 Pa, q the joint's travel and q_b `screw.fixed_bearing_at_m`, the travel at which the fixed bearing stands. Without `effects.screw_stiffness_with_position` (off where absent; on in the shipped configs with a screw and the machine files, off in the measured screw's dataset, whose fit was made with the far end's) the gearbox gets K_screw at the softest place for the whole stroke (`BallScrew::softest_position`: a = L, or L/2 fixed-fixed). With it the gearbox is still built there, and with the nut at s its springs K1, K2, K3 are each in series with dc = c_shaft(a) − c_shaft(softest), and the band's series spring is c + dc (`Gearbox::at`; the flanks' own k_f stays).
+
+**The transmission error** (`effects.transmission_error`, off; `mech::TransmissionError`). Pitch errors, eccentric gears and the meshing of the teeth put the unloaded output off the rotor's angle over the ratio, by the same amount each time the gears stand in the same place:
+
+```text
+φ_out = s + e(s)        s = θ / i
+e(s)  = Σ A_k sin(n_k s + p_k)
+```
+
+with n_k `gearbox.transmission_error_orders` (per turn of the output), A_k `transmission_error_amplitudes_rad` and p_k `transmission_error_phases_deg`; Σ n_k A_k has to stay below 1, or the output would turn back. The gearbox's spring, play and hysteresis act on φ_out less the joint, and the flanks' torque T comes back on the rotor as T (1 + e′(s)) / i: the ratio of the moment, so that T φ̇_out at the output is the rotor's power and the error does no work of its own. A rack, screw or drum behind the gearbox takes the error along as a travel, A_k r over n_k / r. The error is a function of the place alone. Measured on a rack drive, the slow run between the flanks predicts the runs at 0.3 m/s to 1.3 µm RMS; on a cycloidal gearbox size and phase keep over direction, speed and temperature, but not under load ([against measured data](validation.md#against-measured-data)), which the model leaves out.
 
 **The hysteresis along the stroke.** The hysteresis (`gearbox.hysteresis_rad`, its Dahl stiffness `gearbox.hysteresis_stiffness_factor` times K1) is a friction across the gear's own flanks, so it acts on the gear's own twist, which the spring's force tells (F / K_g), not on the twist x through gear and screw, which grows with the shaft at the same force. `Converter::apply_back` reduces it to x at the softest place: a friction T_h K1 l / K_g at the joint, a loop 2 T_h / K1 wide in x, σ′ = series(K1 + σ) − K1. With the nut at s its state lives on y = r x, r = K1(s) / K1 (K1 x at the softest place and K1(s) x are the same force), with the softest place's T_h and σ; in x that is r T_h, r² σ and the anchor (y₀ / r, r z₀) (`Gearbox::at`, `commit`). The anchor's twist stays y₀ with r beside it (`Gearbox::twist_scale`): the branch compares x r with y₀, the product `commit` stored, so that at the anchor it is not rounding's, and there it goes by the gear's own twist's rate y′ / r = x′ + x (r′ / r) s′, which a nut travelling at a standing twist turns alone. The friction follows K1 as the build has it, the loop keeps its width in x, and a load carried along the stroke leaves the state where it was: on the twist x with the far end's values a constant force wound it up, the twist changing by F dc (1 − e^{-2} = 0.865 of the friction at the far end slid back to 0.131 at a place 4/3 as stiff, against the 1.153 it holds there now). The reversal stiffness r² σ′ is the softest place's series value, elsewhere off from series(K1 + σ) − K1(s) by second order in σ / K1 (both the gear's own estimate: no maker publishes the loop's shape at a reversal). The store z² / (2σ′) is the softest place's in y; the place moves y by x r′(s) against the friction z / r, work the rotor does: the rotor feels z x r′ / r per unit of s (r′ / r = −K1(s) c′(s)) and `loss_power` books the store's change along y as stored (`Gearbox::hysteresis_place`), so what is lost is z (z / T_h) y′ / r and nothing less than 0. No shipped config has a hysteresis behind a screw whose stiffness follows the nut (`effects.gearbox_lost_motion` off or `hysteresis_rad` 0 there), so no shipped figure moves.
 

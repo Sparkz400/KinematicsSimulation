@@ -1560,6 +1560,9 @@ pub struct Drive {
     pub torque: f64,
     /// Winding current and the voltage the current controller applies.
     pub current: f64,
+    /// What the drive's current sensors had beyond `current` at the last cycle of the current loop: their noise and their faults.
+    #[serde(default)]
+    pub current_error: f64,
     pub voltage: f64,
     /// Electrical power into the winding, the mean u i over the last base step; negative while the motor feeds back.
     pub power: f64,
@@ -2032,6 +2035,7 @@ impl Drive {
         let measured = self.current
             + if p.current_noise > 0.0 { p.current_noise * self.noise.next() } else { 0.0 }
             + self.q_sensor_error(p, self.current);
+        self.current_error = measured - self.current;
         let mut setpoint = p.current_for(self.torque_command);
         let max_voltage = self.max_voltage(p);
         // The d axis first, the q axis gets what it leaves of the voltage circle. The d axis's steady voltage is

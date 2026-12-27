@@ -162,6 +162,9 @@ gearbox_drag = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -348,6 +351,11 @@ inertia_at_input_kgm2 = 4.23e-5 # [catalogue] NRB080-04-5
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
 efficiency_torque_nm = 110.0 # [catalogue] NRB080-04-5's rated torque
 hysteresis_rad = 1.454e-4 # [estimate] half an arcmin, as the band below
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_lost_motion [estimate]: the band beyond the backlash over which the flanks' stiffness rises from
 # 0 to stiffness_nm_rad, and the hysteresis loop's width at zero torque (twice the flanks' friction torque over the
 # stiffness). The gearbox makers publish neither for this series: half an arcmin each.

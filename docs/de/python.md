@@ -111,6 +111,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # jeder Katalogmotor auf
 | `modes(cfg, axis_index=0, points=21)` | die Eigenformen über den Hub einer Achse: `position`, `mode<i>_hz`, `mode<i>_damping` (NaN, wo eine Stelle keine hat) und `mode<i>_small_hz`, wo die Eigenformen der Maschine bei kleiner Amplitude andere sind (die Hysteresesteifigkeit K1 + sigma eines Getriebes, das Delta mit 3 Achsen) | `sim-cli modes` |
 | `sensitivity(cfg, delta=0.2, groups=None)` | jeder Parameter an seinem unteren und oberen Wert, stärkster zuerst: `parameter`, `value`, `low`, `high`, die relativen Änderungen von Spitzen- und Effektivmoment und Zykluszeit, die kleinste Riemenspannung | `sim-cli sensitivity [--group G]` |
 | `global_sensitivity(cfg, method="morris", samples=None, seed=1, groups=None, results=None)` | alle Werte aus `[bounds]` zugleich, je Ergebnis nach Einfluss geordnet: `result`, `rank`, `parameter` und `mu_star`, `mu`, `sigma` (Morris) oder `first`, `first_low`, `first_high`, `total`, `total_low`, `total_high` (Sobol) | `sim-cli sensitivity --method morris\|sobol` |
+| `posterior(cfg, trace_file=, parameters=, map_file=None, walkers=None, steps=200, seed=1, predict=0)` | was eine Aufzeichnung über unsichere Werte sagt, als Wahrscheinlichkeiten; `parameters` gibt jedem Pfad seinen unteren und oberen Wert: `rows` (`parameter`, `config`, `low_5`, `median`, `high_95`, `learned`), `draws`, `effective`, `accepted` und mit `predict` `results` (`result`, `low_5`, `median`, `high_95`, `holds`) | `sim-cli posterior` |
 | `replay(cfg, trace_file=, map_file=None)` | die Sollwerte eines Traces durch den Simulator: je Motor Moment und Schleppfehler auseinander (Effektivwert, Spitze) und `overlay`, gemessen und simuliert nebeneinander | `sim-cli replay [--out DATEI]` |
 | `compare(cfg, effect=, signals=None)` | der Zyklus mit `effects.<effect>` an und aus: `time`, `<id>.on`, `<id>.off` und `differences` (`signal`, `unit`, `peak_difference`, `rms_difference`) | `sim-cli compare [--differences DATEI]` |
 | `report(cfg, path, bands=False, lang="en", numerics=False)` | der Auslegungsbericht als PDF (ein Pfad auf .pdf) oder HTML (.html, .htm); gibt zurück, ob jede Prüfung bestand | `sim-cli report` |
@@ -168,6 +169,20 @@ Schwere 0 hebt ihn auf; die eigenen Fehler der Konfiguration bleiben, wie sie si
 fügt dagegen der Liste der Sitzung hinzu, wie `--fault`: Seine Fehler wirken zusammen, eine Wiederholung verstärkt also,
 und Schwere 0 hebt nichts auf (`clear_faults` schon).
 
+### Datensätze von Fehlern
+
+`ks.fault_dataset(cfg, "ordner", draws=10, severities=[0.5, 1.0])` schreibt beschriftete Aufnahmen, um eine Fehlererkennung zu
+trainieren und zu prüfen, dasselbe wie `sim-cli faults MASCHINE --dataset ORDNER` (die Dateien und worauf zu achten ist, stehen im
+[Benutzerhandbuch](benutzerhandbuch.md#fehler-und-verschleiß-einspeisen)). Es fährt jeden Fehler aus `cfg["fault"]`, ohne einen jeden, den die
+Konfiguration annimmt, auf `draws` Maschinen, die aus den `[bounds]` der Konfiguration gezogen sind. Zurück kommt, wie viele Aufnahmen
+es sind (`runs`), wie viele eine gezogene Maschine nicht annahm (`refused`), wie viele den Fehler in keinem Messwert zeigen (`unseen`)
+und wie viele Fehlerarten die Konfiguration nicht annimmt (`left_out`).
+
+`crates/sim-py/examples/fault_detection.py` lehrt einen Nächster-Nachbar-Klassifikator, allein mit NumPy, an zwei Dritteln der Maschinen
+und prüft ihn an den übrigen: Bei sechs Fehlern und gesunden Maschinen benennt er 79 % von 28 Aufnahmen der Einzelachse richtig, Raten
+träfe 14 %. Die starken findet er immer; einen falschen Stromsensor und eine wärmere Wicklung hält er in der Hälfte der Fälle für eine
+gesunde Maschine, denn sie ändern die Messwerte weniger, als sich eine Maschine von der nächsten unterscheidet.
+
 ## Eigenen Regler prüfen
 
 `ks.Sim(cfg)` ist eine Simulation, die man selbst weiterschaltet, sodass ein in Python geschriebener Regler den Kreis
@@ -214,6 +229,47 @@ zwei Momenten (2,311e-4 kg m^2 an der Riemenachse; von Hand 6,208 kg mit dem Rie
 Getriebes sind in den beiden Läufen verschieden, und der Riemen dehnt sich), legt einen PD auf den Motorwinkel für 20 Hz aus, rechnet ihn mit 1 kHz auf der Fahrt, die die eingebaute
 Kaskade fährt, und gibt Last und nicht bestandene Prüfungen beider Läufe aus. Der PD braucht etwa das Effektivmoment der
 Kaskade (0,263 gegen 0,265 N m) und bleibt ohne Integrator 0,007 rad vor dem Ziel an der Führungsreibung stehen.
+
+`sim.readings()` gibt mit denselben Namen, was die Antriebe messen: den Winkel des Gebers mit Rauschen, Strichen und Fehlern, die
+gefilterte Drehzahl, den Strom der Stromsensoren. `sim.signals()` hat die wahren Werte, die ein Regler an der echten Maschine nicht hat.
+`sim.axes` und `sim.motors` nennen die Bereiche der Achsen und das höchste Moment und die höchste Drehzahl der Motoren, `sim.enabled`
+sagt, ob ein Antrieb ausgelöst hat. `cfg.drawn(seed)` ist eine andere Maschine derselben Art: jeder Wert aus `[bounds]` zufällig
+zwischen seinen Grenzen gezogen.
+
+## Einen Regler lernen lassen
+
+Mit dem Extra `gym` (`pip install "kinematics-sim[gym]"`) ist jede Maschine eine Umgebung für
+[Gymnasium](https://gymnasium.farama.org), die Schnittstelle der gängigen Bibliotheken für bestärkendes Lernen:
+
+```python
+import gymnasium
+import kinematics_sim.gym
+
+env = gymnasium.make("kinematics_sim/Motion-v0", config="single-axis")   # oder eine ks.Config
+obs, info = env.reset(seed=1)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+```
+
+Eine Episode ist eine Fahrt, geplant mit den Grenzen der Konfiguration, von der Startlage zu einem zufälligen Ziel innerhalb von `reach`
+(0,2: ein Fünftel des Bereichs jeder Achse nach beiden Seiten); `reset(options={"target": [...]})` gibt eines vor. Der gelernte Regler
+bewegt die Motoren über ihre Antriebe:
+
+| | je Motor |
+| --- | --- |
+| Aktion, −1 bis 1 | der Anteil am höchsten Moment (`action="torque"`) oder an der höchsten Drehzahl (`"velocity"`), gehalten für einen `cycle` (Vorgabe: der der Konfiguration) |
+| Beobachtung | der Winkel bis zum Sollwert, in Einheiten dessen, was der Motor in 10 ms bei höchster Drehzahl dreht; seine Drehzahl; die Drehzahl des Sollwerts jetzt und einen Schritt weiter; die letzte Aktion |
+| Belohnung je Schritt | das Mittel von exp(−(Winkel bis zum Sollwert)²) weniger `effort` (0,05) mal das mittlere Quadrat der Aktion: höchstens 1 |
+| Endet vorzeitig | wo ein Antrieb auslöst oder ein Motor mehr als `lost` (20) Einheiten daneben liegt |
+
+Was es von einem Spielzeug unterscheidet: Winkel und Drehzahl sind die Messwerte der Antriebe, nicht die Wahrheit; das Moment geht durch
+Grenze, Stromregler, Wicklung und Zwischenkreis des Antriebs; und mit `vary=True` (der Vorgabe) läuft jede Episode auf einer anderen
+Maschine aus `[bounds]`, geplant mit der nominalen, sodass der Regler mit dem zu leben lernt, was an der echten Maschine nicht bekannt
+ist. Ein Seed gibt dieselbe Episode wieder. Das Modell beweist nicht, dass ein gelernter Regler sicher ist: an der echten Maschine mit kleinem
+Moment und kleiner Drehzahl beginnen, mit ihrer eigenen Überwachung eingeschaltet.
+
+`crates/sim-py/examples/learn_motion.py` lernt die Momentenregelung einer Maschine allein mit NumPy (die Kreuzentropie-Methode auf einem
+linearen Regler). An der Einzelachse kommt es in fünf Runden von einer Belohnung von 0,40 (Stillstand) auf 0,99 und mehr, auf Maschinen
+und mit Zielen, die es nicht gesehen hat.
 
 ## Parameterstudien
 
@@ -284,7 +340,7 @@ Auslegung.
 Was die Kommandozeile neben ihrer Tabelle auf den Fehlerkanal schreibt (der Abstand einer geplanten Bahn zu Hindernissen,
 der thermische Start des gemessenen Durchlaufs, die Picks des Förderbands, Zeit und Zahl der Suche, die Abweichung einer
 geplanten Bahn), hat keinen Platz in den Ergebnissen. Die Tabellen `--breakdown` und `--budget` von `analyze`, das TOML des
-neuen Zyklus von `optimise` und `--robust` von `search` haben kein Argument. `path=` nimmt den Text; `path_file=` sagt, wie die
+neuen Zyklus von `optimise` und `--robust` von `search` haben kein Argument. `sim-cli component` und `sim-cli milling` haben keine Funktion: Sie lesen eine Studiendatei. `path=` nimmt den Text; `path_file=` sagt, wie die
 Datei heißt, und daran wird ein G-Code-, KRL-, RAPID- oder Roboter-CSV-Programm von einer Bahndatei unterschieden. `fmu`
 braucht die genannten sim-fmi-Binärdateien. Fehlermeldungen gibt es nur auf Englisch; die Texte in Ergebnissen kommen in der
 Sprache von `lang`.

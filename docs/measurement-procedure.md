@@ -54,7 +54,9 @@ difference has to be smaller than before, on a recording nothing was fitted to a
 ## Contributing a measured machine, step by step
 
 Measured data is the only way to show that the simulator matches a real machine, and every dataset that comes in
-adds a row to [datasets/RESULTS.md](../datasets/RESULTS.md). What a dataset needs, in order:
+adds a row to [datasets/RESULTS.md](../datasets/RESULTS.md). A gearbox alone on a bench is welcome too, its friction and
+temperature without a load or its transmission error: it needs no machine, only the columns in
+[datasets/README.md](../datasets/README.md), and steps 2 to 5 do not apply. What the dataset of a machine needs, in order:
 
 1. **Pick the machine.** One the simulator has (`sim-cli list`): a belt or screw axis, a gantry, a delta, a SCARA, an
    arm. The axis has to be able to move freely over part of its travel with the safety functions on (section 1).
