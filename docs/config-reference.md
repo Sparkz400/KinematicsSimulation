@@ -175,7 +175,7 @@ One switch per effect. "Default" is the value in T, E and S; where they differ i
 | `encoder_resolution` | T E S | on | The position is measured in whole encoder counts; speed is the difference of positions |
 | `velocity_filter` | T E S | on | First-order low-pass on the measured speed |
 | `torque_filter` | T E S | on | First-order low-pass on the torque setpoint |
-| `notch_filter` | T E S | off; on in the flying saw (360 Hz, 250 Hz wide) | A notch on the torque setpoint. In `machine-crank-cam` each machine's own: the first key of its file, which follows `config/common.toml`'s `[effects]` table |
+| `notch_filter` | T E S | off; on in the flying saw (300 Hz, 250 Hz wide) | A notch on the torque setpoint. In `machine-crank-cam` each machine's own: the first key of its file, which follows `config/common.toml`'s `[effects]` table |
 | `torque_limit` | T E S | on | The torque setpoint is limited to the peak torque and the torque-speed curve |
 | `drive_current_limit` | T E S D | on | The drive gives no more than its maximum output current `ratings.drive_max_current_a`: the torque setpoint is held to the torque of that current where it is below the motor's limit, with the velocity loop's anti-windup, so a cycle that asks more lags behind (see the [model reference](model-reference.md#drive-current-limit)). Nothing is held without the rating. On in the shipped configs (the joint machines' `common.toml` and the machine files too); it changes nothing there, as every shipped drive gives more than its motor takes. Off, the drive's maximum current is only judged (`drive-peak-current`) |
 | `field_weakening` | T E S D | on; off in the hexapod, the tripod, the hexapod with rotary actuators, the cable robots, the crane and the machine files `dual-gantry`, `five-axis`, `five-axis-table`, `portal-c`, `scissor-lift`, `stepper-axis`, `stepper-servo-axis`, `induction-lift`; absent: off | The motor as a permanent-magnet synchronous motor in d-q axes (`motor.pole_pairs`, `d_inductance_h`): above base speed the drive sets a negative d current within the voltage and current circles, and the torque-speed curve follows from the model instead of fading between rated and no-load speed (see the [model reference](model-reference.md#field-weakening)). On in most shipped configs since 14 November 2026 (a 1FK2 by name brings a winding worked out of Siemens' short-circuit braking table; a 1FK7 or 1FT7 its data sheet's). Off, the curve fades linearly between rated and no-load speed, which on the shipped 1FK2205-4AF at 400 V leaves 1.6 N m at 500 rad/s where the d-q model gives 17.8 N m |
@@ -296,7 +296,7 @@ Festo gives the friction of the EXCT only as a graph of torque over speed, so al
 | `stall_current_a` | T E S D | A | Stall current I_0: the static torque is k_t I_0. With `effects.iron_loss` the copper loss at it brings the winding to its rated rise, and the S1 check `motor-s1` starts at k_t I_0. A motor by name sets it; the rated current where the motor is an estimate (no iron loss then) | catalogue (by name); estimate | `iron_loss`, analysis |
 | `s1_curve_speed_rad_s`, `s1_curve_torque_nm` | T E S D | rad/s, N m | Optional. The maker's printed S1 curve as points, the two arrays of the same length (at least two), speeds rising from 0 or above, torques not negative. The `motor-s1` verdict and the torque-speed chart read the torque linearly between them (the first below the first speed, the last beyond the last). Absent: the straight line from k_t I_0 to the rated point, as before | none | digitised from the maker's graph |
 | `magnet_temperature_coefficient_1_k` | T E S D | 1/K | The magnets' flux per kelvin, −0.0012 (NdFeB loses about 0.12 % of its remanence per kelvin) | estimate, bounds −0.0013 to −0.0009 | `magnet_temperature` |
-| `rated_current_a` | T E S | A | Rated current (RMS): the current at which the winding settles at the rated temperature rise. T S: rated torque over torque constant, 2.822 A. E: the catalogue's 3.75 A at 400 V. A motor by name sets the catalogue's own figure, which is up to 18 % above rated torque over the static torque constant | datasheet | `winding_heating`; `motor-thermal` always |
+| `rated_current_a` | T E S | A | Rated current (RMS): the current at which the winding settles at the rated temperature rise. T S: the catalogue's 1.19 A. E: the catalogue's 3.75 A at 400 V. A motor by name sets the catalogue's own figure, which is up to 18 % above rated torque over the static torque constant | datasheet | `winding_heating`; `motor-thermal` always |
 | `rated_temperature_rise_k` | T E S | K | Temperature rise the winding settles at with the rated current. Also the limit of `motor-thermal` | datasheet | `winding_heating`; the verdict always |
 | `start_temperature_rise_k` | T E S | K | Temperature rise at the start of a simulation | choice | `winding_heating` |
 | `max_current_a` | T E S | A | Maximum current. Where saturation is referred to, and with saturation on the limit of the current setpoint | datasheet | `torque_saturation` |
@@ -320,7 +320,7 @@ Between motor shaft and pulley. Stiffness, damping and backlash are given at the
 | --- | --- | --- | --- | --- | --- |
 | `ratio` | T E S | – | Motor revolutions per pulley revolution | datasheet | always |
 | `efficiency` | T E S | fraction | Efficiency at full load | datasheet | `gearbox_efficiency` |
-| `backlash_rad` | T E S | rad | Backlash at the output. 8.7e-4 rad is 3 arcmin | datasheet | `gearbox_backlash` |
+| `backlash_rad` | T E S | rad | Backlash at the output. T S: 2.04e-3 rad, the 7 arcmin of the NRB080-04-5 | datasheet | `gearbox_backlash` |
 | `stiffness_nm_rad` | T E S | N m/rad | Torsional stiffness | datasheet (estimate in E) | `belt_stretch` |
 | `tooth_skip_rad` | S | rad | Optional: the rotor angle by which the input jumps ahead of the flanks when the fault `gearbox`/`tooth_skip` strikes, one tooth of the input pinion (2π / 20 teeth); bounded 0.1 to 0.6 | estimate | `belt_stretch` |
 | `damping_nm_s_rad` | T E S | N m s/rad | Torsional damping | estimate | `belt_stretch` |
@@ -329,7 +329,7 @@ Between motor shaft and pulley. Stiffness, damping and backlash are given at the
 | `no_load_torque_nm` | T E S D | N m | No-load running torque at the input at `no_load_speed_rpm` and 20 °C. T S: 0.275 (the NRB080, one stage: Neugart's PLE080 class); D2 D3: 0.93 (WITTENSTEIN SP+ 100 MF two stages, i = 20, T012); D4: 0.2 (PLE080 two stages); the arm 0.5 and SCARA 0.2 (read off Harmonic Drive's chart, sizes 32 and 25 at 2000 r/min); 0 on a coupling | datasheet, bounds the maker's range or ±20 to 25 % | `gearbox_drag` |
 | `no_load_speed_rpm` | T E S D | r/min | Input speed at which `no_load_torque_nm` holds. 3000 (2000 for the strain wave gears) | catalogue convention | `gearbox_drag` |
 | `lost_motion_band_rad` | T E S D | rad | Twist beyond the backlash over which the flanks' stiffness rises from 0 to `stiffness_nm_rad`. 1.454e-4 (half an arcmin) for the planetary gearboxes, 0 for strain wave gears and couplings | estimate, bounds 0 to 1 arcmin | `gearbox_lost_motion` |
-| `hysteresis_rad` | T E S D | rad | Width of the hysteresis loop at zero torque, 2 T_h / K1. 2.909e-4 (1 arcmin) for the strain wave gears (Harmonic Drive's hysteresis loss); 1.454e-4 for the belt machines' planetary gearboxes and the SP+ 100 of D2 and D3 (half an arcmin; WITTENSTEIN publishes none) | datasheet (strain wave), estimate, bounds 0 to 1 arcmin | `gearbox_lost_motion` |
+| `hysteresis_rad` | T E S D | rad | Width of the hysteresis loop at zero torque, 2 T_h / K1. 2.9e-4 (1 arcmin) for the strain wave gears, 5.8e-4 at ratio 50 (Harmonic Drive's hysteresis loss); 1.454e-4 for the belt machines' planetary gearboxes and the SP+ 100 of D2 and D3 (half an arcmin; WITTENSTEIN publishes none) | datasheet (strain wave), estimate, bounds 0 to 1 arcmin | `gearbox_lost_motion` |
 | `hysteresis_stiffness_factor` | T E S D | – | Optional. Dahl's stiffness at a reversal of the hysteresis loop (how fast the friction torque builds up when the twist turns round) over `stiffness_nm_rad`. Absent: 1 (no maker publishes the loop's shape at a reversal; a measured loop sets it) | optional, default 1 | `gearbox_lost_motion` |
 | `mesh_stiffness_factor` | T E S D | – | Optional. The mesh friction's presliding stiffness (the bristle against the housing) over `stiffness_nm_rad`. Absent: 1 (K1; no maker publishes a gear's presliding) | optional, default 1 | `gearbox_mesh_friction` |
 | `stiffness_t1_nm`, `stiffness_t2_nm` | T E S D | N m | The knees T1 and T2 of the three-segment stiffness. Harmonic Drive's Table 43, ratio 80 and up: 29 and 108 (size 32), 14 and 48 (size 25). A planetary gearbox: both at its rated torque | datasheet | `gearbox_stiffness_curve` |
@@ -590,9 +590,9 @@ against `ratings.required_life_h`, signal `strain_wave.<id>.damage_rate`. Read b
 
 | Key | Unit | Meaning | Default |
 | --- | --- | --- | --- |
-| `rated_torque_nm` | N m | Tr, the rated output torque at the rated input speed | six-axis arm (`arm.toml`, `arm-tool.toml`, `arm5-tool.toml`, `arm7-tool.toml`, the arm on a track) and table 137 (size 32; bounds 120 to 150), the arm's `[strain_wave.4]` to `[strain_wave.6]` 40; SCARA 67 (bounds 60 to 75), its `[strain_wave.4]` 7.8; palletiser 600 (bounds 500 to 700), its `[strain_wave.4]` 67 |
+| `rated_torque_nm` | N m | Tr, the rated output torque at the rated input speed | six-axis arm (`arm.toml`, `arm-tool.toml`, `arm5-tool.toml`, `arm7-tool.toml`, the arm on a track) and table 137 (size 32), the arm's `[strain_wave.4]` to `[strain_wave.6]` 34; SCARA 67, its `[strain_wave.2]` 63 and `[strain_wave.4]` 5.4; palletiser 688, its `[strain_wave.4]` 51, catalogue |
 | `rated_input_speed_rpm` | r/min | nr, 2000 in the catalogues | 2000 |
-| `rated_life_h` | h | Ln: 7000 h for CSF, 10000 h for CSG and SHG; a Harmonic Drive gearbox by name sets it, and `rated_torque_nm`, from the catalogue | 10000 |
+| `rated_life_h` | h | Ln: 7000 h for CSF, 10000 h for CSG and SHG; a Harmonic Drive gearbox by name sets it, and `rated_torque_nm`, from the catalogue | arms, SCARAs and table 7000 (CSF), palletiser 10000 (CSG) |
 
 ### `[worm]`
 
@@ -772,7 +772,7 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `current_delay_cycles` | T E S | cycles | Current-loop cycles between computing the voltage and it acting. Whole number, 0 to 1000 | choice | `drive_delay` |
 | `velocity_delay_cycles` | T E S | cycles | Velocity-loop cycles between computing the torque setpoint and it acting | choice | `drive_delay` |
 | `kv_1_s` | T E S | 1/s | Position gain Kv | choice | always |
-| `velocity_kp_nm_s_rad` | T E S | N m s/rad | Velocity loop gain Kp. 0.029 in T, 0.05 in S (tuned with `sim-cli margins --bands` for at least 35° phase and 6 dB gain margin in every bounds run, with friction as configured and off; with friction off T keeps 41.0° and 17.4 dB, S 45.7° and 12.5 dB), 0.45 in E (tuned the same way: at least 45.3° and 9.63 dB, with friction off 39.8° and 8.93 dB). Stated for the rotor, gearbox and masses the config has as numbers; a part by name retunes it from there (see [`[parts]`](#parts)) | choice | always |
+| `velocity_kp_nm_s_rad` | T E S | N m s/rad | Velocity loop gain Kp. 0.029 in T, 0.05 in S (tuned with `sim-cli margins --bands` for at least 35° phase and 6 dB gain margin in every bounds run, with friction as configured and off; with friction off T keeps 41.0° and 17.2 dB, S 44.7° and 12.5 dB), 0.45 in E (tuned the same way: at least 44.0° and 10.3 dB, with friction off 38.4° and 9.6 dB). Stated for the rotor, gearbox and masses the config has as numbers; a part by name retunes it from there (see [`[parts]`](#parts)) | choice | always |
 | `velocity_tn_s` | T E S | s | Velocity loop integral time Tn | choice | always |
 | `velocity_feedforward_factor` | T E S | factor | Weight of the velocity feedforward | choice | `velocity_feedforward` |
 | `torque_feedforward_factor` | T E S | factor | Weight of the torque feedforward | choice | `torque_feedforward` |
@@ -783,7 +783,7 @@ One drive per motor, all with the same settings. The parameter numbers of a SINA
 | `load_encoder_step` | T E S D | m, rad | The step of the load-side scales, in each tool axis's unit; 0 is an ideal scale. 1e-6 in the shipped configs | datasheet | `load_encoder` |
 | `current_kp_v_a` | T E S | V/A | Current controller gain. Kp = L / T gives the current loop the time constant T | derived | always |
 | `current_tn_s` | T E S | s | Current controller integral time. Tn = L / R | derived | always |
-| `bus_voltage_v` | T E S | V | The DC link voltage: the level the rectifier holds the DC link at. The winding gets sqrt(3/2) times it at most, because the model's one winding carries the RMS phase current and its voltage times that current is the power of all three phases. T S: 155.13 V, which is 190 V at the winding. E: 540 V, 661 V at the winding. A motor by name sets 540 V or 325 V | datasheet | `voltage_limit`, `dc_link` |
+| `bus_voltage_v` | T E S | V | The DC link voltage: the level the rectifier holds the DC link at. The winding gets sqrt(3/2) times it at most, because the model's one winding carries the RMS phase current and its voltage times that current is the power of all three phases. T S E: 540 V, 661 V at the winding. A motor by name sets 540 V or 325 V | datasheet | `voltage_limit`, `dc_link` |
 | `overmodulation` | T E S D | – | Bool: the winding's voltage limit is the fundamental of the six-step (square) wave: 2√3/π = 1.103 times the space-vector limit of a three-phase bridge (servo, induction motor), 4/π times the sinusoidal limit of a stepper's H-bridges. The model then carries the fundamental only, without the harmonics' current ripple and loss; the linear fade (field weakening off) moves its speeds to the higher voltage. false in the shipped configs; absent: false | choice | `voltage_limit` |
 | `peak_torque_nm` | T E S | N m | Highest torque of motor and drive. E: the 12.5 N m the EXCT-30 allows at the pulley; the motor could give 18 N m | datasheet | `torque_limit`; analysis always |
 | `rated_torque_nm` | T E S | N m | What the motor can give continuously. The analysis reports the RMS torque over it (`thermal_utilisation`); the winding's heating rests on `motor.rated_current_a` | datasheet | analysis |
@@ -1234,7 +1234,7 @@ The D3's config ([`machine-delta-d3/default.toml`](../crates/machine-delta-d3/de
 | --- | --- | --- | --- | --- |
 | `max_condition_number` | – | The highest condition number of the Jacobian the cycle may reach | `singularity` | 5, estimate (a design rule; the working range has up to 3.6) |
 
-D's values of the shared tables: motor 1FK2105-4AF at 400 V (catalogue: rotor 2.6 kg cm² with its brake, 1.07527 N m/A, 15 N m peak, 4.6 N m rated at 3000 r/min, 18 A and 4.35 A, 37 min; winding R and L estimates), gearbox Siemens NRB080-05-20 (catalogue: ratio 20, 96 %, 35752.6 N m/rad, 9 arcmin backlash, 0.406 kg cm² at the input), converter 6SL3210-5HE11-5UF0 (5 A, 19 A), DC link capacitance and chopper threshold estimates as the EXCT-30's, the converter's internal braking resistor (100 W, 5.7 kW) and trip level (820 V) from `braking_s210.csv`, `settling_tolerance_m` 0.5 mm (an estimate of the positioning accuracy of the class, Festo EXPT ±0.5 mm; the gearboxes' sag under the platform's weight puts the tool 0.64 mm off at pick and place at rest and 0.68 mm in the dwell, so the cycle fails `settling`: a sizing finding, the NRB080's backlash is too large for the class; 3 arcmin pass with 0.33 mm), `gearbox_reference_speed_rpm` 100 (estimate), `gearbox_gearing_wohler_exponent` 8.7 (estimate, bounds 6.6 to 10; arm 1's NRB080 runs up to 137 N m against its 120 N m rated, and its gearing life comes out at about 9000 h: it fails 20000 h, a finding about the estimate), the velocity loop 0.22 N m s/rad, 0.03 s with 0.1 ms filters (tuned with `sim-cli margins delta-d3 --bands`). Its cycle is the Adept cycle 25/305/25 mm with stops at the corners and 35 ms gripper dwells, one pass = one place and one pick; `profile.min_clearance_m` is its 25 mm lift, `start.pose` above the place position (near the edge of the range one arm carries little of the weight and its velocity loop cannot be measured), `mass.forearm_elbow_share` bounded 0.5 to 0.667. The suite's loss-free configs (`suite_configs`) set `workspace.top_z_m` to −0.85, see the [model reference](model-reference.md#delta-picker-d3).
+D's values of the shared tables: motor 1FK2105-4AF at 400 V (catalogue: rotor 2.6 kg cm² with its brake, 1.07527 N m/A, 15 N m peak, 4.6 N m rated at 3000 r/min, 18 A and 4.35 A, 37 min; winding R and L derived from the catalogue), gearbox WITTENSTEIN SP+ 100 MF, two stages (catalogue: ratio 20, 94 %, 106570 N m/rad, 0.70 kg cm² at the input; backlash 2.25 arcmin, estimate, bounds 1.5 to 3), converter 6SL3210-5HE11-5UF0 (5 A, 19 A), DC link capacitance and chopper threshold estimates as the EXCT-30's, the converter's internal braking resistor (100 W, 5.7 kW) and trip level (820 V) from `braking_s210.csv`, `settling_tolerance_m` 0.5 mm (an estimate of the positioning accuracy of the class, Festo EXPT ±0.5 mm; the cycle settles at 0.17 mm; with the 9 arcmin of the NRB080-05-20 it had until 14 November 2026 it settles at 0.60 mm and fails), `gearbox_reference_speed_rpm` 59 (catalogue), `gearbox_gearing_wohler_exponent` 8.7 (estimate, bounds 6.6 to 10), the velocity loop 0.22 N m s/rad, 0.03 s with 0.1 ms filters (tuned with `sim-cli margins delta-d3 --bands`). Its cycle is the Adept cycle 25/305/25 mm with stops at the corners and 35 ms gripper dwells, one pass = one place and one pick; `profile.min_clearance_m` is its 25 mm lift, `start.pose` above the place position (near the edge of the range one arm carries little of the weight and its velocity loop cannot be measured), `mass.forearm_elbow_share` bounded 0.5 to 0.667. The suite's loss-free configs (`suite_configs`) set `workspace.top_z_m` to −0.85, see the [model reference](model-reference.md#delta-picker-d3).
 
 ## Delta picker D2
 
@@ -1251,7 +1251,7 @@ The D2's config ([`machine-delta-d2/default.toml`](../crates/machine-delta-d2/de
 | `mass.payload_kg` | kg | Payload | 5, catalogue (Codian D2-800-S020) |
 | `effects.forearm_inertia` | | Each forearm pair a rigid rod with its rotational inertia, exact for a slender rod in the plane; off (or not named), the lumped model (`mass.forearm_elbow_share`) | true |
 | `joint.min_angle_deg`, `max_angle_deg` | ° | The stops | −60, 85, estimates |
-| `gearbox.backlash_rad` | rad | Backlash of an arm's gearbox | 2.909e-4 (1 arcmin), estimate, bounded 0.5 to 2 arcmin: a reduced-backlash precision planetary. The NRB080-05-20, whose other values the config has (catalogue), has 9 arcmin, with which the cycle fails `settling` (0.85 mm against 0.5 mm) |
+| `gearbox.backlash_rad` | rad | Backlash of an arm's gearbox | 6.545e-4 (2.25 arcmin), estimate, bounded 1.5 to 3 arcmin: the SP+ 100 MF with reduced backlash, as the D3's. With the 9 arcmin of an NRB080-05-20 the cycle fails `settling` (0.65 mm against 0.5 mm) |
 
 The motor, drive, ratings, axis limits (3 m/s, 50 m/s², 2500 m/s³ along x and z) and loop gains are the D3's, the velocity gain but for 0.24 N m s/rad (the D3's: 0.22).
 
@@ -1286,7 +1286,7 @@ with none: switching an axis off needs the cycle's targets and `start.pose` chan
 | `[motor.3]`, `[motor.4]` | | The Z and C motors over `[motor]` | 1FK2103-2AH at 400 V (catalogue), resistance and inductance estimates as the D4's tool motor |
 | `[gearbox.3]` | | The Z motor's coupling: ratio 1, nothing warms | estimates |
 | `[gearbox.4]` | | The turn's gearbox | NRB060-03-8, ratio 8 (catalogue) |
-| `[drive.3]`, `[drive.4]` | | The Z and C drives over `[drive]` | 1.95 N m peak, 0.59 rated (catalogue); velocity gain 0.038 (Z, behind a speed filter of 0.6 ms of its own: behind the shared 0.1 ms the screw's axial mode rang at the peak torque), at least 36.5 degrees and 6.7 dB over every bound, 0.025 with 40 ms (C), at least 37.5 degrees and 6.5 dB; retuned on 25 December 2026 for the winding derived from the catalogue |
+| `[drive.3]`, `[drive.4]` | | The Z and C drives over `[drive]` | 1.95 N m peak, 0.59 rated (catalogue); velocity gain 0.032 (Z, behind a speed filter of 0.6 ms of its own: behind the shared 0.1 ms the screw's axial mode rang at the peak torque; C, 20 ms behind 1.2 ms), at least 40.6 degrees and 6.4 dB over every bound, friction on and off; retuned on 27 December 2026 for the catalogue's rotors with brakes |
 | `drive.velocity_kp_nm_s_rad`, `velocity_tn_s` | | The arms' velocity loop | 0.33, 80 ms: the D2's 0.25 and 30 ms leave arm 2 at 31° phase margin with the heavier plate |
 | `[ratings.3]`, `[ratings.4]` | | The S210 6SL3210-5HE10-4UF0's currents and braking resistor; the turn's gearbox | catalogue |
 
@@ -1351,11 +1351,11 @@ The linear delta's config ([`machine-delta-linear/default.toml`](../crates/machi
 
 The guide's moments (Mx, My, Mz) are not judged.
 
-L's values of the shared tables: motor 1FK2205-2AF at 400 V with brake (catalogue: rotor 4.0 kg cm², 1.241379 N m/A, 10.8 N m peak, 3.0 N m rated at 3000 r/min, 9.5 A and 2.5 A; R, L, thermal time constant and brake torque estimates; the High Dynamic 1FK2104-5AF, 0.65 kg cm², left the velocity loop ringing near 450 Hz against about 6 kg cm² of load), a coupling of ratio 1 (3000 N m/rad, estimate as the EXCT-30's), converter 6SL3210-5HE11-0UF0 (3 A, 10.9 A; its internal braking resistor 50 W, 3 kW, 820 V), belt EA 6e5 N and 300 N pretension (estimates as the EXCT-30's), `settling_tolerance_m` 0.5 mm (catalogue: EXPT positioning accuracy), `belt_max_tension_n` 1000, `pulley_max_torque_nm` 5 (catalogue, EGC-80) and `shaft_max_radial_load_n` 1500 (estimate), `ratings.max_condition_number` 5, the velocity loop 0.25 N m s/rad, 0.012 s with 0.2 ms filters (tuned with `sim-cli margins delta-linear --bands`). Its cycle is the D3's Adept cycle 25/305/25 mm at the top of the range; `start.pose` above the place position.
+L's values of the shared tables: motor 1FK2205-2AF at 400 V with brake (catalogue: rotor 4.0 kg cm², 1.241379 N m/A, 10.8 N m peak, 3.0 N m rated at 3000 r/min, 9.5 A and 2.5 A, 29 min, brake 8 N m; R and L derived from the catalogue; the High Dynamic 1FK2104-5AF, 0.65 kg cm², left the velocity loop ringing near 450 Hz against about 6 kg cm² of load), a coupling of ratio 1 (3000 N m/rad, estimate as the EXCT-30's), converter 6SL3210-5HE11-0UF0 (3 A, 10.9 A; its internal braking resistor 50 W, 3 kW, 820 V), belt EA 6e5 N and 300 N pretension (estimates as the EXCT-30's), `settling_tolerance_m` 0.5 mm (catalogue: EXPT positioning accuracy), `belt_max_tension_n` 1000, `pulley_max_torque_nm` 5 (catalogue, EGC-80) and `shaft_max_radial_load_n` 1500 (estimate), `ratings.max_condition_number` 5, the velocity loop 0.25 N m s/rad, 0.012 s with 0.2 ms filters (tuned with `sim-cli margins delta-linear --bands`). Its cycle is the D3's Adept cycle 25/305/25 mm at the top of the range; `start.pose` above the place position.
 
 ## Delta picker D4
 
-The D4's config ([`machine-delta-d4/default.toml`](../crates/machine-delta-d4/default.toml)) has the D3's tables and keys with the D3's values, but for the arms' `gearbox.backlash_rad` (8.727e-4, 3 arcmin, estimate, bounded 2 to 4 arcmin: a reduced-backlash precision planetary; the NRB080-05-20's 9 arcmin fail `settling`, 1.21 mm with the tool's 10). The tool pose, `start.pose` and the cycle's targets are (x, y, z, c), c in rad. These keys are its own:
+The D4's config ([`machine-delta-d4/default.toml`](../crates/machine-delta-d4/default.toml)) has the D3's tables and keys with the D3's values, but for the arms' `gearbox.backlash_rad` (8.727e-4, 3 arcmin, estimate, bounded 2 to 4 arcmin: a reduced-backlash precision planetary; the NRB080-05-20's 9 arcmin fail `settling`, 0.70 mm with the tool's 10). The tool pose, `start.pose` and the cycle's targets are (x, y, z, c), c in rad. These keys are its own:
 
 | Key | Unit | Meaning | Value, source |
 | --- | --- | --- | --- |
@@ -1365,17 +1365,17 @@ The D4's config ([`machine-delta-d4/default.toml`](../crates/machine-delta-d4/de
 | `effects.telescope_friction` | – | The telescope's sliding friction along the shaft, a force on the platform that the arms take | on |
 | `axis.c.min_angle_deg`, `max_angle_deg` | ° | The controller's range of the tool's turn (the machine has no stops) | −360, 360, choice |
 | `axis.c.max_velocity_rad_s`, `max_acceleration_rad_s2`, `max_jerk_rad_s3` | rad/s, rad/s², rad/s³ | The turn's limits | 30, 600, 30000, choice (ABB publishes none; 30 rad/s is the motor's 240 rad/s behind ratio 8) |
-| `motor.4.rotor_inertia_kgm2`, `torque_constant_nm_a`, `rated_current_a`, `thermal_time_constant_s`, `max_current_a`, `torque_constant_at_max_current_nm_a` | | The tool turn's motor over `[motor]` | 3.5e-5, 1.0672269, 1.19, 1980, 4.2, 0.8928571, catalogue (Siemens 1FK2104-4AF at 400 V) |
-| `motor.4.resistance_ohm`, `inductance_h` | Ω, H | Its winding | 6, 0.03, estimates (L/R 5 ms as the arms'), the resistance bounded 4 to 9 |
+| `motor.4.rotor_inertia_kgm2`, `torque_constant_nm_a`, `rated_current_a`, `thermal_time_constant_s`, `max_current_a`, `torque_constant_at_max_current_nm_a` | | The tool turn's motor over `[motor]` | 4.3e-5, 1.0672269, 1.19, 1980, 4.2, 0.8928571, catalogue (Siemens 1FK2104-4AF at 400 V with holding brake) |
+| `motor.4.resistance_ohm`, `inductance_h` | Ω, H | Its winding | 23.94, 0.137, derived from the catalogue, the resistance bounded 21.79 to 28.01 |
 | `motor.4.friction_coulomb_nm`, `friction_viscous_nm_s_rad` | N m, N m s/rad | Its bearings' friction (`effects.motor_friction`) | 0.02, 8e-5, estimates (1.5 % of the static torque), bounded 0.01 to 0.04 and 4e-5 to 1.6e-4 |
-| `motor.4.brake_torque_nm` | N m | Its brake | 2, estimate |
+| `motor.4.brake_torque_nm` | N m | Its brake | 3.3, catalogue |
 | `gearbox.4.ratio`, `efficiency`, `stiffness_nm_rad`, `inertia_at_input_kgm2` | | The tool's gearbox over `[gearbox]` | 8, 0.97, 8250.592, 8.8e-6, catalogue (Siemens NRB060-04-8) |
 | `gearbox.4.backlash_rad` | rad | Its backlash | 2.909e-4 (1 arcmin), estimate, bounded 0.5 to 2 arcmin (catalogue: 10 arcmin) |
 | `gearbox.4.damping_nm_s_rad` | N m s/rad | Its damping (replaced by the shaft's with `shaft_torsion`) | 5, estimate, bounded 2 to 10 |
-| `drive.4.peak_torque_nm`, `rated_torque_nm`, `rated_speed_rad_s`, `no_load_speed_rad_s` | | Its drive over `[drive]` | 3.75, 1.27, 314.159, 619.7016, catalogue (1FK2104-4AF; no-load speed √(3/2) · 540 V / kt) |
-| `drive.4.velocity_kp_nm_s_rad`, `velocity_tn_s`, `kv_1_s`, `current_kp_v_a` | | Its loops | 0.05, 0.02, 80, 120: tuned with `sim-cli margins delta-d4 --bands` (at least 45.9°, 8.92 dB, 26 November 2026; the 0.081 `catalog::with_motor_part` retunes to keeps 34.6°, 5.4 dB), the shorter integral time and higher position gain for `settling`; the current loop's L over 0.25 ms as the shared |
+| `drive.4.peak_torque_nm`, `rated_torque_nm`, `rated_speed_rad_s`, `no_load_speed_rad_s` | | Its drive over `[drive]` | 3.75, 1.27, 314.159, 542.7685, catalogue (1FK2104-4AF; no-load speed √(3/2) · 540 V over the back-EMF constant 1.2185 V s/rad) |
+| `drive.4.velocity_kp_nm_s_rad`, `velocity_tn_s`, `kv_1_s`, `current_kp_v_a` | | Its loops | 0.054, 0.02, 80, 547.8: tuned with `sim-cli margins delta-d4 --bands` (at least 47.1°, 10.35 dB, 27 December 2026; on 26 November, with 0.05, the 0.081 `catalog::with_motor_part` retunes to kept 34.6°, 5.4 dB), the shorter integral time and higher position gain for `settling`; the current loop's L over 0.25 ms as the shared |
 | `ratings.4.gearbox_rated_torque_nm`, `gearbox_max_torque_nm` | N m | The tool gearbox's limits, judged by the common `gearbox-*` checks of motor 4 | 18, 29, catalogue (NRB060-04-8) |
-| `ratings.4.gearbox_reference_speed_rpm` | r/min | Its planet bearings' reference speed (`gearbox-life`) | 110, estimate (NRB060 ratio 5's 175 r/min scaled to ratio 8) |
+| `ratings.4.gearbox_reference_speed_rpm` | r/min | Its planet bearings' reference speed (`gearbox-life`) | 821, catalogue (NRB060-04-8, n2B) |
 | `ratings.4.drive_rated_current_a`, `drive_max_current_a`, `braking_resistor_continuous_w`, `braking_resistor_peak_w` | A, W | Its S210 converter | 1.2, 4.2, 50, 1200, catalogue (6SL3210-5HE10-4UF0) |
 | `ratings.4.drive_base_load_current_a` | A | Its base load current (`effects.drive_overload`) | 1.02, estimate (0.85 of rated), bounded 0.95 to 1.08 |
 | `tool.inertia_kgm2` | kg m² | Flange and gripper about the tool's axis | 2e-3, estimate, bounded 1e-3 to 4e-3 |
@@ -1387,7 +1387,7 @@ The D4's config ([`machine-delta-d4/default.toml`](../crates/machine-delta-d4/de
 | `shaft.min_length_m`, `max_length_m` | m | Shortest and longest the telescope can be; beyond: `error-delta-shaft-stroke` | 0.6, 1.1, estimates, bounded |
 | `shaft.max_cardan_angle_deg` | ° | Largest bend of a cardan joint; beyond: `error-delta-cardan-angle` | 45, estimate, bounded 40 to 50 |
 | `shaft.mass_kg`, `platform_share` | kg, – | The shaft's mass and the share of it the platform carries | 1.4, 0.5, estimates, bounded |
-| `shaft.spin_inertia_kgm2` | kg m² | Tube, shaft and joints about the shaft's axis, at the tool | 8e-5, estimate, bounded |
+| `shaft.spin_inertia_kgm2` | kg m² | Tube, shaft and joints about the shaft's axis, at the tool | 1.29e-4, estimate, bounded 9e-5 to 1.8e-4 |
 | `shaft.torsional_stiffness_nm_rad`, `torsional_damping_nm_s_rad` | N m/rad, N m s/rad | The shaft's twist (`effects.shaft_torsion`) | 500, 0.075, estimates, bounded 250 to 1000 and 0.03 to 0.2 |
 | `shaft.slide_friction_n`, `slide_friction_viscous_n_s_m`, `slide_friction_smoothing_m_s` | N, N s/m, m/s | The telescope's sliding friction (`effects.telescope_friction`) | 5, 2, 0.005, estimates; the first two bounded |
 
@@ -1400,13 +1400,13 @@ section: `[geometry]` (with `plate_radius_m` for the D3's `platform_radius_m`), 
 `[motor]`, `[gearbox]`, `[thermal]`, `[thermal_feedback]`, `[axis.x]` to `[axis.z]`, `[drive]`, `[ratings]`,
 `[profile]`, `[bounds]`, `[start]` and the Adept cycle, with its own values: four arms of 500 mm, forearms of 1100 mm,
 working range 1300 mm across, 250 mm high at the edge and 450 mm at the centre (top 750 mm below the shoulders), 6 kg
-payload; motor 1FK2105-6AF at 400 V (catalogue: rotor 2.7 kg cm², 1.19403 N m/A, 24 N m peak, 6.6 N m rated, 5.6 A
+payload; motor 1FK2105-6AF at 400 V (catalogue: rotor 3.5 kg cm² with its brake, 1.19403 N m/A, 24 N m peak, 6.6 N m rated, 5.6 A
 rated, 24 A maximum), gearbox WITTENSTEIN SP+ 100 MF, two stages, ratio 20, with the 19 mm clamping hub (catalogue:
 94 %, 106570 N m/rad, 0.70 kg cm², 259 N m rated (T2N), 347 N m maximum (T2B), 6500 r/min, n1N 3100 r/min; at most
 3 arcmin with the reduced-backlash option: backlash 2.25 arcmin, an estimate, bounded 1.5 to 3 arcmin, as the D3's; until
 14 December 2026 the NRB120-05-20, whose 9 arcmin the config had replaced by an invented 3, and which failed settling at
 its 4 arcmin bound), converter 6SL3210-5HE12-0UF0 (7 A, 24 A; its internal braking resistor 100 W, 6 kW), the velocity
-loop 0.48 N m s/rad, 0.06 s with 0.1 ms filters (tuned with `sim-cli margins delta-h4 --bands`: at least 46.7°, 7.83 dB, with the gears' drag damping the measurement; without it, as the margins are measured since 24 December 2026, 43.4° and 7.57 dB at the config's own values). Its upper arms bend as the D3's do with
+loop 0.48 N m s/rad, 0.06 s with 0.1 ms filters (tuned with `sim-cli margins delta-h4 --bands`: at least 48.7°, 9.35 dB, 27 December 2026). Its upper arms bend as the D3's do with
 `effects.arm_bending` (off as shipped, `[upper_arm]`). The tool pose, `start.pose` and the cycle's targets are
 (x, y, z, c), c in rad. These keys are its own:
 
@@ -1478,7 +1478,7 @@ in tool space. See [mechanisms](mechanisms.md#tool-space).
 | `axis.j7` | rad/s, ... | Read only where the URDF has a seventh joint | 3, 20, 400, choice |
 | `track.block_spacing_m`, `track.rail_spacing_m` | m | `[track]`: the first joint is a carriage on four guide blocks, this far apart along the rails and the rails this far apart; their load from the chain's reaction at that joint, the most loaded block's times four (`axis.j1.guide_load`, the guide verdicts with `ratings.guide_max_load_n` and `guide_dynamic_load_rating_n`). Only where the first joint slides along its frame's x | arm on a track 0.4, 0.5 (bounds 0.3 to 0.5, 0.4 to 0.6), estimates |
 | `track.rack_side`, `track.rack_lever_m` | 1, m | Which side of the carriage's centre line the rack is on (+1 or -1 along the carriage's y) and how far its line is from it. The helical pinion's separating force loads the blocks' F_y by `rack_side` times that force; the drive's push F_x at the lever adds `rack_side · rack_lever_m · F_x` to the yaw moment M_z on the blocks. A config without them has +1 and 0, as the loads were counted before | arm on a track +1, 0, estimates |
-| `[rack]`, `[slide]` in an arm's config | – | A prismatic joint runs on a pinion on the `[rack]` (as the rack axis's) behind its own gearbox, ratio `arm.gear_ratios`', with the `[slide]` friction and stops; without `[rack]`, on the `[screw]`. `ratings.shaft_max_radial_load_n` judges the pinion's radial load on the gearbox shaft | arm on a track: the rack axis's rack and guides, 4 m stroke; 2500 N, estimate |
+| `[rack]`, `[slide]` in an arm's config | – | A prismatic joint runs on a pinion on the `[rack]` (as the rack axis's) behind its own gearbox, ratio `arm.gear_ratios`', with the `[slide]` friction and stops; without `[rack]`, on the `[screw]`. `ratings.shaft_max_radial_load_n` judges the pinion's radial load on the gearbox shaft | arm on a track: the rack axis's rack and guides, 4 m stroke; 1600 N, its NRB080's |
 | `[motor.<k>]`, `[drive.<k>]`, `[gearbox.<k>]`, `[strain_wave.<k>]`, `[ratings.<k>]`, `[parts.<k>]` | – | A joint's own motor, drive, gear and ratings over the shared tables, k = 1, 2, ... (see [a motor's own tables](#a-motors-own-tables)) | arm: joints 4 to 6 the 1FK2104-5AF on a 6SL3210-5HE10-8UF0 (catalogue), a size-20 strain wave gear (25000 N m/rad, 40 N m rated, 49 and 76 N m ratings; estimates); SCARA: joints 3 and 4 the 1FK2104-5AF; palletiser: joints 1 to 3 the 1FK2106-4AF on a 6SL3210-5HE15-0UF0, the flange the 1FK2104-5AF |
 
 These are choices and design rules, not properties of a part, so they have no `[bounds]` (the swing's spring and damper
@@ -1546,13 +1546,13 @@ press frame's stretch under the press force.
 | `indexer.crank_radius_m` (Geneva drive) | m | The crank's radius a to its pin; the wheel's centre distance C = a / sin(π / n). The index runs over (n − 2) / (2 n) of the driver's turn | 0.06, [estimate] |
 | `indexer.index_angle_deg` (cam indexer) | ° | The cam's turn over which it moves the turret by the modified sine (VDI 2143), below 360; it holds the turret by its dwell ridge over the rest | 120, [estimate] |
 | `indexer.roller_pitch_radius_m` (cam indexer) | m | The turret's rollers' pitch radius r_p: the contact force along the turret's tangent is the wheel's torque over it | 0.08, [estimate] |
-| `indexer.driver_inertia_kgm2` | kg m² | The driver about its axis: the Geneva's crank with its pin and locking disc, the indexer's cam | Geneva 0.01 (bounds 0.008 to 0.012), cam 0.012 (0.01 to 0.014), [estimate] |
-| `indexer.wheel_inertia_kgm2` | kg m² | The Geneva wheel or the turret with its rollers; it turns with the table's angle φ(θ), and the locking disc or the cam holds it in the dwell | Geneva 0.03 (bounds 0.025 to 0.035), cam 0.02 (0.015 to 0.025), [estimate] |
+| `indexer.driver_inertia_kgm2` | kg m² | The driver about its axis: the Geneva's crank with its pin and locking disc, the indexer's cam | Geneva 0.01 (bounds 0.008 to 0.012), cam 0.06 (0.03 to 0.12), [estimate] |
+| `indexer.wheel_inertia_kgm2` | kg m² | The Geneva wheel or the turret with its rollers; it turns with the table's angle φ(θ), and the locking disc or the cam holds it in the dwell | Geneva 0.02, [derived]; cam 0.02 (bounds 0.015 to 0.025), [estimate] |
 | `indexer.locking_play_rad` | rad | At least 0: the locking disc's (the dwell ridge's) play against the wheel; the index error in the dwell is half of it at `table.station_radius_m` (`table.index_error`) | Geneva 2e-4 (bounds 1e-4 to 3e-4), cam 5e-5 (2e-5 to 1e-4), [estimate] |
 | `indexer.turns_per_min` | 1/min | The driver's speed with `cam.run` (one turn, one index, per master period) | 60 in both, choice |
-| `table.inertia_kgm2` (indexers) | kg m² | The table with its fixtures, the parts apart | 0.4 (bounds 0.3 to 0.5), [estimate] |
+| `table.inertia_kgm2` (indexers) | kg m² | The table with its fixtures, the parts apart | 0.49, [derived]: a steel plate of 400 mm and 25 mm |
 | `table.station_radius_m` (indexers) | m | Where the parts (`mass.payload_kg`, 3 kg: six of 0.5 kg; bounds 2 to 4) sit; the radius the index error and the settling tolerance are measured at | 0.2, [estimate] |
-| `table.stiffness_nm_rad`, `table.damping_ratio` (indexers) | N m/rad, – | The table's shaft against the held wheel: the mode the table rings in after each index, ω_n² = k / J (table and parts), damping ratio ζ; a passive joint of its own with `effects.table_twist` | 2e5 (bounds 1e5 to 4e5), 0.03 (0.01 to 0.06), [estimate] |
+| `table.stiffness_nm_rad`, `table.damping_ratio` (indexers) | N m/rad, – | The table's shaft against the held wheel: the mode the table rings in after each index, ω_n² = k / J (table and parts), damping ratio ζ; a passive joint of its own with `effects.table_twist` | Geneva 8e5 (bounds 4e5 to 1.6e6), cam 2e5 (1e5 to 4e5); 0.03 (0.01 to 0.06), [estimate] |
 | `ratings.indexer_max_contact_force_n` (indexers) | N | Verdict `indexer-contact-force` (signal `indexer.contact_force`): the pin's or the roller's load | Geneva 1500 (a stud-type track roller of 22 mm), cam 2000 (a cam follower of 26 mm), [estimate] |
 | `ratings.index_max_error_m` (indexers) | m | Verdict `index-accuracy` (signal `table.index_error`): the index error at the station radius in the dwell | 5e-5, [estimate] |
 | `ratings.index_settling_tolerance_m` (indexers) | m | Required: the band at the station radius the table's ring has to settle into after an index (signal `table.settling_time`) | 1e-5, [estimate] |
@@ -1643,8 +1643,9 @@ with the same meanings, one motor, coupling, screw and drive per leg, all alike:
 1FK2104-4AF on an S210 6SL3210-5HE10-4UF0 (catalogue; its winding derived from the catalogue's
 short-circuit braking table, the current loop at 0.25 ms), the coupling 6000 N m/rad (estimate);
 `drive.velocity_kp_nm_s_rad` 0.03 (`sim-cli margins tripod`, against the legs' axial modes damped through the nut:
-60.4° and 18.20 dB, friction off 57.7° and 12.54 dB; across the bounds at least 50.6° and 17.07 dB, friction off 36.3°
-and 10.64 dB (28 November 2026; 38.6° and 13.20 dB on 21 November); with friction off 0.1 left 6.9° and 2.20 dB). The cycle carries the part through its three tilts and puts it off at the level pose. The tool pose,
+at least 57.6° and 19.14 dB at the cycle's poses, 48.9° and 18.43 dB across the bounds (27 December 2026); friction off,
+on 28 November, before the rotors had their brakes, 57.7° and 12.54 dB, across the bounds 36.3° and 10.64 dB; 0.1 left
+6.9° and 2.20 dB). The cycle carries the part through its three tilts and puts it off at the level pose. The tool pose,
 `start.pose` and the targets are z (m), rx, ry (rad: R = Rx(rx) Ry(ry) Rz(g), the turn g dependent); `[axis.z]` takes
 `max_velocity_m_s`, `max_acceleration_m_s2`, `max_jerk_m_s3` (0.2, 2, 50, estimates), `[axis.rx]`, `[axis.ry]` the same in
 rad (0.5, 5, 200, estimates); `profile.vertical_axis` "z". Its own keys and those that differ from the hexapod's (all
@@ -1713,7 +1714,7 @@ this ratio). Its own keys (all estimates; the masses bounded):
 
 The configs of `cable-planar` and `cable-spatial` ([`machine-cable-robot/config/`](../crates/machine-cable-robot/config/),
 `common.toml` and the machine's own file) have the tables of the ball screw axis but `[screw]` and `[slide]`, with
-`[gearbox]` a planetary gearbox 5:1 at each winch (estimates: 0.95, 5 arcmin, 3.4e4 N m/rad, bounded) and
+`[gearbox]` a planetary gearbox 5:1 at each winch (Siemens NRB080, catalogue: 0.98, 7 arcmin, 34377.5 N m/rad, bounded) and
 `profile.vertical_axis` "z". The tool pose is x, z (m) for the planar one, x, y, z (m), rx, ry, rz (rad, a rotation
 vector) for the spatial one; the `[axis.<id>]` tables as on the hexapod (planar 1.5 m/s, 10 m/s², 500 m/s³; spatial 1,
 8, 400 and 1 rad/s, 10, 400; estimates). `ratings.settling_tolerance_m` is 0.3 mm (planar) and 1 mm (spatial), a
@@ -1978,7 +1979,7 @@ the models in the [model reference](model-reference.md#stacker-crane-belt-convey
 | `effects.mast_flex` | true/false | The mast bends; off, it is rigid | true |
 | `mass.chassis_kg`, `mast_top_kg`, `lift_carriage_kg`, `fork_middle_kg`, `fork_top_kg`, `payload_kg` | kg | Chassis with drives and cabinet, the mast's top, the lift carriage, the fork's two moving tables, the tote | 280 (bounds 220 to 340), 30 (bounds 20 to 45), 110 (bounds 90 to 130), 12 (bounds 9 to 16), 10 (bounds 7 to 14), 50 |
 | `mast.height_m`, `lift_foot_m` | m | The mast's height and the lift carriage's lowest place on it | 9, 0.7 |
-| `mast.mass_per_m_kg_m`, `second_moment_m4`, `depth_m`, `youngs_modulus_pa` | kg/m, m⁴, m, Pa | Its section, its depth along the aisle and its steel | 46.5, 7.575e-05, 0.3, 2.1e+11 |
+| `mast.mass_per_m_kg_m`, `second_moment_m4`, `depth_m`, `youngs_modulus_pa` | kg/m, m⁴, m, Pa | Its section, its depth along the aisle and its steel | 45.97, 7.575e-05, 0.3, 2.1e+11 |
 | `mast.damping_ratio` | – | Of the mast's sway | 0.01 (bounds 0.005 to 0.02) |
 | `mast.permissible_stress_pa` | Pa | `mast-stress` | 7.8e+07 (bounds 6e+07 to 1.2e+08) |
 | `travel.stroke_m` | m | The travel's way | 20 |

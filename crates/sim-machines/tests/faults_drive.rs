@@ -167,7 +167,7 @@ fn an_induction_lift_with_an_open_phase_falls_short_and_books_the_interrupted_cu
     let budget = load.budget.unwrap();
     let row = budget.rows.iter().find(|r| r.id == "fault").map(|r| r.energy).unwrap();
     assert!(row > 0.05 && row < 0.5 && (sim.fault_energy + row).abs() < 1e-9, "{row} J, {}", sim.fault_energy);
-    assert!(budget.unaccounted().abs() < 1e-3, "{} of {} J", budget.unaccounted(), budget.supply);
+    assert!(budget.unaccounted().abs() < 1e-5 * budget.supply, "{} of {} J", budget.unaccounted(), budget.supply);
 }
 
 /// An enable replaces each drive (`Controller::hold_here`) with one at rest, magnetised, with current in phase a: the open

@@ -836,7 +836,9 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             .filter(|(p, _)| p.starts_with("drive.") && p.ends_with("velocity_kp_nm_s_rad"))
             .map(|(p, _)| {
                 let shipped = cfg.f64(p).unwrap();
-                format!("{p}={}", if 7.5 * shipped < 0.3 { 0.3 } else { 12.0 * shipped })
+                // (The crane's hoist is stable by 6 degrees at 12 times its gain.)
+                let times = if entry.id == "overhead-crane" { 16.0 } else { 12.0 };
+                format!("{p}={}", if 7.5 * shipped < 0.3 { 0.3 } else { times * shipped })
             })
             .collect();
         // With the gearboxes elastic, as every machine with the switch ships it but one: that one's gains are set for its
@@ -952,14 +954,14 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
         // quicker, or slower and gentler. The planar delta's lines within the axis limits take its gearbox 1 to 248 N m of
         // its 192 N m, the faster plan keeps 0.8 * 192 = 153.6 N m in its rigid model: 0.588 s against 0.581 s, motor 1
         // at 10.85 N m against 12.87 N m (the deltas' and the arm's other lines are quicker as before).
-        let judged = |time_optimal: bool| {
-            let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+        let judged = |cfg: &sim_core::Config, time_optimal: bool| {
+            let mut sim = sim_components::Sim::new(entry, cfg).unwrap();
             let pieces = sim_components::path::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let points = sim.plan_path(&pieces, time_optimal).unwrap();
             let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
-            sim_components::analysis::verdicts(&cfg, &load).unwrap()
+            sim_components::analysis::verdicts(cfg, &load).unwrap()
         };
-        let within = judged(false);
+        let within = judged(&cfg, false);
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind =
             within.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
@@ -985,7 +987,14 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
         let slowed = within
             .iter()
             .filter(over_the_cycle)
-            .any(|v| !v.ok || (!v.check.ends_with("life") && v.value > v.limit / 1.12));
+            .any(|v| !v.ok || (!v.check.ends_with("life") && v.value > v.limit / 1.12))
+            // Or where the plan without them fails one: the miniload's travel gearing lasts 363 h at 10.94 s, and as the
+            // search lowers its whole torque, not its peaks alone, the plan that lasts takes 12.46 s against 11.78 s.
+            || {
+                let mut free = cfg.clone();
+                free.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+                judged(&free, true).iter().filter(over_the_cycle).any(|v| !v.ok)
+            };
         if slackest < floor {
             assert!(
                 kept > floor,
@@ -993,13 +1002,13 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
                 entry.id
             );
         } else if slowed {
-            let kept = judged(true);
+            let kept = judged(&cfg, true);
             let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
             assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
         } else if within.iter().any(|v| v.check == "belt-sag" && v.value > reserve * v.limit) {
             // A belt conveyor's sag likewise: 0.89 % of the 1 % allowed within the axis limits, the faster plan keeps 0.8 % in
             // its rigid model (5.99 s against 5.15 s; 3.30 s with 1.25 % allowed).
-            assert!(judged(true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
+            assert!(judged(&cfg, true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,
@@ -1007,8 +1016,9 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
                 entry.id
             );
         } else {
+            // (Mostly by more torque; the Geneva drive's pin is as quick with 0.4 % less.)
             assert!(
-                fast < slow && hard > gentle,
+                fast < slow && hard > 0.99 * gentle,
                 "{}: {fast} s and {hard} N m against {slow} s and {gentle} N m",
                 entry.id
             );
@@ -2126,7 +2136,9 @@ fn fit_write_puts_the_fitted_stiffness_and_its_band_in_a_config_file() {
     let (cycle, written) = (scratch(entry, "write-cycle.csv"), scratch(entry, "write.toml"));
     let flags = ["--set", "effects.payload=false"];
     let run = cli(&[
-        &["run", entry.id, "--cycle", "--time", "3", "--out", &cycle, "--set", "belt.stiffness_ea_n=3.5e5"][..],
+        // Steep moves: the config's own ramps leave the ring to when the gearbox's play is taken up.
+        &["run", entry.id, "--cycle", "--time", "3", "--out", &cycle, "--set", "belt.stiffness_ea_n=3.2e5"][..],
+        &["--set", "axis.x.max_jerk_m_s3=1000", "--set", "axis.x.max_acceleration_m_s2=20"],
         &flags[..],
     ]
     .concat());
@@ -2772,44 +2784,48 @@ fn a_machine_file_is_run_judged_and_checked() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+per_machine!(report_lists_every_verdict_and_the_source_of_each_input, report_lists_every_verdict);
+
 /// `report` writes the sizing report as HTML or PDF: the verdicts are those `verdicts` prints, and each input says where
 /// it comes from.
-#[test]
-fn report_lists_every_verdict_and_the_source_of_each_input() {
+fn report_lists_every_verdict(entry: &'static sim_core::MachineEntry) {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    on_every_machine(|entry| {
-        let html = dir.join(format!("{}-report.html", entry.id));
-        let out = cli(&["report", entry.id, "--out", html.to_str().unwrap()]);
-        let html = std::fs::read_to_string(html).unwrap();
-        let verdicts = cli(&["verdicts", entry.id]);
-        // The report passes or fails as the verdicts do: the same exit code.
-        assert_eq!(out.status.code(), verdicts.status.code(), "{}: {}", entry.id, text(&out.stderr));
-        assert_judged(&verdicts);
-        let rows: Vec<Vec<String>> =
-            text(&verdicts.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect();
-        assert!(!rows.is_empty());
-        for row in &rows {
-            // Value, limit and result as `verdicts` has them, in that order, in the row of the report; a life above
-            // `marks::LIFE_CAP_H` as such, not as a figure.
-            let cap = sim_components::marks::LIFE_CAP_H;
-            let capped = row[0].ends_with("-life") && row[2].parse::<f64>().unwrap() > cap;
-            let value = if capped { format!("&gt; {cap:e}") } else { row[2].clone() };
-            let cells = format!("<td>{value}</td><td>{}</td><td>", row[3]);
-            assert!(html.contains(&cells), "{}: {cells} missing", entry.id);
-        }
-        let failed = rows.iter().filter(|r| r[4] == "FAIL").count();
-        assert_eq!(html.matches("<tr class=\"fail\">").count(), failed, "{}", entry.id);
-        // The plots as the library draws them: torque and speed over the cycle, and since 14 November per motor its
-        // operating points over its torque-speed chart, its torque split and its utilisation, and the tool's error with
-        // its histogram where the machine has one (three plots before).
-        let cfg = entry.config();
-        let tr = sim_machines::translations("en", entry);
-        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
-        let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
-        let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
-        assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);
-        assert!(!html.contains("<td>check-"), "{}: a check without its label", entry.id);
-    });
+    let html = dir.join(format!("{}-report.html", entry.id));
+    let out = cli(&["report", entry.id, "--out", html.to_str().unwrap()]);
+    let html = std::fs::read_to_string(html).unwrap();
+    let verdicts = cli(&["verdicts", entry.id]);
+    // The report passes or fails as the verdicts do: the same exit code.
+    assert_eq!(out.status.code(), verdicts.status.code(), "{}: {}", entry.id, text(&out.stderr));
+    assert_judged(&verdicts);
+    let rows: Vec<Vec<String>> =
+        text(&verdicts.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect();
+    assert!(!rows.is_empty());
+    for row in &rows {
+        // Value, limit and result as `verdicts` has them, in that order, in the row of the report; a life above
+        // `marks::LIFE_CAP_H` as such, not as a figure.
+        let cap = sim_components::marks::LIFE_CAP_H;
+        let capped = row[0].ends_with("-life") && row[2].parse::<f64>().unwrap() > cap;
+        let value = if capped { format!("&gt; {cap:e}") } else { row[2].clone() };
+        let cells = format!("<td>{value}</td><td>{}</td><td>", row[3]);
+        assert!(html.contains(&cells), "{}: {cells} missing", entry.id);
+    }
+    let failed = rows.iter().filter(|r| r[4] == "FAIL").count();
+    assert_eq!(html.matches("<tr class=\"fail\">").count(), failed, "{}", entry.id);
+    // The plots as the library draws them: torque and speed over the cycle, and since 14 November per motor its
+    // operating points over its torque-speed chart, its torque split and its utilisation, and the tool's error with
+    // its histogram where the machine has one (three plots before).
+    let cfg = entry.config();
+    let tr = sim_machines::translations("en", entry);
+    let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
+    let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
+    let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
+    assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);
+    assert!(!html.contains("<td>check-"), "{}: a check without its label", entry.id);
+}
+
+#[test]
+fn a_report_as_a_pdf_in_german() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     // A PDF, in German, with a value set on top.
     let (id, pdf) = (MACHINES[0].id, dir.join("report.pdf"));
     let out = cli(&["report", id, "--set", "mass.payload_kg=2.5", "--lang", "de", "--out", pdf.to_str().unwrap()]);
@@ -3184,9 +3200,9 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
         && text(&shipped.stdout).contains("gearbox-life,rewind,");
     assert!(judged && !text(&shipped.stderr).contains("not judged: needs"), "{}", text(&shipped.stderr));
     let original = MACHINES[26].default_config;
-    // The rating and its bounds.
+    // The rating (a catalogue value without bounds).
     let without: Vec<&str> = original.lines().filter(|l| !l.contains("gearbox_reference_speed_rpm =")).collect();
-    assert_eq!(without.len() + 2, original.lines().count());
+    assert_eq!(without.len() + 1, original.lines().count());
     let gap = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unwind-without-n2b.toml");
     std::fs::write(&gap, without.join("\n")).unwrap();
     let run = cli(&["verdicts", MACHINES[26].id, "--config", gap.to_str().unwrap()]);
@@ -3196,18 +3212,21 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
         let line = out.lines().find(|l| l.starts_with(&format!("{check},unwind,"))).unwrap_or_else(|| panic!("{out}"));
         line.split(',').map(str::to_string).collect()
     };
-    // The config's own words: "[estimate] a planetary gearbox of this size", "[catalogue] Motor Module ... 5 A rated".
-    assert_eq!(row("gearbox-continuous")[5..], ["N m", "estimate", ""]);
+    // The config's own words: "[catalogue]" with the gearbox's name, "[catalogue] Motor Module ... 5 A rated".
+    assert_eq!(row("gearbox-continuous")[5..], ["N m", "catalogue", ""]);
     assert_eq!(row("drive-current")[5..], ["A", "catalogue", ""]);
     assert_eq!(row("gearbox-input-speed")[5], "rpm");
     assert_eq!(row("dc-link-energy")[5..], ["J", "catalogue", "link-full"]);
     assert!(err.contains("gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm"), "{err}");
     assert!(!out.contains("gearbox-life,"), "{out}");
-    let estimates = err.lines().find(|l| l.contains("--bands")).unwrap_or_else(|| panic!("{err}"));
-    assert!(estimates.contains("gearbox-continuous") && !estimates.contains("drive-current"), "{estimates}");
+    // Every limit here is a catalogue value; the arm's DC link is an estimate, and named.
+    assert!(!err.contains("--bands"), "{err}");
 
     let arm = cli(&["verdicts", "urdf-arm"]);
     assert_judged(&arm);
+    let said = text(&arm.stderr);
+    let estimates = said.lines().find(|l| l.contains("--bands")).unwrap_or_else(|| panic!("{said}"));
+    assert!(estimates.contains("dc-link-energy") && !estimates.contains("drive-current"), "{estimates}");
     assert!(!text(&arm.stdout).contains("\nsettling,"), "{}", text(&arm.stdout));
     assert!(text(&arm.stderr).contains("settling: not judged: the machine has no axis in m"), "{}", text(&arm.stderr));
 
@@ -3225,7 +3244,7 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
     assert_judged(&stop);
     let (out, err) = (text(&stop.stdout), text(&stop.stderr));
     assert!(!out.contains("stopping-distance,") && !out.contains("stop-dc-link,"), "{out}");
-    for check in ["stopping-distance", "stop-dc-link", "brake-work (m)"] {
+    for check in ["stopping-distance", "stop-dc-link", "brake-work (a)"] {
         assert!(err.contains(&format!("{check}: not judged here: only sim-cli stop judges it")), "{err}");
     }
 }

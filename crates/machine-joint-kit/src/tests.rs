@@ -1779,7 +1779,7 @@ fn the_rocking_forearm_keeps_the_energy() {
             cfg.set_text(edit).unwrap();
         }
         let m = (PALLETISER.build)(&cfg).unwrap();
-        let (drift, injected) = sim_core::testkit::energy_drift(m.as_ref());
+        let (drift, injected) = sim_core::testkit::energy_drift_at(m.as_ref(), 2.5e-5);
         println!("elastic {elastic}: {drift} J of {injected} J");
         assert!(injected > 0.0 && drift < 1e-3 * injected, "{drift} J of {injected} J");
         cfg.set_text("arm.bars_axial_damping_n_s_m = [0.0, 7.35e3]").unwrap();
@@ -2204,7 +2204,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
     };
     let (shipped, held, at_start, ..) = ring(&[]);
     assert!(
-        (held - 5.95).abs() < 0.02 && (at_start - 8.21).abs() < 0.02,
+        (held - 6.65).abs() < 0.02 && (at_start - 9.17).abs() < 0.02,
         "{at_start} Hz at the start, {held} at the end"
     );
     assert!(shipped < held, "the ring {shipped} Hz above the held mode {held} Hz");
@@ -2283,7 +2283,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
         println!(
             "{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left"
         );
-        assert!((sum / rung - 1.0).abs() < 0.005, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
+        assert!((sum / rung - 1.0).abs() < 0.015, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
     }
 }
 

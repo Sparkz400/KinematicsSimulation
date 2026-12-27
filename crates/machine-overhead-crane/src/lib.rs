@@ -406,6 +406,26 @@ pub struct Crane {
 }
 
 impl Crane {
+    /// What each gearbox gives its wheel or drum, N m: its force at the axis on that lever. Of a skewing bridge's two
+    /// gearboxes (`skew`) the one that gives more.
+    fn gear_torques(&self, s: &[f64], torque: &[f64]) -> [f64; 3] {
+        let force = match self.layout.rotor.filter(|_| self.full) {
+            Some(r0) => {
+                let of = |d: usize| {
+                    let (pos, speed) = self.travel(s, d);
+                    self.drive(d).gearbox.torque(s[r0 + d], s[r0 + self.layout.drives + d], pos, speed).output
+                };
+                let bridge = match self.skew {
+                    Some(_) if of(3).abs() > of(0).abs() => of(3),
+                    _ => of(0),
+                };
+                [bridge, of(1), of(2)]
+            }
+            None => self.motion(s, torque).out,
+        };
+        std::array::from_fn(|k| force[k] * [self.wheels[0], self.wheels[1], self.drum_radius][k])
+    }
+
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
         let stops = |table: &str| -> Result<HardStop, ConfigError> {
             Ok(if cfg.bool("effects.hard_stops")? {
@@ -1627,6 +1647,14 @@ impl Machine for Crane {
             ]);
         }
         for motor in &self.motors {
+            out.push(SignalInfo::new(
+                format!("gearbox.{}.output_torque", motor.id),
+                motor.key,
+                "quantity-gearbox-torque",
+                "N m",
+            ));
+        }
+        for motor in &self.motors {
             out.extend(TORQUE_PARTS.map(|part| {
                 SignalInfo::new(
                     format!("motor.{}.torque_{part}", motor.id),
@@ -1703,6 +1731,7 @@ impl Machine for Crane {
             };
             out.extend([s[i], self.travel(s, 0).0, self.travel(s, 3).0, torque_of(0), torque_of(3)]);
         }
+        out.extend(self.gear_torques(s, torque));
     }
 
     /// Torque breakdown per motor: inertia (the axis's own mass and rotor), gravity (the rope's pull on the axis: the

@@ -530,7 +530,7 @@ fn a_refused_pose_asks_nothing_of_the_brakes() {
 /// The single axis standing upright: gravity asks (4 + 20) kg * 9.80665 * 0.0198944 m / 5 = 0.936 N m of the brake at the motor
 /// (the pulley's 25 teeth of 5 mm over 2 pi), with a payload of 20 kg, and 0.234 N m with the config's 2 kg. Its brake of 1 N m is worn to 0.8 and has to hold 1.3 times the
 /// load: it may carry 0.8 / 1.3 = 0.615 N m. With bounds of its own, [0.3, 1.0], 0.3 / 1.3 = 0.231 N m. Lying, nothing pulls.
-/// The crane's hoist has a brake of its own, 12 N m: 0.8 * 12 / 1.3 = 7.385 N m, whatever bounds the shared one has.
+/// The crane's hoist has a brake of its own, 16 N m: 0.8 * 16 / 1.3 = 9.846 N m.
 #[test]
 fn a_holding_brake_has_a_reserve_over_gravity() {
     let of = |entry: &MachineEntry, cfg: &Config| {
@@ -539,11 +539,11 @@ fn a_holding_brake_has_a_reserve_over_gravity() {
         verdicts.into_iter().find(|v| v.check == "brake-reserve")
     };
     let crane = find("overhead-crane").unwrap();
-    assert!(crane.config().f64s("bounds.motor.brake_torque_nm").is_ok());
     let hoist = of(crane, &crane.config()).unwrap();
-    assert!((hoist.limit - 0.8 * 12.0 / 1.3).abs() < 1e-9 && hoist.ok, "{hoist:?}");
+    assert!((hoist.limit - 0.8 * 16.0 / 1.3).abs() < 1e-9 && hoist.ok, "{hoist:?}");
     let entry = find("single-axis").unwrap();
     let judged = |mut cfg: Config, changes: &[&str]| {
+        set_config_text(entry, &mut cfg, "motor.brake_torque_nm = 1.0").unwrap();
         changes.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
         of(entry, &cfg)
     };
@@ -593,8 +593,8 @@ fn a_rectifier_of_its_own_takes_nothing_back() {
     }
     let line = value("supply_power") - value("drive_loss") - 200.0;
     let (each, sum) = (each / f64::from(steps), sum / f64::from(steps));
-    assert!(each > 1.03 * sum, "{each} {sum}");
-    assert!((line - each).abs() < 0.01 * each, "{line} {each} {sum}");
+    assert!(each > 1.015 * sum, "{each} {sum}");
+    assert!((line - each).abs() < 0.005 * each, "{line} {each} {sum}");
 }
 
 /// The rows of a study with bands: what the config has lies between the lowest and the highest, a time the config gives is

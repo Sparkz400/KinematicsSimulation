@@ -989,10 +989,8 @@ fn stored_electrically(sim: &Sim) -> (f64, f64) {
     let p = sim.control.drive_params();
     let drives = &sim.control.drives;
     let windings = drives.iter().enumerate().map(|(k, d)| d.magnetic_energy(sim.control.drive_params_of(k))).sum();
-    // A link of its own has its drive's capacitance (a drive named per motor brings its own); a shared one each drive's
-    // share of the shared `[drive]`'s, as `drive::shared_dc_link` steps it.
-    let capacitance =
-        |k: usize| if p.shared_dc_link { p.dc_capacitance } else { sim.control.drive_params_of(k).dc_capacitance };
+    // Each drive brings its own capacitance, to a link of its own or to the shared one (`drive::shared_dc_link`).
+    let capacitance = |k: usize| sim.control.drive_params_of(k).dc_capacitance;
     let capacitors = drives.iter().enumerate().map(|(k, d)| 0.5 * capacitance(k) * d.dc_voltage * d.dc_voltage).sum();
     (windings, if p.dc_link { capacitors } else { 0.0 })
 }

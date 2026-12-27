@@ -209,11 +209,11 @@ Folgefehler dort sind gegen den Plan der Steuerung gemessen, der stillsteht, wä
 eigenen Sollwerte selbst beurteilen.
 
 `crates/sim-py/examples/own_controller.py` ist ein ausgearbeitetes Beispiel: Es misst das Trägheitsmoment am Motor mit
-zwei Momenten (1,452e-4 kg m^2 an der Riemenachse; von Hand 6,208 kg mit dem Riemen (0,0198944/5)^2 + 1e-4/25 + 0,3e-4 =
-1,323e-4, was es ohne Reibung, Verluste und Riemendehnung liest: die viskose Reibung ist in den beiden Läufen
-verschieden), legt einen PD auf den Motorwinkel für 20 Hz aus, rechnet ihn mit 1 kHz auf der Fahrt, die die eingebaute
+zwei Momenten (2,311e-4 kg m^2 an der Riemenachse; von Hand 6,208 kg mit dem Riemen (0,0198944/5)^2 + 2e-5/25 + 0,43e-4 +
+0,423e-4 = 1,844e-4, was es ohne Reibung, Verluste und Riemendehnung liest: die Reibung und das Leerlaufmoment des
+Getriebes sind in den beiden Läufen verschieden, und der Riemen dehnt sich), legt einen PD auf den Motorwinkel für 20 Hz aus, rechnet ihn mit 1 kHz auf der Fahrt, die die eingebaute
 Kaskade fährt, und gibt Last und nicht bestandene Prüfungen beider Läufe aus. Der PD braucht etwa das Effektivmoment der
-Kaskade (0,166 gegen 0,172 N m) und bleibt ohne Integrator 0,016 rad vor dem Ziel an der Führungsreibung stehen.
+Kaskade (0,263 gegen 0,265 N m) und bleibt ohne Integrator 0,007 rad vor dem Ziel an der Führungsreibung stehen.
 
 ## Parameterstudien
 

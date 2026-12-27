@@ -752,8 +752,8 @@ shaper_damping = 0.03
 # the plan; each move takes the periods of both longer). 0: none.
 # On, at the 17.5 Hz peak of the tool's response named above. With the 25 Hz shaper alone the worst corner of the
 # bounds (`sim-cli verdicts --bands --worst`) left the tool 0.115 mm off its target in the dwell, against 0.1 mm:
-# the 25 Hz shaper cancels the notch's side, the 17.5 Hz peak still rang. With both: 0.095 mm at the worst corner,
-# 0.044 mm one at a time, 0.051 mm in 200 samples; the cycle takes 2.048 s instead of 1.934 s (each stop waits
+# the 25 Hz shaper cancels the notch's side, the 17.5 Hz peak still rang. With both: 0.073 mm at the worst corner,
+# 0.046 mm in 200 samples (27 December 2026); the cycle takes 2.048 s instead of 1.934 s (each stop waits
 # 57 ms more). Tried and not taken: the first shaper at 17.5 or 20 Hz alone (0.114, 0.110 mm), Z jerk 300 m/s3
 # (0.099 mm), X jerk 100 m/s3 or a velocity gain of 0.4 or 0.5 at that corner (worse or not enough).
 shaper2_frequency_hz = 17.5

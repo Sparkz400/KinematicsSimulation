@@ -503,7 +503,8 @@ fn the_bounds_of_every_config_bracket_their_values() {
     assert!(out.is_empty(), "{} configs, out of their bounds:\n{}", configs.len(), out.join("\n"));
 }
 
-/// Retuning: the 1FK2204-6AF has a third of the rotor inertia of the EXCT-30 config's motor. With the gain scaled
+/// Retuning: the 1FK2204-6AF has 0.28 of the rotor inertia of the EXCT-30 config's motor (1.7e-4 of 6.0e-4 kg m2, both
+/// with their holding brakes). With the gain scaled
 /// by the geometric mean of the ratio of the inertia the motors turn and the ratio of the rotor inertias, held to the
 /// config's crossover over the rotor's inertia (`retuned`: here the rotor's ratio, which is the smaller), it runs
 /// the cycle with about the torque of the config's own motor. The 1FK2104-5AF has a ninth of the rotor inertia:
@@ -541,7 +542,7 @@ fn the_search_retunes_the_velocity_loop_for_a_lighter_rotor() {
     let own_gain = cfg.f64("drive.velocity_kp_nm_s_rad").unwrap();
     let (gain, by_hand) = (
         retuned.f64("drive.velocity_kp_nm_s_rad").unwrap(),
-        own_gain * (seen(1.6e-4) / seen(5.1e-4) * 1.6 / 5.1).sqrt().min(1.6 / 5.1),
+        own_gain * (seen(1.7e-4) / seen(6.0e-4) * 1.7 / 6.0).sqrt().min(1.7 / 6.0),
     );
     assert!(close(gain, by_hand, 0.02), "gain {gain}, by hand {by_hand}");
     let (oscillating, calm) = (cycle(&same_gain), cycle(&retuned));
@@ -1106,9 +1107,9 @@ fn the_search_cost_counts_the_motors_that_take_the_candidate() {
         .unwrap_or_else(|e| panic!("{e}"));
     let article = "1FK2103-2AH";
     let found = search_motors(entry, &entry.config(), "400v", &|a: &str| a == article, None);
-    assert!(close(found[0].cost, 2.0 * 1.18, 1e-12), "{}", found[0].cost);
+    assert!(close(found[0].cost, 2.0 * 1.55, 1e-12), "{}", found[0].cost);
     let one = search_motor(entry, &entry.config(), "400v", &|a: &str| a == article, None, "mz").unwrap();
-    assert!(close(one[0].cost, 1.18, 1e-12) && close(one[0].mass, 1.18, 1e-12), "{:?}", (one[0].cost, one[0].mass));
+    assert!(close(one[0].cost, 1.55, 1e-12) && close(one[0].mass, 1.55, 1e-12), "{:?}", (one[0].cost, one[0].mass));
 }
 
 /// The EXCT-30 config passes every check with margin: in the worst case of both band modes. One at a time,

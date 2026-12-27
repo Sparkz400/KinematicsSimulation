@@ -28,8 +28,10 @@ def cli(*args: str) -> list[dict[str, str]]:
     if not CLI.exists():
         pytest.skip("build sim-cli first: cargo build -p sim-cli --release")
     # The CLI writes UTF-8 even when the Windows locale would read m/s² as two characters after s.
-    out = subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8", check=True).stdout
-    return list(csv.DictReader(io.StringIO(out)))
+    out = subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8")
+    # 1: it ran, and a row fails.
+    assert out.returncode in (0, 1), out.stderr
+    return list(csv.DictReader(io.StringIO(out.stdout)))
 
 
 def test_machines_lists_the_registry():
@@ -144,12 +146,11 @@ def test_run_motion_arguments():
         ks.run(cfg, cycle=True, move_to=[0.1, 0.1])
     with pytest.raises(ValueError):
         ks.run(cfg, path="this is not a path")
-    # A path file's error is said as the CLI says it: the translated message with the word in it, the line where the
-    # error has one (a path file's has none).
+    # A path file's error is said as the CLI says it: the line and the translated message with the word in it.
     with pytest.raises(ValueError) as refused:
         ks.run(cfg, path="line,0.1,0.2\nbogus 1 2\n")
     assert str(refused.value) == (
-        "path: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
+        "path: line 2: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
     )
     with pytest.raises(ValueError) as refused:
         ks.run(cfg, path="G1 Q5\n", path_file="p.nc")
@@ -476,7 +477,7 @@ def test_global_sensitivity_matches_the_cli():
     result = ks.global_sensitivity(cfg, method="morris", samples=2, groups=["friction_x"], results=["rms-torque:a"])
     args = ("--method", "morris", "--samples", "2", "--group", "friction_x", "--result", "rms-torque:a")
     rows = cli("sensitivity", FIRST, *args)
-    assert result["parameter"] == [r["parameter"] for r in rows] and len(rows) == 3
+    assert result["parameter"] == [r["parameter"] for r in rows] and len(rows) >= 3
     np.testing.assert_allclose(result["mu_star"], floats(rows, "mu_star"), rtol=1e-3)
     with pytest.raises(ValueError):
         ks.global_sensitivity(cfg, method="fast")

@@ -7,7 +7,9 @@
 //!
 //! What the coupling has to hold is that body's weight and inertia forces, in its own frame:
 //!
-//!     F = m (a + g + alpha x r + omega x (omega x r))      M = r x F + J alpha + omega x (J omega)
+//! ```text
+//! F = m (a + g + alpha x r + omega x (omega x r))      M = r x F + J alpha + omega x (J omega)
+//! ```
 //!
 //! with r its centre of mass from the coupling's middle at the tool point's axes, J about that centre.
 

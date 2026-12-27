@@ -118,6 +118,7 @@ worked out (`sim-cli analyze`, `verdicts`; since 24 December 2026). Sizes here a
 | Waves along a belt conveyor's belt, its tracking and flexing beyond C | belt conveyor | Not sized; the shipped belt is short (8 m). |
 | Force ripple over the tiles' seams, single coils' currents, the drives' voltage over the height, several movers | planar motor | Not sized; no maker publishes the coils. |
 | Bending across the aisle, the mast's second shape, the belts' pull on the mast's top, the top guide's play | stacker crane | Not sized. |
+| The time-optimal search slows a cycle whose gearing's life binds by lowering the whole torque, not only its peaks, which cost the life most | stacker crane, gearing of the travel | 12.46 s against 11.78 s within the axis limits (27 December 2026). A peak torque per gearbox as a further knob would close it. |
 | Buckling beyond single members (a frame's sway) and an imperfection measured on the part | `sim-cli strength` | Members buckle by the curves of EN 1993-1-1 and EN 1999-1-1, whose imperfection is the standard's. |
 
 Fixed since (22 November), each was a row of the table above:

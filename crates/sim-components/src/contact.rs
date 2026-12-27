@@ -2,7 +2,9 @@
 //! 2025 in ISO 10218-2). Two bodies meet, the region with its mass m_H on its spring k and the machine with m_R; all of the
 //! relative motion's energy goes into the spring, so that
 //!
-//!     F^2 / (2 k) = mu v^2 / 2      v = F / sqrt(mu k)      1 / mu = 1 / m_H + 1 / m_R
+//! ```text
+//! F^2 / (2 k) = mu v^2 / 2      v = F / sqrt(mu k)      1 / mu = 1 / m_H + 1 / m_R
+//! ```
 //!
 //! with F the least of the force the region may take and its pressure times the area that touches it. m_R is what the tool
 //! point weighs in the direction it moves, 1 / (u^T L^-1 u) with the machine's inertia L in tool space at the pose (its motors'

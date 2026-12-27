@@ -3628,6 +3628,7 @@ fn developer_hooks(
     mut measured: Local<usize>,
     mut told: Local<Option<f64>>,
     pictures: Query<(), With<Screenshot>>,
+    programs: Res<stage::Programs>,
 ) {
     let Ok(path) = std::env::var("SIM_APP_SCREENSHOT") else { return };
     state.frame += 1;
@@ -3881,6 +3882,8 @@ fn developer_hooks(
                 ghost.command(Command::StartCycle);
             }
         }
+        // Its first pictures are empty until the card's programs are made.
+        60 if std::env::var_os("SIM_APP_SOON").is_some() && !programs.ready() => state.frame -= 1,
         // Soon, where a frame takes a second and nothing is being worked out.
         60 if std::env::var_os("SIM_APP_SOON").is_some() => state.frame = 539,
         // Nearer, to the picked part where there is one, in time for the camera to have come to rest.

@@ -242,13 +242,13 @@ python crates/sim-py/examples/own_controller.py
 ```
 
 ```text
-single-axis: inertia at the motor 0.0001452 kg m^2
-built-in cascade: peak torque 0.381 N m, RMS 0.172 N m, RMS current 0.382 A, failing checks: none
-own PD:           peak torque 0.412 N m, RMS 0.166 N m, RMS current 0.368 A, failing checks: none; 1.58e-02 rad from the target at the end
+single-axis: inertia at the motor 0.0002311 kg m^2
+built-in cascade: peak torque 0.599 N m, RMS 0.265 N m, RMS current 0.248 A, failing checks: none
+own PD:           peak torque 0.594 N m, RMS 0.263 N m, RMS current 0.247 A, failing checks: none; 7.19e-03 rad from the target at the end
 ```
 
-Your controller against the drive's: the PD needs about the cascade's RMS torque (0.166 against 0.172 N m) and passes
-every check, but, having no integrator, stops 0.0158 rad short of the target against the guides' friction: add an I
+Your controller against the drive's: the PD needs about the cascade's RMS torque (0.263 against 0.265 N m) and passes
+every check, but, having no integrator, stops 0.0072 rad short of the target against the guides' friction: add an I
 part and run it again. The verdicts judge your run as they judge the built-in drive's.
 
 **FMU.** The same in any FMI 2.0 importer: [`fmu_controller.py`](fmu_controller.py) drives the single axis's FMU with
@@ -261,20 +261,20 @@ python examples/fmu_controller.py target/single-axis.fmu
 ```
 
 ```text
-inertia at the motor 0.0001452 kg m^2, kp 2.293 N m/rad, kd 0.03649 N m s/rad
+inertia at the motor 0.0002311 kg m^2, kp 3.649 N m/rad, kd 0.05808 N m s/rad
 time_s,setpoint_rad,angle_rad,error_rad,current_a
-0.100,1.8169,1.7264,9.05e-02,0.471
-0.200,10.0000,9.9324,6.76e-02,0.283
-0.300,18.1831,18.1780,5.06e-03,-0.037
-0.400,20.0000,19.9759,2.41e-02,0.130
-0.500,20.0000,19.9751,2.49e-02,0.127
-0.600,20.0000,19.9751,2.49e-02,0.127
-peak following error 9.615e-02 rad
+0.100,1.8169,1.7307,8.62e-02,0.294
+0.200,10.0000,9.9190,8.10e-02,0.247
+0.300,18.1831,18.1626,2.05e-02,0.046
+0.400,20.0000,19.9816,1.84e-02,0.063
+0.500,20.0000,19.9813,1.87e-02,0.064
+0.600,20.0000,19.9813,1.87e-02,0.064
+peak following error 9.741e-02 rad
 ```
 
-The script measures the inertia at the motor with two torques (1.452e-4 kg m², as the Python module's; by hand
-1.323e-4: the viscous friction differs between the two runs), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.025 rad short
-at rest, where 0.127 A still push against the friction a PD without integrator cannot overcome. The current is the
+The script measures the inertia at the motor with two torques (2.311e-4 kg m², as the Python module's; by hand
+1.844e-4: friction and the gearbox's no-load torque differ between the two runs, and the belt stretches), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.019 rad short
+at rest, where 0.064 A still push against the friction a PD without integrator cannot overcome. The current is the
 winding's, through the drive's current loop. In Simulink, Dymola or OpenModelica the same two
 inputs do it ([docs/fmi.md](../docs/fmi.md#your-own-controller-torque-and-velocity-mode)). These two run in
 `crates/sim-py/tests/test_examples.py`, not in the `sim-cli` test (an `sh` block).

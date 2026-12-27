@@ -391,7 +391,7 @@ velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 50.0 # [chosen]
 # Velocity loop gain, tuned with `sim-cli margins delta-linear --bands` for a phase margin of at least 35 degrees and a
 # gain margin of at least 6 dB in every run, also with motor and guide friction off. Found: at least 38.2 degrees and
-# 8.8 dB (friction off), 50.2 degrees and 10.1 dB (on); 58.9 degrees and 10.7 dB as configured. 0.3 left 26 degrees with
+# 8.8 dB (friction off), 50.2 degrees and 10.1 dB (on); 56.0 degrees and 10.5 dB as configured (27 December 2026). 0.3 left 26 degrees with
 # the belt's damping at its low bound, and Tn 0.01 s 34 degrees at a crossover near 21 Hz. Tn as short as that allows:
 # the integrator pushes the carriages through their guides' friction, and against the bristles' 5e5 N/m (the loop's
 # 0.25 * 50 / r^2 = 61 kN/m at a carriage) it settles with Tn (1 + 5e5 / 61e3) = 0.11 s; with Tn 0.02 s, 0.18 s, the

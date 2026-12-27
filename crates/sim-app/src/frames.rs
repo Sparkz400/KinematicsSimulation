@@ -4,6 +4,8 @@
 use crate::*;
 use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
 use bevy::diagnostic::{Diagnostic, DiagnosticsStore};
+use bevy::render::render_resource::PollType;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -25,6 +27,11 @@ pub const PARTS: [&str; 7] = [
     "ui-frames-render",
     "ui-frames-input",
 ];
+
+/// The most frames the card may have waiting. A slow one falls behind where nothing holds the renderer to the screen's
+/// rate, and each frame's buffers are held until it is drawn: Windows' software renderer on two cores filled 37 GB with
+/// the first sixty (27 December 2026).
+const AHEAD: usize = 2;
 
 /// The shares of the frames that took no longer than the columns' values, and those columns' text keys.
 pub const SHARES: [(f64, &str); 4] =
@@ -267,6 +274,15 @@ pub fn add(app: &mut App) {
     if let Some(app) = app.get_sub_app_mut(RenderApp) {
         let started = Arc::new(std::sync::Mutex::new(None::<Instant>));
         let begun = started.clone();
+        let mut sent = VecDeque::new();
+        let keep_pace = move |queue: Res<RenderQueue>, card: Res<RenderDevice>| {
+            sent.push_back(queue.submit([]));
+            if sent.len() > AHEAD {
+                // A card that is lost is told by the renderer.
+                let _ = card.poll(PollType::Wait { submission_index: sent.pop_front(), timeout: None });
+            }
+        };
+        app.add_systems(Render, keep_pace.after(RenderSystems::Render).before(RenderSystems::Cleanup));
         app.add_systems(
             Render,
             (

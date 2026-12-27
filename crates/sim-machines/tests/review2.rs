@@ -91,7 +91,7 @@ fn bad_config_values_are_refused_with_their_key() {
         // A no-load speed below the rated speed (rad/s of a motor, m/s of a linear motor).
         let slow = format!(
             "drive.no_load_speed_rad_s = {:?}",
-            0.9995 * entry.config().f64("drive.rated_speed_rad_s").unwrap()
+            0.9995 * hand::config(entry).f64("drive.rated_speed_rad_s").unwrap()
         );
         let table = [
             ("gearbox.backlash_rad = -0.001", "gearbox.backlash_rad"),

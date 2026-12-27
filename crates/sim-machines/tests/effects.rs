@@ -832,9 +832,9 @@ fn the_current_tool_turn_does_not_hammer_at_its_cycle_poses() {
 }
 
 /// The margin across a gearbox's play (`play_margin`) on the five-bar's tool turn, whose loop hammers across its 1 arcmin
-/// play at 0.08 N m s/rad: there it reads -4.86 dB, at 0.033 +2.82 dB (the gain and the 10 ms of integral time it was
+/// play at 0.08 N m s/rad: there it reads -3.99 dB, at 0.033 +3.67 dB (the gain and the 10 ms of integral time it was
 /// shipped with until 25 December 2026, which the figures below were worked out for), both saying the loop can hammer from
-/// 0.0457 (the loop gain is kv times the rest). Both with the rotor's friction at its high bound, 0.1 N m: with the
+/// 0.0504 (the loop gain is kv times the rest). Both with the rotor's friction at its high bound, 0.1 N m: with the
 /// config's 0.05 the loop at 0.08 swings under the test torque already, and nothing is measured. The time run from a kick
 /// with the friction off (`backlash_hammering`) is to hammer within 5 % of it, quiet at 0.95 times it and hammering at
 /// 1.05 times. With the config's friction it hammers between 0.06 and 0.07 (the friction still damps a swing of some
@@ -842,14 +842,15 @@ fn the_current_tool_turn_does_not_hammer_at_its_cycle_poses() {
 /// impedance, which put it at 0.049, and the loop hammered at 0.95 times that.
 ///
 /// By hand, the first harmonic alone. At the rotor the gear is k = 8250.592 / 64 = 128.9 N m/rad with c = 5 / 64 =
-/// 0.0781 N m s/rad between J_m = 9.3e-6 + 6.7e-6 = 1.6e-5 and J_L = (2.0e-3 + 8.33e-3) / 64 = 1.614e-4 kg m2, the half
+/// 0.0781 N m s/rad between J_m = 1.10e-5 (with the holding brake) + 6.7e-6 = 1.77e-5 and J_L = (2.0e-3 + 8.33e-3) / 64 = 1.614e-4 kg m2, the half
 /// play b = 8 * 1.4545e-4 = 1.164e-3 rad. Over a twist A sin t the flanks pass k (A sin t - b) + c w A cos t beyond b, as
 /// long as it pushes; its first harmonic over the twist's speed is the impedance N(A, w), and the loop reaches -1 at the
-/// gain g where 1 + g C / (J_m s + N J_L s / (N + J_L s)) = 0, C = L / P measured. The least g over A is 0.0413 at 490
+/// gain g where 1 + g C / (J_m s + N J_L s / (N + J_L s)) = 0, C = L / P measured. The least g over A is 0.0463 near 490
 /// Hz, A = 1.4 b: at 500 Hz c w = 245 > k = 129, so the force has turned to a pull, and is cut, soon after the twist's
 /// peak, and the damper is lost over the closing half of the contact. (With the harmonics 3 to 7 of twist and force in
 /// the same balance the fold comes at 0.0436, 475 Hz: worked out beside this test, not in it.) Without the cut, N = kappa(A)
-/// (c + k / s), it is the 0.049 of before, the rotor alone at 426 Hz.
+/// (c + k / s), it is 0.0548, the rotor alone at 405 Hz. (Without the brake
+/// on the rotor, until 27 December 2026: 0.0413 and 0.0495, the time run's 0.0457.)
 #[test]
 fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
     use sim_components::analysis::{backlash_hammering, velocity_loop_margins, velocity_loop_response};
@@ -886,7 +887,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         let n = b[0] * b[0] + b[1] * b[1];
         [(a[0] * b[0] + a[1] * b[1]) / n, (a[1] * b[0] - a[0] * b[1]) / n]
     };
-    let (k, c, jm, jl): (f64, f64, f64, f64) = (8250.592 / 64.0, 5.0 / 64.0, 1.6e-5, 10.33e-3 / 64.0);
+    let (k, c, jm, jl): (f64, f64, f64, f64) = (8250.592 / 64.0, 5.0 / 64.0, 1.77e-5, 10.33e-3 / 64.0);
     let mut closed = at(0.033, true);
     closed.set_text("effects.gearbox_backlash = false").unwrap();
     let band: Vec<f64> = (0..=40).map(|i| 380.0 + 8.0 * i as f64).collect();
@@ -924,7 +925,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
         least
     };
     let (cut, whole) = (first_harmonic(true), first_harmonic(false));
-    assert!((cut / 0.0413 - 1.0).abs() < 0.01 && (whole / 0.0495 - 1.0).abs() < 0.01, "{cut} and {whole} by hand");
+    assert!((cut / 0.0463 - 1.0).abs() < 0.01 && (whole / 0.0548 - 1.0).abs() < 0.01, "{cut} and {whole} by hand");
     assert!(cut < onset && onset < 1.12 * cut && onset < 0.95 * whole, "{onset} against {cut} and {whole} by hand");
 }
 

@@ -138,7 +138,21 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
     } else {
         toml::Value::Float(value)
     };
-    cfg.set(path, value)
+    cfg.set(path, value)?;
+    // A motor's torque constant only falls as its iron saturates: the one at the highest current is at most the one at
+    // rest, whichever of the two the bound moves.
+    let table =
+        ["torque_constant_at_max_current_nm_a", "torque_constant_nm_a"].iter().find_map(|k| path.strip_suffix(k));
+    if let Some(table) = table {
+        let highest = format!("{table}torque_constant_at_max_current_nm_a");
+        let constant = cfg.f64(&format!("{table}torque_constant_nm_a"));
+        if let (Ok(constant), Ok(at_most)) = (constant, cfg.f64(&highest))
+            && at_most > constant
+        {
+            cfg.set(&highest, constant.into())?;
+        }
+    }
+    Ok(())
 }
 
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
@@ -199,8 +213,16 @@ const PATH_EFFECTS: [(&str, &[&str]); 49] = [
 ];
 
 /// Whether `path` is a value only an effect uses (`PATH_EFFECTS`), and that effect is off in `cfg`, or a value no cycle
-/// uses: varying it would only run the cycle again for nothing.
+/// uses (the warmth of a gearbox where there is none): varying it would only run the cycle again for nothing.
 fn effect_off(cfg: &Config, path: &str) -> bool {
+    // A coupling (a ratio of 1 on every motor) warms no gearbox.
+    if path.starts_with("thermal.gearbox_")
+        && cfg.leaves().iter().all(|(key, ratio)| {
+            !(key.starts_with("gearbox.") && key.ends_with(".ratio")) || ratio.as_float() == Some(1.0)
+        })
+    {
+        return true;
+    }
     PATH_EFFECTS.iter().any(|(start, effects)| {
         path.starts_with(start) && !effects.iter().any(|effect| cfg.bool(&format!("effects.{effect}")).unwrap_or(false))
     })

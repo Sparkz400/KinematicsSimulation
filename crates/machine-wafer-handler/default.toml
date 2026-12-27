@@ -406,7 +406,7 @@ velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 50.0 # [chosen]
 # Velocity loop of the column's and the upper arm's drives, checked with `sim-cli margins wafer-handler --bands`.
 velocity_kp_nm_s_rad = 0.035 # [chosen]
-velocity_tn_s = 0.03 # [chosen]
+velocity_tn_s = 0.05 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
@@ -457,8 +457,10 @@ standstill_window_rad = 0.1 # [chosen]
 torque_band = 0.0 # [chosen]
 
 # The Z motor's velocity loop, tuned with `sim-cli margins wafer-handler` against the column's axial mode on the screw
-# (`screw.axial_damping_ratio`, the loop's peak at 475 Hz): 58.9 degrees and 13.6 dB, with friction off 67.9 degrees and
-# 10.3 dB (26 December 2026; the column 48.4 degrees and 8.5 dB, the upper arm 38.3 degrees and 8.3 dB with friction off).
+# (`screw.axial_damping_ratio`, the loop's peak at 475 Hz): 61.8 degrees and 14.1 dB with the Tn below, with friction off 67.9 degrees and
+# 10.3 dB (at 0.03 s, 26 December 2026; the column 48.4 degrees and 8.5 dB, the upper arm 38.3 degrees and 8.3 dB with friction off). Over
+# every bound the upper arm kept 31.5 degrees with the forearm's centre at 0.24 m, so since 27 December 2026 the shared Tn is
+# 0.05 s for 0.03 s: every drive at least 40.3 degrees and 8.6 dB, friction on and off; settling 0.052 mrad for 0.040, of 0.2.
 # With the former made-up screw 0.0443 left 21.4 degrees and 3.87 dB without friction (the mode through 0 dB at 474 Hz).
 [drive.3]
 velocity_kp_nm_s_rad = 0.02 # [chosen]

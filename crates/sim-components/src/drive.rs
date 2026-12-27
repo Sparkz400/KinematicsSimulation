@@ -2353,18 +2353,18 @@ pub(crate) fn common_node(links: &[[f64; 2]], open: f64, ohm: f64, dt: f64) -> f
 
 /// One base step of the DC link that all `drives` share, after their current loops: one Line Module, one DC
 /// link, as on a SINAMICS S120. What a braking motor feeds back, a motoring one draws; only the net power
-/// charges the capacitors. The link has the capacitance of all drives together (each brings
-/// `ratings.dc_link_capacitance_uf`), one chopper with one braking resistor of the `[ratings]` powers, and one
+/// charges the capacitors. The link has the capacitance of all drives together (each brings its own
+/// `ratings.dc_link_capacitance_uf`, `own` in the order of the drives), one chopper with one braking resistor of the `[ratings]` powers, and one
 /// trip. Every drive shows the link's voltage, the powers of resistor, rectifier and line module and the trip as its own.
 ///
 /// Links that were apart until now (the switch came on a running machine) put their energies together.
-pub fn shared_dc_link(p: &DriveParams, drives: &mut [Drive]) {
+pub fn shared_dc_link(p: &DriveParams, own: &[DriveParams], drives: &mut [Drive]) {
     if drives.is_empty() {
         return;
     }
-    let stored: f64 = drives.iter().map(|d| 0.5 * p.dc_capacitance * d.dc_voltage * d.dc_voltage).sum();
+    let stored: f64 = drives.iter().zip(own).map(|(d, o)| 0.5 * o.dc_capacitance * d.dc_voltage * d.dc_voltage).sum();
     let power: f64 = drives.iter().map(|d| d.power).sum();
-    let step = dc_link_step(p, p.dc_capacitance * drives.len() as f64, stored, power);
+    let step = dc_link_step(p, own.iter().map(|o| o.dc_capacitance).sum(), stored, power);
     for drive in drives {
         drive.set_dc_link(p, step);
     }
@@ -2509,7 +2509,7 @@ pub(crate) mod tests {
             for _ in 0..(0.1 / p.current_cycle).round() as usize {
                 drives.iter_mut().for_each(|d| d.current_loop(p, 100.0));
                 if p.shared_dc_link {
-                    shared_dc_link(p, &mut drives);
+                    shared_dc_link(p, &[p.clone(), p.clone()], &mut drives);
                 }
                 for (burned, d) in burned.iter_mut().zip(&drives) {
                     *burned += d.resistor_power * p.current_cycle;
@@ -2558,12 +2558,18 @@ pub(crate) mod tests {
         // each are 12.5835 J + 8.4835 J on 940 uF, 211.72 V.
         let (mut drives, _) = run(&apart);
         drives.iter_mut().for_each(|d| d.power = 0.0);
-        shared_dc_link(&shared, &mut drives);
+        shared_dc_link(&shared, &[shared.clone(), shared.clone()], &mut drives);
         assert!(
             (drives[0].dc_voltage - 211.72).abs() < 0.01 && drives[1].dc_voltage == drives[0].dc_voltage,
             "{} V",
             drives[0].dc_voltage
         );
+        // Drives of different size, 470 uF at 231.40 V and 1410 uF at 190 V: 12.5835 J + 25.4505 J on 1880 uF, 201.15 V.
+        let big = DriveParams { dc_capacitance: 1410e-6, ..shared.clone() };
+        let (mut drives, _) = run(&apart);
+        drives.iter_mut().for_each(|d| d.power = 0.0);
+        shared_dc_link(&shared, &[shared.clone(), big], &mut drives);
+        assert!((drives[0].dc_voltage - 201.15).abs() < 0.01, "{} V", drives[0].dc_voltage);
     }
 
     /// The DC link against a hand calculation. The motor turns at 100 rad/s and brakes with 0.45 N m: 1 A

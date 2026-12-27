@@ -202,11 +202,12 @@ the cycle: peak and RMS torque, thermal utilisation, winding rise, energy and th
 still while you drive: judge the following of your own setpoints yourself.
 
 `crates/sim-py/examples/own_controller.py` is a worked example: it measures the inertia at the motor with two torques
-(1.452e-4 kg m^2 on the belt axis; by hand 6.208 kg with the belt (0.0198944/5)^2 + 1e-4/25 + 0.3e-4 = 1.323e-4, which
-it reads with friction, losses and belt stretch off: the viscous friction differs between the two runs), tunes a
+(2.311e-4 kg m^2 on the belt axis; by hand 6.208 kg with the belt (0.0198944/5)^2 + 2e-5/25 + 0.43e-4 + 0.423e-4 =
+1.844e-4, which it reads with friction, losses and belt stretch off: the friction and the gearbox's no-load torque differ
+between the two runs, and the belt stretches), tunes a
 PD on the motor angle for 20 Hz, runs it at 1 kHz on the move the built-in cascade runs, and prints both runs' load and
-failing checks. The PD needs about the RMS torque of the cascade (0.166 against 0.172 N m) and, having no integrator,
-stops 0.016 rad short against the guides' friction.
+failing checks. The PD needs about the RMS torque of the cascade (0.263 against 0.265 N m) and, having no integrator,
+stops 0.007 rad short against the guides' friction.
 
 ## Parameter sweeps
 

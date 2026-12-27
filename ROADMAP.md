@@ -85,6 +85,13 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   9800X3D: hexapod 0.47 s, hexapod on cranks 0.50 s, six-axis arm 0.70 s, spatial cable robot 0.73 s, palletiser 0.88 s, arm
   on a track 0.92 s, two SCARA arms 1.2 s, stacker crane 1.5 s, the slowest. The CI job
   `work` counts the work of a simulated second and fails when it grows by a tenth.
+- `contact` judges the tool point only, not the arm's links, and no clamping; its figures do not replace the measurement
+  ISO/TS 15066 asks for. `cell` runs from the command line, Python and MCP; the app shows one machine at a time.
+- Paths: with a process force, the time-optimal plan of a program that mixes feeds and rapids does not count the force when
+  it shares out the motors' reserve; the run afterwards does and judges it. KRL and RAPID corners take the config's
+  tolerance, not the program's own.
+- The order of named parts can change the retuned velocity gain a little.
+- `verdicts` of the stacker crane takes 26 s: its steps cannot be longer than 62.5 µs.
 - Life estimates: no belt life (no maker publishes a method); the gearbox's gearing by Palmgren-Miner on Siemens'
   two torque figures, not Siemens' own damage method.
 - Machine files: a scissor lift driven by a cylinder between its arms; a linkage or scissor lift beside other mechanisms
@@ -96,6 +103,9 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   were looked at in single pictures, how the motion looks over time not watched.
 - App: smoothing over several pictures (TAA) is off at first, because it makes thin moving ropes paler. Ray tracing while
   the machine moves is experimental and needs a card that can.
+- Exports (MuJoCo, URDF and ROS 2, 3MF, KRL, RAPID, G-code): checked by this repository's own tests, not
+  opened in ROS 2, a slicer or a robot controller. SpaceMouse and touch are written and not tried on the devices.
+- Costs and CO2 come from the user's own price list; `offer` does not list CO2.
 - FMI: asynchronous steps; the darwin64 binary in the shipped FMUs is built but run nowhere; import tested in Simulink or
   Dymola (checked with fmpy in CI, run in OpenModelica 1.27.1 through OMSimulator); the Modelica Association's `fmusim` and the FMU Compliance
   Checker. A Model Exchange FMU, which Modelica tools import as a block, is not written (docs/fmi.md says why).

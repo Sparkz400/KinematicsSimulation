@@ -1726,7 +1726,10 @@ impl Controller {
         let n = self.drives.len();
         let (links, each) = if self.params.shared_dc_link { (1, n) } else { (n, 1) };
         let mut held: Vec<[f64; 2]> = (0..links)
-            .map(|k| [self.motor_params[k].dc_capacitance * each as f64, self.drives[k].dc_voltage])
+            .map(|k| {
+                let own = self.motor_params[k..k + each].iter().map(|p| p.dc_capacitance).sum();
+                [own, self.drives[k].dc_voltage]
+            })
             .collect();
         let node = crate::drive::common_node(&held, open, ohm, dt);
         let mut drawn = 0.0;
@@ -1811,7 +1814,7 @@ impl Controller {
             torque[k] = drive.torque;
         }
         if self.params.shared_dc_link {
-            shared_dc_link(&self.params, &mut self.drives);
+            shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
         }
         self.track_stop(step, machine, state);
         if ramps.iter().all(Option::is_none) {
@@ -2680,7 +2683,7 @@ impl Controller {
                 *torque = drive.torque;
             }
             if self.params.shared_dc_link {
-                shared_dc_link(&self.params, &mut self.drives);
+                shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
             }
             self.track_stop(step, machine, state);
             return;
@@ -2875,7 +2878,7 @@ impl Controller {
             }
         }
         if self.params.shared_dc_link {
-            shared_dc_link(&self.params, &mut self.drives);
+            shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
         }
         // A drive that trips on DC link overvoltage takes all drives off, as `Command::Disable` does. Its
         // `tripped` stays until `Command::Enable`; its DC link discharges as a disabled drive's does, and an enable

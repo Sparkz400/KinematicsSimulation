@@ -291,14 +291,14 @@ fn the_default_cycle_passes_its_verdicts() {
     assert!(verdicts.iter().any(|v| v.check == "screw-speed"));
 }
 
-/// The tool turn's velocity loop at 0.08 N m s/rad hammers from flank to flank of its gearbox's 1 arcmin play, which
+/// The tool turn's velocity loop at 0.1 N m s/rad hammers from flank to flank of its gearbox's 1 arcmin play, which
 /// the small-signal measurement inside the play does not see where the rotor's friction is at its high bound, 0.1 N m:
-/// there it reads 74.7 degrees and 11.55 dB, but after the swept kick at rest (`backlash_hammering`) the loop keeps
-/// swinging at 690 Hz with 1.38 N m peak of the 1.95 N m the motor has (`sim-cli margins`, run 25 December 2026), so
+/// there it reads 85.8 degrees and 9.48 dB, but after the swept kick at rest (`backlash_hammering`) the loop keeps
+/// swinging at 670 Hz with 2.13 N m peak (`sim-cli margins`, run 27 December 2026; at 0.08 the rotor with its brake, 1.1e-5
+/// against 9.3e-6 kg m2 before, no longer does with that friction, only with the config's), so
 /// `velocity_loop_margins` calls it not stable at the start pose. With the config's 0.05 N m the test torque alone sets it
 /// off and the measurement is not valid, since 24 December, when the gear's drag and the shaft's breaking away, which
-/// damped it at rest, left the measurement. At 0.1 it hammers at 680 Hz, hardest (2.39 N m) with the payload on, alike
-/// at the start and over the pick with the tool turned by 90 degrees (1.45 N m at most without the payload); at the
+/// damped it at rest, left the measurement. At 0.1 it hammers at 665 Hz, hardest (2.26 N m) with the payload on; at the
 /// 0.025, and at 0.06, it does not at any of the cycle's poses. All that behind the drive's shared speed filter, 0.1 ms,
 /// with 40 ms; nor does the shipped loop, behind a filter of its own.
 #[test]
@@ -311,16 +311,16 @@ fn the_tool_turn_hammering_across_its_play_is_found_by_the_margins() {
         cfg.set_text("drive.4.velocity_tn_s = 0.04").unwrap();
         cfg
     };
-    let mut sealed = at(0.08);
+    let mut sealed = at(0.1);
     sealed.set_text("motor.friction_coulomb_nm = 0.1").unwrap();
     let m = velocity_loop_margins(&ENTRY, &sealed, &[]).unwrap()[0].1[3];
-    let h = m.hammering.expect("0.08 hammers");
+    let h = m.hammering.expect("0.1 hammers");
     assert!(m.valid && m.gain_margin_db > 0.0 && !m.stable(), "{m:?}");
     // The start pose's run (the first).
-    assert!((h.frequency_hz - 690.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
+    assert!((h.frequency_hz - 670.0).abs() < 15.0 && h.torque_nm > 0.3 && h.pose == 0, "{h:?}");
     let h = backlash_hammering(&ENTRY, &at(0.1), 3).unwrap().expect("0.1 hammers");
     let payload_on = margin_payloads(&at(0.1)).unwrap()[h.pose];
-    assert!((h.frequency_hz - 675.0).abs() < 15.0 && (h.torque_nm - 2.41).abs() < 0.05 && payload_on, "{h:?}");
+    assert!((h.frequency_hz - 675.0).abs() < 15.0 && (h.torque_nm - 2.26).abs() < 0.05 && payload_on, "{h:?}");
     for kv in [0.025, 0.06] {
         assert_eq!(backlash_hammering(&ENTRY, &at(kv), 3).unwrap(), None, "{kv}");
     }

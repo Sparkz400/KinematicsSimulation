@@ -149,8 +149,10 @@ kv_1_s = 50.0 # [chosen]
 # cycle's other stop, read 34.0 degrees friction off at 0.18 (crossover 24 Hz, low against the integrator's corner:
 # a lower gain gives less, 29.2 at 0.15); at 0.20 at least 36.6 degrees and 9.7 dB there, and over the bounds at the
 # start at least 35.5 degrees and 9.0 dB friction off (0.21 left 34.3 there), 42.6 and 10.0 with friction.
+# Tn 0.02 s since 27 December 2026: with the catalogue's rotor and brake 0.01 s left 28.2 degrees at the 4 kg payload,
+# friction off and the roll at pi. 0.02 s keeps at least 40.4 degrees and 14.4 dB; settling 0.112 mrad for 0.081, of 0.3.
 velocity_kp_nm_s_rad = 0.2 # [chosen]
-velocity_tn_s = 0.01 # [chosen]
+velocity_tn_s = 0.02 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one

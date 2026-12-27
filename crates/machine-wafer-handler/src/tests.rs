@@ -520,10 +520,10 @@ fn the_energy_closes_with_the_screw_stiffness_following_the_nut() {
 fn the_budget_closes_with_a_hysteresis_behind_the_screw() {
     let budget = |hysteresis: bool| {
         let mut cfg = ENTRY.config();
+        for key in ["gearbox", "gearbox.3"] {
+            cfg.set_text(&format!("{key}.hysteresis_rad = {}", if hysteresis { 1e-3 } else { 0.0 })).unwrap();
+        }
         if hysteresis {
-            for key in ["gearbox", "gearbox.3"] {
-                cfg.set_text(&format!("{key}.hysteresis_rad = 1e-3")).unwrap();
-            }
             assert!(WaferHandler::new(&cfg).unwrap().lift.joint.gearbox.hysteresis > 0.0);
         }
         let mut sim = Sim::new(&ENTRY, &cfg).unwrap();

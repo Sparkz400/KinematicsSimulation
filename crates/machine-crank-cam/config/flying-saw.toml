@@ -153,6 +153,9 @@ velocity_delay_cycles = 1 # [chosen]
 # Tn 0.03 s, kv 50 (until 15 November): 33.9 degrees, 13.5 um. A notch at 470 Hz took phase where the loop crosses at
 # the softest gearbox damping of the bounds: 2.8 dB. The friction characteristic below stays: the
 # machine's own model (drive.friction_feedforward_model = "machine") left the same creep.
+# The notch at 300 Hz since 27 December 2026: the rotor with its brake (the catalogue's) is heavier and brought the mode
+# from 351 to 301 Hz; the notch left at 360 Hz kept 7.0 degrees and 1.1 dB at the softest gearbox damping of the bounds,
+# friction off. At 300 Hz at least 40.9 degrees and 14.5 dB, 32 um at rest (`sim-cli verdicts`, 250 allowed).
 kv_1_s = 57.0 # [chosen]
 velocity_kp_nm_s_rad = 0.25 # [chosen]
 velocity_tn_s = 0.04 # [chosen]
@@ -198,7 +201,7 @@ encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (cat
 velocity_filter_s = 0.1e-3 # [chosen]
 torque_filter_s = 0.1e-3 # [chosen]
 # With effects.notch_filter (on here): the gearbox and rack's resonance, see the velocity loop above.
-notch_frequency_hz = 360.0 # [chosen]
+notch_frequency_hz = 300.0 # [chosen]
 notch_bandwidth_hz = 250.0 # [chosen]
 encoder_noise_counts = 4.0 # [estimate] no drive maker prints it
 current_noise_a = 0.01 # [estimate] no drive maker prints it

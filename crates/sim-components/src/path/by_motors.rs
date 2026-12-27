@@ -683,10 +683,13 @@ pub(super) fn piece_places(
                     return Err(CommandError { key: "error-path-torque" });
                 }
                 if rated.is_finite() {
-                    let room = (1.0 - KEPT_BACK) * reserve * rated;
-                    if (ratio * e).abs() >= room {
+                    // The margin is of what the motion adds: what holds the load is known (a crane's hoist holds its load
+                    // at 57 % of its gearbox's rating, with a margin of 0.7 on a reserve of 0.8 for the load's swing).
+                    let (held, most) = ((ratio * e).abs(), (1.0 - KEPT_BACK) * reserve / limits.margin * rated);
+                    if held >= most {
                         return Err(CommandError { key: "error-path-torque" });
                     }
+                    let room = held + limits.margin * (most - held);
                     rows.push([ratio * c_load, ratio * d_load, ratio * e, -room, room]);
                 }
             }

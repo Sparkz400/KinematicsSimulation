@@ -244,3 +244,48 @@ fn guide_moments_without_a_rating_are_named() {
     assert_eq!(named("0.03", false).as_deref(), Some(missing));
     assert_eq!((named("0.03", true), named("0.0", false)), (None, None));
 }
+
+/// A rated gearbox is judged: every motor whose gearbox has a highest torque reports what its gearbox gives
+/// (`gearbox.<id>.output_torque`), or the check "gearbox-peak" would be left out without a word (the crane's and the
+/// cable robots' were until 27 December 2026). At rest the crane's hoist gives the load's weight on its drum.
+#[test]
+fn every_rated_gearbox_reports_its_torque() {
+    let mut left = Vec::new();
+    for entry in sim_machines::MACHINES {
+        let cfg = entry.config();
+        let machine = (entry.build)(&cfg).unwrap();
+        let signals = machine.signal_infos();
+        for motor in machine.motors() {
+            let own = sim_components::catalog::motor_config(&cfg, motor.id).unwrap();
+            let id = format!("gearbox.{}.output_torque", motor.id);
+            // (A ratio of 1 is a coupling, which takes the shared rating with it but is no gearbox.)
+            if own.f64("gearbox.ratio").is_ok_and(|ratio| ratio != 1.0)
+                && own.f64("ratings.gearbox_max_torque_nm").is_ok()
+                && !signals.iter().any(|s| s.id == id)
+            {
+                left.push(format!("{}: {}", entry.id, motor.id));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Each bound alone is a machine that can be built: one that is not (a planar motor's torque constant at its highest
+/// current above the one at rest, `set_bounded`) took the whole study of the bounds down with it.
+#[test]
+fn every_bound_of_every_machine_can_be_built() {
+    let mut refused = Vec::new();
+    for entry in MACHINES {
+        let cfg = entry.config();
+        for (path, low, high) in sim_components::analysis::bounds(&cfg).unwrap() {
+            for value in [low, high] {
+                let mut at = cfg.clone();
+                sim_components::analysis::set_bounded(&mut at, &path, value).unwrap();
+                if let Err(e) = sim_components::Sim::new(entry, &at) {
+                    refused.push(format!("{}: {path} = {value}: {e:?}", entry.id));
+                }
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
+}

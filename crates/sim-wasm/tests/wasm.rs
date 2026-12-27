@@ -1029,7 +1029,13 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
         for (w, n) in wv.iter().zip(nv) {
             assert_eq!(w["check"], n["check"]);
             let what = format!("{id} {} {}", w["check"], w["motor"]);
-            let near = if n["check"] == "thermal-warm-start" { 5.0 } else { 1.0 };
+            // The largest tooth load is a peak of the ringing in the backlash, which rounding alone moves: native too, 0.1529
+            // to 0.1574 of the limit on the T-gantry with its payload changed in the 9th to the 14th digit.
+            let near = if ["thermal-warm-start", "belt-tooth-load"].contains(&n["check"].as_str().unwrap()) {
+                5.0
+            } else {
+                1.0
+            };
             let limit = near * n["limit"].as_f64().unwrap_or(0.0).abs();
             for key in ["value", "limit"] {
                 // A life goes with the load to the power of 3 to 10, and beyond 1e6 h the results only say so.

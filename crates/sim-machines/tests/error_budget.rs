@@ -86,9 +86,12 @@ fn the_bars_and_the_rest_are_the_whole_error() {
             }
         }
     }
-    // The gantry's belts at rest hold the vertical axis: calculated from their stiffness within a tenth of the run.
+    // The gantry's belts at rest hold the vertical axis: calculated from their stiffness within a tenth of the run, without
+    // the gearboxes' play (with it the run without the belts' stretch stops on its other flank: 7.9e-5 m against 6.3e-5).
     let entry = find("t-gantry").unwrap();
-    let found = budget(entry, &entry.config()).unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.gearbox_backlash = false").unwrap();
+    let found = budget(entry, &cfg).unwrap();
     let belt = bar(of(&found, "error-at-rest"), "error-belt");
     assert!((belt.calculated.unwrap() / belt.value - 1.0).abs() < 0.1, "{belt:?}");
 }

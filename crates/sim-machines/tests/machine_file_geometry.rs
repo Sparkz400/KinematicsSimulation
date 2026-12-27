@@ -538,9 +538,9 @@ fn an_elastic_self_locking_worm_sticks_and_slides_as_the_rigid_one() {
     sim_core::testkit::loss_budget(m);
 }
 
-/// The catalogue search for the XYZ portal's Z motor alone: a 1FK2103-2AH (rotor 9.3e-6 kg m2, 1.18 kg without brake,
+/// The catalogue search for the XYZ portal's Z motor alone: a 1FK2103-2AH (rotor 1.1e-5 kg m2 and 1.55 kg with its holding brake,
 /// on its paired S210) becomes [parts.mz], X and Y keep the shared motor, and the candidate costs that one motor's
-/// weight, 1.18 kg, not three. The Z motor's own velocity gain (0.01 N m s/rad) is retuned down for the lighter rotor.
+/// weight, 1.55 kg, not three. The Z motor's own velocity gain (0.01 N m s/rad) stays: it is the file's own Z motor.
 #[test]
 fn the_search_sizes_one_motor_of_a_machine_file() {
     let entry = file("xyz-portal.toml");
@@ -549,15 +549,16 @@ fn the_search_sizes_one_motor_of_a_machine_file() {
     let drive = paired_drive(article, "400v");
     let sized = with_motor_part(entry, &cfg, "mz", article, "400v", "", drive).unwrap();
     let rotor = |cfg: &Config, id: &str| motor_config(cfg, id).unwrap().f64("motor.rotor_inertia_kgm2").unwrap();
-    assert_eq!(rotor(&sized, "mz"), 9.3e-6);
+    assert_eq!(rotor(&sized, "mz"), 1.1e-5);
     assert_eq!((rotor(&sized, "mx"), rotor(&sized, "my")), (rotor(&cfg, "mx"), rotor(&cfg, "my")));
     let gain = motor_config(&sized, "mz").unwrap().f64("drive.velocity_kp_nm_s_rad").unwrap();
-    assert!(gain > 0.0 && gain < 0.01, "{gain}");
-    assert_eq!(motor_config(&sized, "mx").unwrap().f64("drive.velocity_kp_nm_s_rad").unwrap(), 0.04);
+    assert!(gain > 0.0 && gain <= 0.01, "{gain}");
+    assert_eq!(motor_config(&sized, "mx").unwrap().f64("drive.velocity_kp_nm_s_rad").unwrap(), 0.08);
 
     let found = search_motor(entry, &cfg, "400v", &|a: &str| a == article, None, "mz").unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!((found[0].article, found[0].drive, found[0].mass, found[0].cost), (article, drive, 1.18, 1.18));
+    assert_eq!((found[0].article, found[0].drive, found[0].mass, found[0].cost), (article, drive, 1.55, 1.55));
+    // The catalogue's weight without the brake.
     assert_eq!(motor_mass(article, "400v"), Some(1.18));
     assert!(found[0].result.is_some() || !found[0].refused.is_empty());
     assert!(search_motor(entry, &cfg, "400v", &|a: &str| a == article, None, "mq").is_err());

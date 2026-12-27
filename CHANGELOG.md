@@ -60,6 +60,14 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - `safety.hazard_height_m = 0` counts as not given.
 - Derating by air and altitude is judged on the continuous torque and the winding's rise, not on the peak torque.
 - `capability` and the workspace map keep the drive's current, the speed limit and the transmission's loss.
+- The time-optimal plan no longer slows a path for belt pulley bearings that last longer the faster they run. Its margin
+  on a gearbox's torque applies to what the motion adds, not to the held load: a crane's hoist plans within it.
+- The crane and the cable robots report `gearbox.<id>.output_torque`.
+- A DC link shared by drives of different size has the sum of their capacitances, not the first one's for each.
+- `--bands` on the planar motor stopped with an error. Goods on a clocked belt jumped where the belt starts again.
+- Velocity gains retuned over every bound on six machines (flying saw, rotary knife, parallel SCARA, wafer handler and others).
+- The 3D view on a slow or software-rendered card: frames piled up in memory until it ran out and the picture stayed
+  black. At most two are under way now.
 - A line or an arc cut into pieces took longer than the whole one. A larger corner tolerance could take longer than a
   smaller one.
 - Motors with a holding brake have the rotor with the brake: some 45 configs left it out (1FK2105-4AF 2.6 instead of

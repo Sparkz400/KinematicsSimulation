@@ -1261,12 +1261,11 @@ fn the_optimiser_shortens_the_cycle_within_the_verdicts() {
 }
 
 /// The robust optimiser steps back to the fastest setting that passes in the error bands. With one bound, the payload
-/// between 2 and 20 kg, each setting judged in the bands costs 2 * 1 + 1 = 3 cycles. The 14 cycles of search on the
-/// config as written accept velocity x1.5 (375 rad/s at the motor: above its rated 314 rad/s, within its maximum 420
-/// rad/s, which the search may use since 14 November), then acceleration x1.5, then jerk x1.5. The fastest leaves the
-/// belt slack with 20 kg on (24 kg at 15 m/s^2 pull 360 N against the 300 N pretension), the cycle as configured does
-/// not (so nothing is excused), the step before the last (acceleration x1.5) leaves it slack too, and the one before that
-/// (velocity x1.5 alone, 10 m/s^2) passes: four settings judged, 12 cycles, two steps back. The nominal search has no
+/// between 2 and 14 kg, each setting judged in the bands costs 2 * 1 + 1 = 3 cycles. The 14 cycles of search on the
+/// config as written accept velocity x1.8, then acceleration x1.5 (27 December 2026, the axis on its catalogue motor
+/// and gearbox). The fastest leaves the belt slack with 14 kg on (18 kg at 15 m/s^2 pull 270 N against twice what the
+/// pretension of 250 N leaves), the cycle as configured does not (so nothing is excused), the step before the last
+/// (velocity x1.8 alone, 10 m/s^2) passes: three settings judged, 9 cycles, one step back. The nominal search has no
 /// robust part, and its result fails in the bands where the robust one passes.
 #[test]
 fn the_robust_optimiser_steps_back_to_the_fastest_setting_that_passes_in_the_bands() {
@@ -1274,7 +1273,7 @@ fn the_robust_optimiser_steps_back_to_the_fastest_setting_that_passes_in_the_ban
         OptimiseOptions, Optimised, bounds, optimise_cycle, optimise_cycle_with, verdict_bands,
     };
     let mut cfg = ENTRY.config();
-    cfg.set_text("bounds = { mass = { payload_kg = [2.0, 20.0] } }").unwrap();
+    cfg.set_text("bounds = { mass = { payload_kg = [2.0, 14.0] } }").unwrap();
     let nominal = optimise_cycle(&ENTRY, &cfg, 14).unwrap();
     let found =
         optimise_cycle_with(&ENTRY, &cfg, &OptimiseOptions { max_runs: 14, robust: true, pareto: false, worst: false })
@@ -1282,7 +1281,7 @@ fn the_robust_optimiser_steps_back_to_the_fastest_setting_that_passes_in_the_ban
     let robust = found.robust.clone().unwrap();
     assert_eq!(
         (robust.nominal_fails.as_slice(), robust.excused.len(), robust.steps_back, robust.runs),
-        (["belt-least-tension"].as_slice(), 0, 2, 12),
+        (["belt-least-tension"].as_slice(), 0, 1, 9),
         "{robust:?}"
     );
     assert!(
@@ -1308,23 +1307,18 @@ fn the_robust_optimiser_steps_back_to_the_fastest_setting_that_passes_in_the_ban
 }
 
 /// The optimiser judged at the worst corner steps back to a setting that passes there, where the bands pass the fastest.
-/// Two bounds, the belt's pretension 270 to 300 N and the payload 2 to 14 kg: each alone keeps the belt taut at the
-/// fastest setting of the 14 cycles of search (the bands pass it; 4.3 N left with 14 kg), both at once, low pretension
-/// and heavy payload, do not. With two bounds a worst-corner search runs the cycle as configured and each bound alone at
-/// its low and high bound (2 * 2 + 1 = 5) and then corners, of which there are 2^2 = 4: 9 cycles at most. The search
-/// took three steps (velocity x1.5, above the motor's rated speed since 14 November, acceleration x1.5, jerk x1.5);
-/// judged are the fastest (5 + 4: its verdicts' sign corners are all four, one of them leaves the belt slack
-/// and the search stops there; three of the four and 26 cycles in all before 24 December, which had fewer checks), the cycle as configured (5 + 4, whole, to find what it fails itself: nothing), then the
-/// accepted steps from the fastest down (`fastest_passing`): step 2 (5 + 4, passes: 35.8 N left at the corner): 9 + 9 +
-/// 9 = 27 cycles, the result step 2, one step back (the bisection before 17 November judged step 1 too: 35 cycles).
-/// (Before 14 November the search took velocity x1.2 and the payload's bound was 18 kg, which leaves the belt slack
-/// alone at x1.5.) The bands' result fails `verdict_worst`, this
-/// one passes it.
+/// Two bounds, the belt's pretension 230 to 250 N and the payload 2 to 12 kg: each alone keeps the belt taut at the
+/// fastest setting of the 14 cycles of search (the bands pass it), both at once, low pretension and heavy payload, do
+/// not. With two bounds a worst-corner search runs the cycle as configured and each bound alone at its low and high
+/// bound (2 * 2 + 1 = 5) and then corners, of which there are 2^2 = 4: 9 cycles at most. The search took two steps
+/// (velocity x1.8, acceleration x1.5); judged are the fastest, the cycle as configured (to find what it fails itself:
+/// nothing) and the step between (it passes): 9 + 9 + 9 = 27 cycles, one step back. The bands' result fails
+/// `verdict_worst`, this one passes it.
 #[test]
 fn the_optimiser_at_the_worst_corner_steps_back_to_a_setting_that_passes_there() {
     use sim_components::analysis::{OptimiseOptions, Optimised, bounds, optimise_cycle_with, verdict_worst};
     let mut cfg = ENTRY.config();
-    cfg.set_text("bounds = { belt = { pretension_n = [270.0, 300.0] }, mass = { payload_kg = [2.0, 14.0] } }").unwrap();
+    cfg.set_text("bounds = { belt = { pretension_n = [230.0, 250.0] }, mass = { payload_kg = [2.0, 12.0] } }").unwrap();
     let options = OptimiseOptions { max_runs: 14, robust: true, pareto: false, worst: false };
     let bands = optimise_cycle_with(&ENTRY, &cfg, &options).unwrap();
     let worst = optimise_cycle_with(&ENTRY, &cfg, &OptimiseOptions { worst: true, ..options }).unwrap();
@@ -2992,7 +2986,7 @@ fn the_gripper_time_lengthens_the_dwells_and_moves_the_payload_switch_by_hand() 
 /// m g + m a / mu of the cup (`gripper::demand`). The rigid axis accelerates at 10 m/s^2 (the jerk-limited ramp
 /// reaches it), so 2 x 9.80665 + 2 x 10 / 0.5 = 59.6133 N, which the verdict sees within 5 % (61.86 N: the carriage follows the planned ramp with an overshoot of the servo, 10.56 m/s^2 at its peak). A cup holding 70 N passes,
 /// one holding 55 N fails. The optimiser counts the verdict as any other: with a cup of 63 N, which the cycle as
-/// configured passes, it stops where the cup still holds, a longer cycle than it finds with the hold not judged.
+/// configured passes, it keeps the acceleration the cup still holds, which it raises with the hold not judged.
 #[test]
 fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps_to_it() {
     use sim_components::analysis::{analyse_cycle, optimise_cycle, verdicts};
@@ -3032,7 +3026,11 @@ fn the_gripper_hold_judges_the_held_part_against_the_cup_and_the_optimiser_keeps
     // The same gripper and its time, the hold not judged (no safety factor).
     let free = with_gripper(&cup(63.0 / 60000.0), &["effects.belt_stretch = false"]);
     let unbound = optimise_cycle(&ENTRY, &free, 14).unwrap();
-    assert!(found.after.duration > unbound.after.duration + 1e-3, "{:?} against {:?}", found.changes, unbound.changes);
+    // (Its time may come out alike: the search raises the jerk instead, which asks nothing of the cup.)
+    let faster = |o: &sim_components::analysis::Optimised| {
+        o.changes.iter().any(|(path, ..)| path == "axis.x.max_acceleration_m_s2")
+    };
+    assert!(!faster(&found) && faster(&unbound), "{:?} against {:?}", found.changes, unbound.changes);
 }
 
 /// The cup's check needs a part that was held: with the held samples gone, as in a run whose pick never came, there is no

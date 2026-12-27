@@ -558,11 +558,11 @@ impl Mechanism for Conveyor {
         self.goods(q, &mut parts);
         if self.held > 0.0 {
             // At the end of the belt, before the plate that holds them.
-            let end = head - 0.15;
+            let end = head - STOP;
             parts.push(Part::new("stop", flat([0.02, w, 0.18]), [end + 0.01, 0.0, 0.1], [0.8, 0.25, 0.15]));
             for i in 0..2 {
-                let at = [end - 0.2 - 0.41 * i as f64, 0.0, 0.1015];
-                parts.push(Part::new("held-goods", flat([0.4, 0.3, 0.2]), at, [0.75, 0.6, 0.35]));
+                let at = [end - 0.5 * HELD - HELD_STEP * i as f64, 0.0, 0.1015];
+                parts.push(Part::new("held-goods", flat([HELD, 0.3, 0.2]), at, [0.75, 0.6, 0.35]));
             }
         }
         let geared = Some([0.05, 0.1]);
@@ -605,6 +605,10 @@ impl Mechanism for Conveyor {
     }
 }
 
+/// From the head drum's axis back to the stop, the length of a held box and from one of the two to the next, m, as drawn.
+const STOP: f64 = 0.15;
+const HELD: f64 = 0.4;
+const HELD_STEP: f64 = 0.41;
 /// A roller's radius, as drawn.
 const ROLLER: f64 = 0.03;
 
@@ -613,11 +617,19 @@ impl Conveyor {
     fn before(&self) -> f64 {
         0.5 * self.load_length + 0.2
     }
-    /// Where the goods are drawn: on a clocked belt, which runs on, the next ones come where these have left the run.
+    /// The length of the goods held at the belt's end (`HELD`), from the stop back.
+    fn held_length(&self) -> f64 {
+        if self.held > 0.0 { STOP + HELD_STEP + HELD } else { 0.0 }
+    }
+    /// Where the goods are drawn: on a clocked belt, which runs on, they leave at the last stroke's end that is clear of
+    /// the held ones, and the next ones come.
     fn goods_at(&self, q: &[f64]) -> f64 {
         let [b, l] = self.slip(q);
         let x = q[0] + b + l;
-        if self.cycle.is_some() { x.rem_euclid(self.run) } else { x }
+        let Some((cam, ..)) = &self.cycle else { return x };
+        let pitch = cam.at(1.0)[0];
+        let room = (self.length - self.before() - self.held_length() - 0.5 * self.load_length).min(self.run);
+        x.rem_euclid(pitch * (room / pitch).floor().max(1.0))
     }
     /// The goods as a row of boxes over their length.
     fn goods(&self, q: &[f64], parts: &mut Vec<Part>) {

@@ -89,13 +89,22 @@ fn an_unstable_gain_is_lowered_to_one_that_meets_the_targets() {
 /// again, and Kv is the config's own (it stayed lowered before 25 November 2026). The mode by hand, the rotor free against
 /// the carriage: pitch radius r = 27 x 2 mm / cos 19.5283 deg / 2 = 28.648 mm; rotor and gearbox (1.7e-4 + 4.23e-5) x 5^2 =
 /// 5.3075e-3 kg m2 and the pinion 1.89e-4 make 6.697 kg at the rack, against 65 kg 6.0714 kg; the gearbox's 34377.5 / r^2 =
-/// 4.1887e7 N/m behind the rack's 1e8 2.9522e7 N/m: 350.95 Hz. (367.3 Hz with 30 teeth, until 24 December 2026.)
+/// 4.1887e7 N/m behind the rack's 1e8 2.9522e7 N/m: 350.95 Hz. (367.3 Hz with 30 teeth, until 24 December 2026. The rotor without the
+/// holding brake the file has since: with it, 2.6e-4 kg m2, the gain margin no longer stops at this mode.)
 #[test]
 fn a_resonance_that_holds_the_gain_back_gets_a_notch_and_a_higher_gain() {
     let entry = entry("flying-saw");
-    let start = with(&entry.config(), &["effects.notch_filter = false".into(), format!("{KP} = 0.32")]);
+    let start = with(
+        &entry.config(),
+        &["effects.notch_filter = false".into(), "motor.rotor_inertia_kgm2 = 1.7e-4".into(), format!("{KP} = 0.32")],
+    );
     let without = velocity_loops(entry, &start, &Targets { notch: false, ..Targets::default() }).unwrap();
-    assert!(without.notches.is_empty() && without.motors[0].after.kp < 0.32, "{without:?}");
+    assert!(
+        without.notches.is_empty() && without.motors[0].after.kp < 0.32,
+        "{:?} {:?}",
+        without.notches,
+        without.motors
+    );
     let with_notch = velocity_loops(entry, &start, &Targets::default()).unwrap();
     let notch = with_notch.notches.first().copied().expect("a notch at the resonance");
     let mode = sim_components::analysis::modes_along(
@@ -196,7 +205,7 @@ fn a_notch_at_zero_hertz_is_none_for_that_motor_alone() {
 /// at the left with Z down, 22 November 2026), where with friction as configured alone `tune` found some 0.049 (the
 /// user guide's figure for it). Started at the shipped 0.029, the tuned config's margins measured by an independent
 /// call with motor and guide friction off are at least 35 degrees and 6 dB for every motor, and no motor's gain is
-/// above 0.045; with the friction-off pass taken out of `tune` they are not (about 33 degrees).
+/// above 0.11 (0.095 since the rotors have their brakes and the gearboxes their inertia, 0.045 before); with the friction-off pass taken out of `tune` they are not (about 33 degrees).
 #[test]
 fn the_gains_found_hold_their_margins_with_the_friction_off_too() {
     let entry = entry("t-gantry");
@@ -211,7 +220,7 @@ fn the_gains_found_hold_their_margins_with_the_friction_off_too() {
             );
         }
     }
-    assert!(tuned.motors.iter().all(|m| m.after.kp < 0.045), "{tuned:?}");
+    assert!(tuned.motors.iter().all(|m| m.after.kp < 0.11), "{:?}", tuned.motors);
 }
 
 /// A margin no loop can have, or one that lets a loop swing up, is refused before anything is measured.

@@ -110,6 +110,24 @@ fn a_vertical_cycle_needing_the_two_percent_allowance_passes_in_simulation() {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
+/// The belt pulleys' bearings last the longer the faster the gantry runs, their film grows with the speed: where they are
+/// the only limit near, slowing the path is no remedy. The user guide's spline path took 5.096 s that way until 27 December
+/// 2026, against 1.637 s without the limits over the cycle, at which the bearings last 22,851 h of the 20,000 h asked for.
+#[test]
+fn a_path_is_not_slowed_for_bearings_that_slowing_only_harms() {
+    let entry = sim_machines::find("t-gantry").unwrap();
+    let path = "line,0.3,0.35\nspline,0.45,0.3\nspline,0.55,0.15\nline,0.55,0.05";
+    let time = |limits: bool| {
+        let mut cfg = entry.config();
+        cfg.set("profile.time_optimal_cycle_limits", limits.into()).unwrap();
+        let sim = Sim::new(entry, &cfg).unwrap();
+        let points = sim.plan_path(&sim_components::path::parse(path).unwrap(), true).unwrap();
+        points[points.len() - 1].0
+    };
+    let (kept, free) = (time(true), time(false));
+    assert!((kept - free).abs() < 1e-9 && free < 1.7, "{kept} s against {free} s");
+}
+
 /// Asked for 1.3 times the hours its shortest-lived guide, screw, pulley bearing or gear lasts at full speed, a cycle runs
 /// slower and lasts them in the simulation: the plan's prediction of the lives, against the run it is made for. On the
 /// linear delta (belts and guides), the platform on screws, the screw axis and the arm on strain wave gears. The belt

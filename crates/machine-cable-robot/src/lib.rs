@@ -2339,6 +2339,14 @@ impl Machine for CableRobot {
         }
         out.push(SignalInfo::new("platform.condition", "group-platform", "quantity-condition-number", ""));
         for motor in &self.motors {
+            out.push(SignalInfo::new(
+                format!("gearbox.{}.output_torque", motor.id),
+                motor.key,
+                "quantity-gearbox-torque",
+                "N m",
+            ));
+        }
+        for motor in &self.motors {
             out.extend(TORQUE_PARTS.map(|part| {
                 SignalInfo::new(
                     format!("motor.{}.torque_{part}", motor.id),
@@ -2409,6 +2417,15 @@ impl Machine for CableRobot {
             out.extend([tension[k], (self.t_min - tension[k]).max(0.0), lengths[k]]);
         }
         out.push(self.condition(pose).unwrap_or(f64::INFINITY));
+        // What each gearbox gives its drum: its force at the cable on the drum's radius.
+        if self.elastic {
+            let at = |part: usize, k: usize| s[2 * self.n() + part * self.m() + k];
+            out.extend((0..self.m()).map(|k| {
+                self.drum_radius * self.winches[k].gearbox.torque(at(2, k), at(3, k), at(0, k), at(1, k)).output
+            }));
+        } else {
+            out.extend(self.rigid_solve(s, torque).3.iter().map(|f| self.drum_radius * f));
+        }
     }
 
     /// Torque breakdown (inertia and gravity as the least-norm shares of the platform's wrench, plus the winches' own

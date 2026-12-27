@@ -126,7 +126,7 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
   pull requests' list from them (the tests over 5 s on a runner, CI's runners have 4 cores), and without `--ci` the
   default's list as from a local full run.
 - `plc`: the OPC UA tests that run against the wall clock, one at a time (not on macOS, whose runners are too slow).
-- `sweeps` (the full run only): the long sweeps in fifteen groups (the slowest machines each alone), the
+- `sweeps` (the full run only): the long sweeps in seventeen groups (the slowest machines each alone), the
   last taking every sweep the others do not name; a group may take up to GitHub's 6 hours.
 - `doctests`, `python` (wheel, clippy of sim-py, pytest with one worker per core, the FMU check with fmpy,
   CAD mass tests; the tests marked slow only in the full run), `deny`, `wasm`.
@@ -135,7 +135,8 @@ The tests run on Windows before the pull request: `pwsh tools/prepr.ps1` (see ab
   it; more than a tenth above it fails, on any runner. `sh tools/work.sh` does the same locally. A change that needs more
   work on purpose, or saves some, writes the file anew with `UPDATE_WORK=1 sh tools/work.sh`; the pull request says why.
 
-The jobs that run the archive wait for `build` and `archives`, but run even when the other platform's build failed.
+On Linux the jobs that run the archive wait for the Linux `build` alone; the tests on Windows and macOS (`test-others`)
+wait for `build-others` and `archives`, and run even when the other platform's build failed.
 
 `.github/workflows/bench.yml` runs the Criterion benchmarks of `crates/sim-machines/benches` (one step and one pass of
 the default cycle per machine, building and changing a simulation, a time-optimal plan, a search on one and on all
