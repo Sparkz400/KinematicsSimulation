@@ -594,8 +594,8 @@ pub fn schema(entry: &MachineEntry, cfg: &Config) -> Result<Config, ConfigError>
 
 /// `schema` for a machine with `motors`; where they are not known, with the tables `cfg` gives a motor, unchecked.
 fn schema_with(entry: &MachineEntry, cfg: &Config, motors: Option<Vec<String>>) -> Result<Config, ConfigError> {
-    let mut text = entry.default_config.to_string();
     let default = entry.config();
+    let mut all = default.table().clone();
     for table in crate::catalog::PER_MOTOR_TABLES {
         let Some(shared) = default.get(table).ok().and_then(|v| v.as_table()) else { continue };
         let own = cfg.get(table).ok().and_then(|v| v.as_table()).into_iter().flatten();
@@ -605,25 +605,19 @@ fn schema_with(entry: &MachineEntry, cfg: &Config, motors: Option<Vec<String>>) 
         ids.sort_unstable();
         ids.dedup();
         for id in ids {
-            if shared.contains_key(id) {
-                continue;
-            }
-            if motors.as_ref().is_some_and(|m| !m.iter().any(|m| m == id)) {
+            if !shared.contains_key(id) && motors.as_ref().is_some_and(|m| !m.iter().any(|m| m == id)) {
                 return Err(ConfigError::Invalid(format!("{table}.{id}")));
             }
-            text.push_str(&format!(
-                "
-[{table}.{id}]
-"
-            ));
+            let Some(tables) = all.get_mut(table).and_then(|v| v.as_table_mut()) else { continue };
+            let keys = tables.entry(id).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+            // The default's own table for a motor names a few of its keys; a file may give it any of them.
+            let Some(keys) = keys.as_table_mut() else { continue };
             for (key, value) in shared.iter().filter(|(_, v)| !v.is_table()) {
-                text.push_str(&format!(
-                    "{key} = {value}
-"
-                ));
+                keys.entry(key.clone()).or_insert_with(|| value.clone());
             }
         }
     }
+    let text = toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?;
     crate::catalog::with_valve_keys(Config::parse(&text)?)
 }
 

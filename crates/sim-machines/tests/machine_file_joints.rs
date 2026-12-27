@@ -75,6 +75,9 @@ fn every_urdf_file_becomes_a_machine_file() {
     let mut seen = 0;
     for file in std::fs::read_dir(folder).unwrap() {
         let path = file.unwrap().path();
+        if path.extension().is_none_or(|e| e != "urdf") {
+            continue;
+        }
         let urdf = std::fs::read_to_string(&path).unwrap();
         let chain = Chain::from_urdf(&urdf).unwrap();
         let entry = load_file(&path).unwrap_or_else(|e| panic!("{e}"));
@@ -91,7 +94,7 @@ fn every_urdf_file_becomes_a_machine_file() {
         }
         seen += 1;
     }
-    assert_eq!(seen, 6);
+    assert_eq!(seen, 8);
     assert!(urdf_as_machine_file("<robot/>", "x").is_err());
 }
 

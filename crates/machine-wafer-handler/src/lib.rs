@@ -1232,7 +1232,8 @@ impl Machine for WaferHandler {
             let joint = &self.joints[k];
             // At rest the gearbox holds the link against its stops; gravity gives it nothing to hold, nor the bands.
             let out = -joint.output_torque(q[k], 0.0);
-            let rotor = joint.ratio() * (q[k] + if self.elastic { joint.gearbox.static_twist(out) } else { 0.0 });
+            let rotor =
+                joint.ratio() * (q[k] + if self.elastic { joint.gearbox.static_twist_at(q[k], out) } else { 0.0 });
             rotors.push(rotor);
             torque[k] = joint.ripple.invert(out / joint.ratio(), rotor);
         }

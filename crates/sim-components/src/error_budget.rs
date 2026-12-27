@@ -134,6 +134,7 @@ const CAUSES: [Cause; 10] = [
             "winch_friction",
             "dancer_friction",
             "slide_presliding",
+            "film_friction",
         ]),
         lever: &[("", "coulomb_n"), ("", "coulomb_nm")],
         factor: 0.5,

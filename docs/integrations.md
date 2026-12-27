@@ -202,8 +202,10 @@ is in here.
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — batch export of individual inputs | — use the CLI for the full input inventory | — no bulk inventory tool |
 | `component` | — evaluates a study file | — invoke the CLI with the study file | — no study file input |
+| `milling` | — evaluates a study file | — invoke the CLI with the study file | — no study file input |
 | `numerics` | "Check the cycle", "numerical error" | `numerics` | `check_sizing` |
 | `uncertainty` | — needs an explicit covariance model | — invoke the CLI with the correlations | — no covariance input |
+| `posterior` | — runs for minutes on a recording | `posterior` | — runs for minutes on a recording |
 | `sensitivity` | "Sensitivity" | `sensitivity`, `global_sensitivity` | `sensitivity` |
 | `step` | "Measure step and frequency response" | `step` | `loop_response` |
 | `bode` | "Measure step and frequency response" | `bode` | `loop_response` |
@@ -216,7 +218,7 @@ is in here.
 | `modes` | "Structural modes over the stroke", "Modes at the pose" | `modes` | `resonances` |
 | `linearise` | "Linear model…" | `linearise` | `linear_model` |
 | `workspace` | "Workspace map" | `workspace` | `workspace_map` |
-| `faults` | "Faults" | `faults` | `list_faults`, `inject_fault`, `clear_faults` |
+| `faults` | "Faults" | `faults`, `fault_dataset` | `list_faults`, `inject_fault`, `clear_faults` |
 | `diagnose` | "Diagnose" | `diagnose` | `diagnose_faults` |
 | `replay` | "Replay and fit" | `replay` | `replay_recording` |
 | `fit` | "Replay and fit", "Fit the belt stiffness" | `fit` | `fit_recording` |

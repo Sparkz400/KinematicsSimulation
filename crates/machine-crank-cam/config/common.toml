@@ -204,6 +204,9 @@ gearbox_drag = true
 # Off in this family: the hysteresis drops to nothing in one step where the flanks part at the play's edge, and the
 # press ram's acceleration, which needs the crank's jerk, jumps there.
 gearbox_lost_motion = false
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false

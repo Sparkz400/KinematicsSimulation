@@ -119,6 +119,9 @@ braking_resistor_heating = true
 gearbox_drag = true
 # The gearbox's flanks take the load over a band beyond the backlash (none here: a strain wave gear).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off: one stiffness.
 gearbox_stiffness_curve = false
 # Motor electrical and thermal model: the stator's iron loss (motor.stall_current_a) and the braking resistor's
@@ -275,6 +278,11 @@ efficiency_torque_nm = 33.0
 hysteresis_rad = 0.0
 lost_motion_band_rad = 0.0
 no_load_speed_rpm = 2000.0
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_drag [estimate]: the no-load running torque at the input at 2000 r/min.
 no_load_torque_nm = 0.05
 # With effects.gearbox_stiffness_curve [estimate]: K1 to 7 N m, K2 to 25 N m, K3 beyond.

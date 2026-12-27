@@ -37,6 +37,16 @@ A frequency response measured by the drive (the SINAMICS measuring function, the
 plot) is a CSV with the columns `frequency_hz` and `gain_rad_s_per_nm` (motor torque to motor speed),
 converted by hand: Siemens does not document the export of its measuring function.
 
+A gearbox measured on a bench of its own needs no machine, no map, no `[drive]` and no `[motor]`. Two tests, each a CSV
+with fixed columns, not together with other tests in one dataset:
+
+- `gearbox-warm-up`, turning without a load, a row per window of some seconds: `time` (s), `lubricant temperature`,
+  `housing temperature`, `ambient temperature` (degC) and, at the input, `mean speed` (rad/s, its amount), `power` (W),
+  `steady speed` (rad/s) and `steady torque` (N m): the friction at the speed the window held, both 0 where it held none.
+  The first recording has to hold two speeds.
+- `transmission-error`: `output angle` (rad) and `transmission error` (rad), the output's angle less the input's over the
+  ratio; no `sample_time_s`.
+
 ## Anonymisation
 
 Before a dataset is published, remove what identifies people, sites, networks or machines:

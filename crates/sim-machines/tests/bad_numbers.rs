@@ -295,6 +295,8 @@ shipped_config! {
     config_arm_tool: "urdf-arm", "crates/machine-joint-kit/config/arm-tool.toml";
     config_arm5_tool: "urdf-arm", "crates/machine-joint-kit/config/arm5-tool.toml";
     config_arm7_tool: "urdf-arm", "crates/machine-joint-kit/config/arm7-tool.toml";
+    config_franka_fr3: "urdf-arm", "crates/machine-joint-kit/config/franka-fr3.toml";
+    config_kuka_iiwa14: "urdf-arm", "crates/machine-joint-kit/config/kuka-iiwa14.toml";
     config_scara_tool: "scara", "crates/machine-joint-kit/config/scara-tool.toml";
     config_toggle_press_cam: "toggle-press", "crates/machine-crank-cam/config/toggle-press-cam.toml";
     config_toggle_press_screw_cam: "toggle-press-screw",

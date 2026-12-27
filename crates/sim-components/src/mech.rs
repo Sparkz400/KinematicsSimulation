@@ -19,7 +19,7 @@ fn temperature_scale(cfg: &Config, leaf: &str) -> Result<f64> {
 // ---------------------------------------------------------------------------------------------
 // Temperature feedback
 
-const KELVIN: f64 = 273.15;
+pub(crate) const KELVIN: f64 = 273.15;
 
 /// With effects.thermal_feedback: what the temperatures of the parts do to friction, gearbox losses and belt
 /// stiffness. The config's values hold at `reference` (gearbox makers quote their no-load torque at 20 °C); the
@@ -862,6 +862,9 @@ impl GearDrag {
 pub struct ShaftFriction {
     pub coulomb: f64,
     pub viscous: f64,
+    /// Above 0 (a slide's effects.film_friction): the speed at which `viscous` holds, the drag of rolling contacts in oil
+    /// or grease following Palmgren's law around it (`viscous_at`). 0: in proportion to the speed.
+    pub film: f64,
     pub smoothing: f64,
     /// The breakaway level at rest; one below `coulomb` counts as `coulomb` (so with effects.motor_stiction off).
     pub stiction: f64,
@@ -887,6 +890,7 @@ impl ShaftFriction {
     pub const NONE: Self = Self {
         coulomb: 0.0,
         viscous: 0.0,
+        film: 0.0,
         smoothing: 1.0,
         stiction: 0.0,
         stribeck: 1.0,
@@ -933,12 +937,21 @@ impl ShaftFriction {
         self.seals * (self.coulomb + stribeck)
     }
 
+    /// The part of the friction that grows with the speed: c v, or with `film` c v_f (|v| / v_f)^(2/3) (`DRAG_EXPONENT`),
+    /// which is c v at v_f, more below it and less above.
+    pub fn viscous_at(&self, speed: f64) -> f64 {
+        if self.film == 0.0 {
+            return self.viscous * speed;
+        }
+        (self.viscous * self.film * (speed.abs() / self.film).powf(DRAG_EXPONENT)).copysign(speed)
+    }
+
     /// Torque opposing a positive speed.
     /// The gearbox's drag acts on the rotor with the seals' friction (every machine has this one call on its rotor), but
     /// its loss is the gearbox's: the machines book `drag_power` in the gearbox's loss, which warms the gearbox.
     pub fn torque(&self, speed: f64) -> f64 {
         self.level(speed) * smooth_sign(speed / self.smoothing)
-            + self.viscous * speed
+            + self.viscous_at(speed)
             + self.drag.torque(speed, self.oil)
     }
 
@@ -968,7 +981,7 @@ impl ShaftFriction {
         if self.presliding == 0.0 {
             return self.torque(speed);
         }
-        self.presliding_force(x, speed) + self.viscous * speed + self.drag.torque(speed, self.oil)
+        self.presliding_force(x, speed) + self.viscous_at(speed) + self.drag.torque(speed, self.oil)
     }
 
     /// `torque` along a plan (`Machine::planned_friction`): with `presliding`, the force `held` taken on by `dt` seconds at
@@ -978,7 +991,7 @@ impl ShaftFriction {
             return self.torque(speed);
         }
         *held = presliding_on(*held, speed * dt, self.level(speed), self.presliding);
-        *held + self.viscous * speed + self.drag.torque(speed, self.oil)
+        *held + self.viscous_at(speed) + self.drag.torque(speed, self.oil)
     }
 
     /// Ends a step: with `presliding`, the anchor moves to where the step ended (`Machine::after_step`).
@@ -1126,10 +1139,65 @@ pub struct Gearbox {
     /// Behind a ball screw with effects.screw_stiffness_with_position: the shaft's compliance follows the nut
     /// (`TravelCompliance`); the fields above hold it at the reference position. None: one stiffness for the stroke.
     pub travel: Option<TravelCompliance>,
+    /// With effects.transmission_error: where the output stands off the rotor's angle over the ratio without any load.
+    pub error: TransmissionError,
     /// What has come loose in the train between the motor and the output, in series with the springs above: a friction
     /// contact that passes at most `limit` ratio, by Coulomb's law with the train's springs as its stick (they wind up to
     /// the limit, then the contact slides by what is beyond, `commit`), and a play beside the backlash.
     pub loose: sim_core::Loose,
+}
+
+/// A gear's transmission error (effects.transmission_error): pitch errors, eccentric gears and tooth meshing put the
+/// unloaded output at s + e(s), s = phi / i the rotor's angle over the ratio, instead of at s. It repeats with the
+/// gear's own turns: e(s) = sum A_k sin(n_k s + p_k), n_k the order per output turn (`gearbox.transmission_error_orders`),
+/// A_k its amplitude at the output (`.._amplitudes_rad`) and p_k its phase (`.._phases_deg`).
+///
+/// It is a kinematic relation, so it does no work: the twist is s + e(s) - out, its rate s' (1 + e'(s)) - out', and the
+/// rotor feels the flanks' torque times (1 + e'(s)) / i. Measured on a robot's gearboxes it is the same at 0.09 and at
+/// 0.73 rad/s (doi:10.18419/darus-5760); its change with the load is the twist's, not in here.
+#[derive(Debug, Clone, Default)]
+pub struct TransmissionError(std::sync::Arc<[[f64; 3]]>);
+
+impl TransmissionError {
+    /// Nothing with the switch off or absent (a config written before 26 December 2026).
+    pub fn from_config(cfg: &Config) -> Result<Self> {
+        if cfg.get("effects.transmission_error").is_err() || !cfg.bool("effects.transmission_error")? {
+            return Ok(Self::default());
+        }
+        let [orders, amplitudes, phases] = ["orders", "amplitudes_rad", "phases_deg"]
+            .map(|leaf| cfg.f64s(&format!("gearbox.transmission_error_{leaf}")));
+        let (orders, amplitudes, phases) = (orders?, amplitudes?, phases?);
+        for (leaf, wrong) in [
+            ("orders", orders.iter().any(|n| !(*n > 0.0))),
+            ("amplitudes_rad", amplitudes.len() != orders.len() || amplitudes.iter().any(|a| !(*a >= 0.0))),
+            ("phases_deg", phases.len() != orders.len()),
+            // The output would turn back while the rotor runs on.
+            ("amplitudes_rad", orders.iter().zip(&amplitudes).map(|(n, a)| n * a).sum::<f64>() >= 1.0),
+        ] {
+            if wrong {
+                return Err(ConfigError::Invalid(format!("gearbox.transmission_error_{leaf}")));
+            }
+        }
+        Ok(Self((0..orders.len()).map(|k| [orders[k], amplitudes[k], phases[k].to_radians()]).collect()))
+    }
+
+    /// The error of the given [order per output turn, amplitude, phase in rad].
+    pub fn of(orders: &[[f64; 3]]) -> Self {
+        Self(orders.into())
+    }
+
+    /// e(s) and e'(s).
+    pub fn at(&self, s: f64) -> (f64, f64) {
+        self.0.iter().fold((0.0, 0.0), |(e, slope), [n, a, p]| {
+            let (sin, cos) = (n * s + p).sin_cos();
+            (e + a * sin, slope + n * a * cos)
+        })
+    }
+
+    /// The same error behind a screw, rack or drum of `lever` m/rad: at the joint s is a travel.
+    pub fn behind(&self, lever: f64) -> Self {
+        Self(self.0.iter().map(|[n, a, p]| [n / lever, a * lever, *p]).collect())
+    }
 }
 
 /// A ball screw shaft's axial compliance as the nut travels (effects.screw_stiffness_with_position): the shaft between
@@ -1318,6 +1386,7 @@ impl Gearbox {
             relax_stiffness: 0.0,
             relax_time: 0.0,
             travel: None,
+            error: TransmissionError::from_config(cfg)?,
             loose: sim_core::Loose { geared: ratio != 1.0, ..Default::default() },
         })
     }
@@ -1539,8 +1608,15 @@ impl Gearbox {
     /// The twist at the output, rotor over ratio less output and what has slipped, and how far it is beyond the dead zone
     /// (>= 0).
     fn beyond(&self, rotor_angle: f64, out_angle: f64) -> (f64, f64) {
-        let twist = rotor_angle / self.ratio - out_angle - self.loose.slipped;
+        let s = rotor_angle / self.ratio;
+        let twist = s + self.error.at(s).0 - out_angle - self.loose.slipped;
         (twist, (twist.abs() - (self.half_backlash + self.loose.half_play)).max(0.0))
+    }
+
+    /// What a transmission error makes of the rotor's speed over the ratio, and of the flanks' torque over it at the rotor:
+    /// 1 + e'(s). Without one exactly 1, so that `speed / ratio * passes` is the figure it was, to the last bit.
+    fn passes(&self, rotor_angle: f64) -> f64 {
+        1.0 + self.error.at(rotor_angle / self.ratio).1
     }
 
     /// Ends a step for a loose connection: where springs, hysteresis and arm hold more than it passes, it has slid by the
@@ -1802,7 +1878,7 @@ impl Gearbox {
             // work the place does on the hysteresis's state (`hysteresis_place`).
             let mut t = here.gear.torque_here(motion, arm);
             if t.rotor != 0.0 {
-                let rate = rotor_speed / self.ratio - out_speed;
+                let rate = rotor_speed / self.ratio * self.passes(rotor_angle) - out_speed;
                 let place = self.arm_place(here, arm) + self.hysteresis_place(here, rotor_angle, out_angle, rate);
                 t.rotor -= (self.travel_force(here, rotor_angle, out_angle) - place) / self.ratio;
             }
@@ -1819,7 +1895,8 @@ impl Gearbox {
         if e == 0.0 && self.has_play() {
             return GearTorque { output: 0.0, rotor: 0.0 };
         }
-        let rate = rotor_speed / self.ratio - out_speed;
+        let passes = self.passes(rotor_angle);
+        let rate = rotor_speed / self.ratio * passes - out_speed;
         let held = self.spring(e).0.copysign(twist) + self.hysteresis_torque(Self::contact(twist, e), rate).0;
         // Within a step the springs stand beyond a loose connection's limit by what it slides (`slide`).
         let limit = self.slip_limit();
@@ -1831,9 +1908,12 @@ impl Gearbox {
         }
         // Before the first step's commit (and in a machine that does not commit its gears) the faded efficiency.
         if self.mesh_stiffness > 0.0 && !self.mesh_anchor.is_nan() {
-            return GearTorque { output: torque - self.mesh_friction(held, out_angle), rotor: torque / self.ratio };
+            return GearTorque {
+                output: torque - self.mesh_friction(held, out_angle),
+                rotor: torque / self.ratio * passes,
+            };
         }
-        GearTorque { output: torque * self.loss_factor(torque, out_speed), rotor: torque / self.ratio }
+        GearTorque { output: torque * self.loss_factor(torque, out_speed), rotor: torque / self.ratio * passes }
     }
 
     /// With effects.gearbox_mesh_friction: the friction in the mesh at the output, against the housing, when the gear
@@ -1933,14 +2013,21 @@ impl Gearbox {
         twist + self.loose.slipped
     }
 
-    /// `static_twist` at the joint's travel `travel`: the nut on the shaft's point `travel` plus the twist (`at`), which
+    /// The rotor's angle over the ratio less the output's place `travel` at rest: `static_twist` less the transmission
+    /// error there, the nut on the shaft's point `travel` plus the twist (`at`), which
     /// one step from the twist at `travel` finds to (c' x)^2 of it.
     pub fn static_twist_at(&self, travel: f64, output_torque: f64) -> f64 {
-        let first = self.at(travel).static_twist(output_torque);
-        if self.travel.is_none() {
-            return first;
+        let mut twist = self.at(travel).static_twist(output_torque);
+        if self.travel.is_some() {
+            twist = self.at(travel + twist - self.loose.slipped).static_twist(output_torque);
         }
-        self.at(travel + first - self.loose.slipped).static_twist(output_torque)
+        // The rotor stands where s + e(s) is the output's place plus the twist: |e'| < 1 makes this contract, and a
+        // measured e' of some 1e-3 settles in a few rounds.
+        let mut ahead = twist;
+        for _ in 0..if self.error.0.is_empty() { 0 } else { 50 } {
+            ahead = twist - self.error.at(travel + ahead).0;
+        }
+        ahead
     }
 
     /// What the rotor holds at rest, times the ratio, against a torque F at the output with the nut at `travel`: the
@@ -1993,7 +2080,7 @@ impl Gearbox {
             // The contact twist stands at 0: the arm's store changes by -F du/dt and with its place alone.
             return t.rotor * rotor_speed - t.output * out_speed + arm * arm_rate - place;
         }
-        let rate = rotor_speed / self.ratio - out_speed;
+        let rate = rotor_speed / self.ratio * self.passes(rotor_angle) - out_speed;
         let x = Self::contact(twist, e);
         // The hysteresis's twist y = r x moves with the nut's place too (`hysteresis_place`): its store follows y, and at
         // the anchor its branch goes by y' / r = x' + moved s', which a nut travelling at a standing twist turns alone.
@@ -2378,6 +2465,18 @@ preload_n = 200.0
         assert_eq!(level(30.0), (30.0, 26.0));
     }
 
+    /// 100 N s/m holding at 0.5 m/s is 50 N there; at an eighth of the speed (1/8)^(2/3) = 1/4 of it, 12.5 N (the line has
+    /// 6.25 N), backwards at eight times the speed 4 times, 200 N (the line 400 N).
+    #[test]
+    fn the_film_drag_goes_with_the_speed_to_the_power_two_thirds() {
+        let line = ShaftFriction { viscous: 100.0, ..ShaftFriction::NONE };
+        let film = ShaftFriction { film: 0.5, ..line.clone() };
+        for (speed, on, off) in [(0.5, 50.0, 50.0), (0.0625, 12.5, 6.25), (-4.0, -200.0, -400.0), (0.0, 0.0, 0.0)] {
+            assert!((film.torque(speed) - on).abs() < 1e-12, "{speed}: {}", film.torque(speed));
+            assert!((line.torque(speed) - off).abs() < 1e-12);
+        }
+    }
+
     #[test]
     fn lugre_levels_scale_with_guide_load_and_switch_off() {
         let mut f = lugre();
@@ -2436,8 +2535,35 @@ preload_n = 200.0
             relax_stiffness: 0.0,
             relax_time: 0.0,
             travel: None,
+            error: Default::default(),
             loose: Default::default(),
         }
+    }
+
+    /// By hand, i = 5, e(s) = 1e-4 sin(20 s + 90 deg): at s = 0, e = 1e-4 rad and e' = 0; with the output at 0 and no
+    /// play K1 = 1e4 N m/rad passes 1 N m, 0.2 N m at the rotor. At s = pi / 40 (20 s = 90 deg) e = 0 and
+    /// e' = -20 * 1e-4 = -2e-3: an output 1e-4 rad behind s takes 1 N m and gives the rotor 0.998 / 5 = 0.1996 N m. The
+    /// error does no work: with springs alone the rotor's power is the output's plus what the spring's energy rises by.
+    #[test]
+    fn a_transmission_error_moves_the_output_and_does_no_work() {
+        let error = TransmissionError([[20.0, 1e-4, std::f64::consts::FRAC_PI_2]].into());
+        let g = Gearbox { half_backlash: 0.0, error, ..gearbox() };
+        let t = g.torque(0.0, 0.0, 0.0, 0.0);
+        assert!((t.output - 1.0).abs() < 1e-9 && (t.rotor - 0.2).abs() < 1e-9, "{t:?}");
+        let s = std::f64::consts::PI / 40.0;
+        let t = g.torque(5.0 * s, 0.0, s - 1e-4, 0.0);
+        assert!((t.output - 1.0).abs() < 1e-9 && (t.rotor - 0.1996).abs() < 1e-9, "{t:?}");
+        let (phi, w, out, v, h) = (0.31, 40.0, 0.0615, 8.1, 1e-7);
+        let t = g.torque(phi, w, out, v);
+        let stored = (g.energy(phi + w * h, out + v * h) - g.energy(phi - w * h, out - v * h)) / (2.0 * h);
+        let lost = t.rotor * w - t.output * v - stored;
+        assert!(lost.abs() < 1e-5 * stored.abs(), "{lost} W of {stored} W");
+        // At rest: the rotor stands where the flanks pass the output's load, 3 N m.
+        let ahead = g.static_twist_at(0.7, 3.0);
+        assert!((g.torque(5.0 * (0.7 + ahead), 0.0, 0.7, 0.0).output - 3.0).abs() < 1e-9);
+        // Behind a rack of 40 mm/rad: the same error along the travel, 4e-6 m every 2 pi / 20 rad * 40 mm.
+        let (e, slope) = g.error.behind(0.04).at(0.04 * s);
+        assert!(e.abs() < 1e-18 && (slope + 2e-3).abs() < 1e-12, "{e} {slope}");
     }
 
     #[test]

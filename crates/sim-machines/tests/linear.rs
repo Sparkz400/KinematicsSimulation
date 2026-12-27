@@ -212,3 +212,59 @@ fn a_state_stays_that_anything_moves_or_that_moves_anything() {
     let l = linearise(&entry, &entry.config(), Some(&[0.0]), Friction::None).unwrap();
     assert_eq!(l.states, ["tool.x.place", "inner.2", "inner.3", "inner.4", "motor.m.speed"]);
 }
+
+/// The belt axis under a force on its carriage with its loops closed. The speed loop's integral part holds the motor, so a
+/// slow force meets the belt, m w^2 with the mode the machine gives with the pulley held, in series with the gearbox's
+/// 1e4 N m/rad at the pulley's 20 mm, 2.5e7 N/m. A force far above that mode meets the carriage's 4 kg alone: x / F =
+/// -1 / (m w^2).
+#[test]
+fn a_machine_gives_way_as_its_springs_when_slow_and_as_its_mass_when_fast() {
+    use sim_components::milling::machine_tip;
+    use std::f64::consts::TAU;
+    let entry = find("single-axis").unwrap();
+    let mut cfg = entry.config();
+    cfg.set_text("effects.payload = false").unwrap();
+    let built = (entry.build)(&cfg).unwrap();
+    let first = built.modes(&cfg.f64s("start.pose").unwrap())[0].hz;
+    let axis = built.axes()[0].id;
+    let fast = 200.0 * first;
+    let found = machine_tip(entry, &cfg, axis, &[1e-3, fast]).unwrap();
+    let mass = -1.0 / (found[1].1[0] * (TAU * fast).powi(2));
+    assert!((mass / 4.0 - 1.0).abs() < 1e-3, "{mass} kg");
+    let (belt, slow) = (4.0 * (TAU * first).powi(2), 1.0 / found[0].1[0]);
+    let by_hand = 1.0 / (1.0 / belt + 1.0 / 2.5e7);
+    assert!((slow / by_hand - 1.0).abs() < 2e-3, "{slow} N/m against {by_hand}");
+    assert!(machine_tip(entry, &cfg, "nothing", &[1.0]).is_err());
+}
+
+/// Every machine but the crane (whose hanging load is what can be pushed, not its trolley) says how it gives way along each of
+/// its axes. The hexapod takes forces on its legs, each of which gives way alike: along x as along y, about rx as about ry,
+/// and least along z, where its legs stand steepest.
+#[test]
+fn every_machine_gives_way_to_a_force_along_its_own_axes() {
+    let hz = [0.5, 300.0];
+    for entry in MACHINES {
+        let cfg = entry.config();
+        let found: Vec<_> = (entry.build)(&cfg)
+            .unwrap()
+            .axes()
+            .iter()
+            .map(|a| sim_components::milling::machine_tip(entry, &cfg, a.id, &hz))
+            .collect();
+        if entry.id == "overhead-crane" {
+            assert!(found.iter().all(|f| f.is_err()), "{found:?}");
+            continue;
+        }
+        let found: Vec<_> = found.into_iter().map(|f| f.unwrap()).collect();
+        let sizes = |i: usize| found[i].iter().map(|(_, g)| g[0].hypot(g[1])).collect::<Vec<_>>();
+        for i in 0..found.len() {
+            assert!(sizes(i).iter().all(|g| g.is_finite() && *g > 0.0), "{} {i}: {:?}", entry.id, found[i]);
+        }
+        if entry.id == "hexapod" {
+            for (a, b) in [(0, 1), (3, 4)] {
+                assert!(sizes(a).iter().zip(sizes(b)).all(|(a, b)| (a / b - 1.0).abs() < 1e-6), "{found:?}");
+            }
+            assert!(sizes(2)[0] < 0.2 * sizes(0)[0], "{found:?}");
+        }
+    }
+}

@@ -71,12 +71,17 @@ impl RotaryJoint {
     /// With effects.slide_presliding (a config without the switch has it off) the guides' friction is a presliding
     /// state (`ShaftFriction::presliding_force`) of stiffness `presliding_stiffness_n_m`, its level the breakaway force
     /// `friction_breakaway_n` at rest falling to the Coulomb level over `friction_stribeck_m_s`.
+    ///
+    /// With effects.film_friction (off where a config has no switch) the viscous part grows with the speed to the power 2/3,
+    /// `friction_viscous_n_s_m` holding at `friction_film_speed_m_s` (`ShaftFriction::viscous_at`).
     pub fn linear_from_config(cfg: &Config) -> Result<Self, ConfigError> {
         let on = cfg.bool("effects.joint_friction")?;
         let presliding = on && cfg.get("effects.slide_presliding").is_ok() && cfg.bool("effects.slide_presliding")?;
         let coulomb = if on { cfg.non_negative("slide.friction_coulomb_n")? } else { 0.0 };
+        let film = cfg.get("effects.film_friction").is_ok() && cfg.bool("effects.film_friction")?;
         let friction = ShaftFriction {
             coulomb,
+            film: if film { cfg.positive("slide.friction_film_speed_m_s")? } else { 0.0 },
             viscous: if on { cfg.non_negative("slide.friction_viscous_n_s_m")? } else { 0.0 },
             smoothing: cfg.positive("slide.friction_smoothing_m_s")?,
             ..ShaftFriction::NONE
@@ -229,11 +234,11 @@ impl RotaryJoint {
 
     /// The joint's own friction torque at a steady speed at the output, split into [Coulomb, viscous, stiction] (N m;
     /// they add up to `friction.torque(speed)` of a joint without gearbox drag): the level `level` is Coulomb plus the
-    /// Stribeck rise to the breakaway, both under the same tanh, the viscous part is linear. For the friction view.
+    /// Stribeck rise to the breakaway, both under the same tanh, and the viscous part. For the friction view.
     pub fn friction_split(&self, speed: f64) -> [f64; 3] {
         let f = &self.friction;
         let (s, seals) = (crate::mech::smooth_sign(speed / f.smoothing), f.seals);
-        [seals * f.coulomb * s, f.viscous * speed, (f.level(speed) - seals * f.coulomb) * s]
+        [seals * f.coulomb * s, f.viscous_at(speed), (f.level(speed) - seals * f.coulomb) * s]
     }
 
     /// The values of the friction view's signals `<id>.friction_<part>` (`sim_core::FRICTION_SIGNALS`) of this joint at

@@ -210,10 +210,17 @@ fn results(load: &CycleLoad, judged: &[Verdict], motors: &[String]) -> Vec<(Stri
     out
 }
 
+/// Whether a result's name is one of a figure, not of a verdict's margin.
+pub(crate) fn is_figure(result: &str) -> bool {
+    let what = result.split(':').next().unwrap_or(result);
+    ["peak-torque", "rms-torque", "winding-rise", "path-error-peak", "path-error-rms", "dwell-error-peak"]
+        .contains(&what)
+}
+
 /// The cycle of `cfg` with the parameters of `bounds` at each point of the unit cube (0: low bound, 1: high), on all
 /// processors. Per result that came up in every run with a finite value its values, in the order of the points; a
 /// result missing from a run (a check only some values bring up) or not finite in one is left out.
-fn run_points(
+pub(crate) fn run_points(
     entry: &MachineEntry,
     cfg: &Config,
     bounds: &[(String, f64, f64)],

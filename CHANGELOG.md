@@ -13,9 +13,21 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Gearbox peak loads, trigger conditions and brake timing in stop studies. Emergency ratings are checked where known.
 - Source-clock and replay analysis for the ISW measurements, including signed bias and recording identity.
 - Zoom to original scope samples, markers at the closest operating points, X-ray tool samples and adaptive quality.
+- A rack and pinion axis and a robot gearbox as measured (ISW Stuttgart): backlash in the replay and the fit, gearbox friction by
+  load, speed and oil temperature, transmission error (`effects.transmission_error`, on every machine with an elastic gearbox), and the remaining ball screw recordings.
+- `sim-cli posterior`: what a recording says about uncertain values, as probabilities, and what that makes of the cycle's verdicts.
+- `sim-cli component`: bearing, guide and gearbox friction calculated from the parts' data.
+- `sim-cli milling`: cutting force, spindle power and the depth from which a cut chatters, on a machine or a measured tool tip.
+- Two real seven-axis arms, Franka FR3 and KUKA iiwa 14, checked against MuJoCo.
+- `sim-cli faults --dataset` and `kinematics_sim.fault_dataset`: labelled recordings of faults, of what the drives read, on machines
+  drawn from the config's bounds.
+- `kinematics_sim.gym`: every machine as a Gymnasium environment. New in Python for own controllers: `Sim.readings`, `Sim.axes`,
+  `Sim.motors`, `Sim.enabled` and `Config.drawn`.
+- [datasets/RESULTS.md](datasets/RESULTS.md): how far the simulation is from each measured machine, made by a test.
 
 ### Fixed
 
+- A motor whose table in a machine's default names a few values refused every other value the motors share.
 - A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
   time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.
 - Linear drives use force and linear displacement units in replay results and tolerances. Mixed machines expose

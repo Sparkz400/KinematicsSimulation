@@ -45,13 +45,14 @@ impl Friction {
 /// the flanks in contact.
 const CLOSED: [&str; 3] = ["gearbox_backlash", "gearbox_lost_motion", "amplifier_backlash"];
 /// What changes with the motor's angle or resists its start, beside the friction: at rest a spring, in motion a ripple.
-const PASSING: [&str; 7] = [
+const PASSING: [&str; 8] = [
     "torque_ripple",
     "detent_torque",
     "tooth_meshing",
     "gearbox_drag",
     "motor_stiction",
     "slide_presliding",
+    "film_friction",
     "gearbox_efficiency",
 ];
 

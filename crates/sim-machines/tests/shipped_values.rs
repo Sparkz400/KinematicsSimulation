@@ -199,3 +199,27 @@ fn every_number_says_where_it_comes_from() {
         without[..without.len().min(40)].join("\n")
     );
 }
+
+/// A motor whose table in the default config names a few of its values takes every other value the motors share too, as its own.
+#[test]
+fn a_motor_with_a_table_of_its_own_takes_any_value_of_the_shared_one() {
+    let mut tried = 0;
+    for entry in sim_machines::MACHINES {
+        let default = entry.config();
+        for table in sim_components::catalog::PER_MOTOR_TABLES {
+            let Some(shared) = default.get(table).ok().and_then(|v| v.as_table()) else { continue };
+            for (id, own) in shared.iter().filter_map(|(id, v)| Some((id, v.as_table()?))) {
+                let Some((key, value)) = shared.iter().find(|(k, v)| v.is_float() && !own.contains_key(*k)) else {
+                    continue;
+                };
+                let mut cfg = default.clone();
+                let edit = format!("{table}.{id}.{key} = {value}");
+                sim_components::set_config_text(entry, &mut cfg, &edit)
+                    .unwrap_or_else(|e| panic!("{} {edit}: {e:?}", entry.id));
+                assert_eq!(cfg.get(&format!("{table}.{id}.{key}")).unwrap(), value, "{} {edit}", entry.id);
+                tried += 1;
+            }
+        }
+    }
+    assert!(tried > 5, "{tried}");
+}

@@ -38,10 +38,12 @@ Issues = "https://github.com/Sparkz400/KinematicsSimulation/issues"
 Changelog = "https://github.com/Sparkz400/KinematicsSimulation/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-test = ["pytest==9.2.0", "pandas>=2.0", "matplotlib>=3.7", "nbformat>=5.9", "nbclient>=0.10", "ipykernel>=6.29", "mcp==2.3.0"]
+test = ["pytest==9.2.0", "pandas>=2.0", "matplotlib>=3.7", "nbformat>=5.9", "nbclient>=0.10", "ipykernel>=6.29", "mcp==2.3.0", "gymnasium==1.3.0"]
 notebook = ["pandas>=2.0", "matplotlib>=3.7", "jupyter"]
 # The MCP server for LLM clients (docs/mcp.md): uvx --from "kinematics-sim[mcp]" kinematics-sim-mcp
 mcp = ["mcp>=2.3,<3"]
+# The learning environment kinematics_sim.gym (docs/python.md).
+gym = ["gymnasium>=1.0,<2"]
 
 [project.scripts]
 kinematics-sim-mcp = "kinematics_sim.mcp:main"

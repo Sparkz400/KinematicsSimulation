@@ -109,6 +109,7 @@ pd.DataFrame(ks.sizing(cfg, series="1FK2"))             # every catalogue motor 
 | `modes(cfg, axis_index=0, points=21)` | the modes over an axis's stroke: `position`, `mode<i>_hz`, `mode<i>_damping` (NaN where a place lacks one), and `mode<i>_small_hz` where the machine's small-amplitude modes differ (a gearbox's hysteresis stiffness K1 + sigma, the 3-axis delta) | `sim-cli modes` |
 | `sensitivity(cfg, delta=0.2, groups=None)` | each parameter at its low and high value, strongest first: `parameter`, `value`, `low`, `high`, the relative changes of peak and RMS torque and cycle time, the least belt tension | `sim-cli sensitivity [--group G]` |
 | `global_sensitivity(cfg, method="morris", samples=None, seed=1, groups=None, results=None)` | all values of `[bounds]` at once, ranked per result: `result`, `rank`, `parameter`, and `mu_star`, `mu`, `sigma` (Morris) or `first`, `first_low`, `first_high`, `total`, `total_low`, `total_high` (Sobol') | `sim-cli sensitivity --method morris\|sobol` |
+| `posterior(cfg, trace_file=, parameters=, map_file=None, walkers=None, steps=200, seed=1, predict=0)` | what a recording says about uncertain values, as probabilities; `parameters` gives each path its low and high value: `rows` (`parameter`, `config`, `low_5`, `median`, `high_95`, `learned`), `draws`, `effective`, `accepted`, and with `predict` `results` (`result`, `low_5`, `median`, `high_95`, `holds`) | `sim-cli posterior` |
 | `replay(cfg, trace_file=, map_file=None)` | a trace's setpoints through the simulator: per motor torque and following error apart (RMS, peak), and `overlay`, measured and simulated side by side | `sim-cli replay [--out FILE]` |
 | `compare(cfg, effect=, signals=None)` | the cycle with `effects.<effect>` on and off: `time`, `<id>.on`, `<id>.off`, and `differences` (`signal`, `unit`, `peak_difference`, `rms_difference`) | `sim-cli compare [--differences FILE]` |
 | `report(cfg, path, bands=False, lang="en", numerics=False)` | the sizing report as PDF (a path ending in .pdf) or HTML; returns whether every check passed | `sim-cli report` |
@@ -161,6 +162,19 @@ same call again does not compound and severity 0 clears it, and leaves the confi
 the [config reference](config-reference.md#fault-fault_options-and-fault_law)). The MCP `inject_fault` adds to the session's list instead,
 as `--fault`: its faults layer, so a repeat compounds and severity 0 does not clear (`clear_faults` does).
 
+### Datasets of faults
+
+`ks.fault_dataset(cfg, "folder", draws=10, severities=[0.5, 1.0])` writes labelled recordings to train and to test a fault detection
+on, the same as `sim-cli faults MACHINE --dataset FOLDER` ([user guide](user-guide.md#inject-faults-and-wear) has the files and
+what to mind). It runs every fault of `cfg["fault"]`, or without one every fault the config takes, on `draws` machines drawn from the
+config's `[bounds]`, and returns how many recordings there are (`runs`), how many a drawn machine refused (`refused`), how many show the
+fault in no reading (`unseen`), and how many kinds of fault the config does not take (`left_out`).
+
+`crates/sim-py/examples/fault_detection.py` teaches a nearest-neighbour classifier, in NumPy alone, on two thirds of the machines and
+tests it on the others: with six faults and healthy machines it names 79 % of 28 recordings of the single axis rightly, a guess 14 %. The
+strong ones it always finds; a wrong current sensor and a warmer winding it takes for a healthy machine half the time, as they change
+the readings less than one machine differs from the next.
+
 ## Test your own controller
 
 `ks.Sim(cfg)` is a simulation you step yourself, so that a controller written in Python closes the loop on the
@@ -204,6 +218,44 @@ it reads with friction, losses and belt stretch off: the viscous friction differ
 PD on the motor angle for 20 Hz, runs it at 1 kHz on the move the built-in cascade runs, and prints both runs' load and
 failing checks. The PD needs about the RMS torque of the cascade (0.166 against 0.172 N m) and, having no integrator,
 stops 0.016 rad short against the guides' friction.
+
+`sim.readings()` gives what the drives read, by the same ids: the encoder's angle with its noise, counts and faults, the filtered speed,
+the current sensors' current. `sim.signals()` has the true values, which a controller on the real machine does not have. `sim.axes` and
+`sim.motors` list the axes' ranges and the motors' highest torque and speed, `sim.enabled` says whether a drive has tripped.
+`cfg.drawn(seed)` is another machine of the same kind: every value of `[bounds]` drawn at random between its bounds.
+
+## Learn a controller
+
+With the extra `gym` (`pip install "kinematics-sim[gym]"`) every machine is an environment for
+[Gymnasium](https://gymnasium.farama.org), the interface the common libraries for reinforcement learning take:
+
+```python
+import gymnasium
+import kinematics_sim.gym
+
+env = gymnasium.make("kinematics_sim/Motion-v0", config="single-axis")   # or a ks.Config
+obs, info = env.reset(seed=1)
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+```
+
+An episode is a move, planned with the config's own limits, from the start pose to a random target within `reach` (0.2: a fifth of each
+axis's range to either side); `reset(options={"target": [...]})` gives one. The policy moves the motors through their drives:
+
+| | per motor |
+| --- | --- |
+| Action, −1 to 1 | the share of the highest torque (`action="torque"`) or speed (`"velocity"`), held for one `cycle` (default: the config's) |
+| Observation | the angle to go to the setpoint, in units of what the motor turns in 10 ms at its highest speed; its speed; the setpoint's speed now and a step on; the last action |
+| Reward per step | the mean of exp(−(angle to go)²) less `effort` (0.05) times the mean square of the action: 1 at best |
+| Ends early | where a drive trips, or a motor is more than `lost` (20) units off |
+
+What makes it more than a toy: angle and speed are the drives' readings, not the truth; the torque passes the drive's limit, current loop,
+winding and DC link; and with `vary=True` (the default) each episode is on another machine of `[bounds]`, planned with the nominal
+one, so that a policy learns to live with what is not known about the real machine. A seed gives the same episode again. The model is no
+proof that a policy is safe: try it on the real machine at low torque and speed, with its own monitoring on.
+
+`crates/sim-py/examples/learn_motion.py` learns torque control of a machine with NumPy alone (the cross-entropy method on a linear
+policy). On the single axis it goes from a reward of 0.40 (standing still) to 0.99 and above in five rounds, on machines and targets
+it has not seen.
 
 ## Parameter sweeps
 
@@ -270,6 +322,6 @@ Windows with CPython 3.14 in 19 minutes, most of it the worst-corner search and 
 What the command line writes to the error stream beside its table (the clearance of a planned path to obstacles, the
 thermal start of the measured pass, the conveyor's picks, the search's timing and screened count, the deviation of a
 planned path) has no place in the results. `analyze`'s `--breakdown` and `--budget` tables, `optimise`'s TOML of the new
-cycle and `search`'s `--robust` have no argument. `path=` takes the text; `path_file=` says what the file is called, by which a
+cycle and `search`'s `--robust` have no argument. `sim-cli component` and `sim-cli milling` have no function: they read a study file. `path=` takes the text; `path_file=` says what the file is called, by which a
 G-code, KRL, RAPID or robot CSV program is told from a path file. `fmu` needs the sim-fmi binaries named. Error messages are
 in English only; the texts in results come in the language of `lang`.

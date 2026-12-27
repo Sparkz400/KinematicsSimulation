@@ -200,6 +200,24 @@ impl PyConfig {
         self.clone()
     }
 
+    /// A copy with every value of `[bounds]` drawn at random between its bounds: another machine of the same kind, the same one for the
+    /// same `seed`, its sensor noise (`drive.noise_seed`) too. For training on more than one machine; ValueError where the config does not take the draw.
+    fn drawn(&self, seed: u64) -> PyResult<Self> {
+        let refused = |e| config_error(self.entry, e);
+        let (bounds, values) = sim_components::fault_data::drawn(self.entry, &self.cfg, 1, seed).map_err(refused)?;
+        let mut out = self.clone();
+        let noise = ("drive.noise_seed".to_string(), 0.0, 0.0);
+        let values = values[0].iter().copied().chain([(seed % (1 << 32)) as f64]);
+        for ((path, ..), value) in bounds.into_iter().chain([noise]).zip(values) {
+            let whole = self.cfg.get(&path).is_ok_and(toml::Value::is_integer);
+            let value = if whole { toml::Value::Integer(value.round() as i64) } else { toml::Value::Float(value) };
+            out.sets.retain(|(p, _)| *p != path);
+            out.sets.push((path, value));
+        }
+        out.rebuild()?;
+        Ok(out)
+    }
+
     /// What a result of this config is made with (docs/python.md): the program's version and commit, the SHA-256 of
     /// the config's values with the parts put in, of the catalogue and of the files the config names, the values that are
     /// estimates or placeholders, those without a stated source, and the effects switched off.
@@ -1937,6 +1955,68 @@ fn replay(py: Python<'_>, config: &PyConfig, trace_file: PathBuf, map_file: Opti
     Ok(out.unbind())
 }
 
+/// What a recording says about uncertain values, as probabilities, as `sim-cli posterior` gives it
+/// (`sim_components::posterior`). `parameters`: per path its low and high value, every value between them equally likely
+/// before the recording. `walkers` x `steps` replays. The result has "rows" (columns "parameter", "config", "low_5",
+/// "median", "high_95", "learned"), "draws" (per parameter the kept combinations' values), "effective" (independent draws
+/// they are worth), "accepted", and with `predict` > 0 "results": the cycle's results over that many of them (columns
+/// "result", "low_5", "median", "high_95", "holds", the share that holds a verdict's limit, NaN for a figure).
+#[pyfunction]
+#[pyo3(signature = (config, *, trace_file, parameters, map_file=None, walkers=None, steps=200, seed=1, predict=0))]
+fn posterior(
+    py: Python<'_>,
+    config: &PyConfig,
+    trace_file: PathBuf,
+    parameters: std::collections::BTreeMap<String, (f64, f64)>,
+    map_file: Option<PathBuf>,
+    walkers: Option<usize>,
+    steps: usize,
+    seed: u64,
+    predict: usize,
+) -> PyResult<Py<PyDict>> {
+    use sim_components::posterior::{Settings, study};
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let parameters: Vec<_> = parameters.into_iter().map(|(path, (low, high))| (path, low, high)).collect();
+    let settings = Settings { walkers: walkers.unwrap_or((4 * parameters.len()).max(16)), steps, seed };
+    let (found, results) = py
+        .detach(|| -> Result<_, String> {
+            let tr = texts(entry);
+            let wrong = |e: ConfigError| tr.tr_arg(e.key(), e.detail()).to_string();
+            let machine = (entry.build)(&cfg).map_err(wrong)?;
+            let trace = load_trace(&tr, &trace_file, map_file.as_deref(), machine.motors())?.trace;
+            let found = study(entry, &cfg, &trace, &parameters, settings)
+                .map_err(|e| tr.tr_arg(e.key, &e.detail).to_string())?;
+            let results = if predict > 0 { found.predict(entry, &cfg, predict).map_err(wrong)? } else { Vec::new() };
+            Ok((found, results))
+        })
+        .map_err(PyValueError::new_err)?;
+    let (out, rows, draws) = (PyDict::new(py), PyDict::new(py), PyDict::new(py));
+    rows.set_item("parameter", found.rows.iter().map(|r| r.parameter.as_str()).collect::<Vec<_>>())?;
+    rows.set_item("config", column(py, found.rows.iter().map(|r| r.config)))?;
+    rows.set_item("low_5", column(py, found.rows.iter().map(|r| r.low)))?;
+    rows.set_item("median", column(py, found.rows.iter().map(|r| r.median)))?;
+    rows.set_item("high_95", column(py, found.rows.iter().map(|r| r.high)))?;
+    rows.set_item("learned", column(py, found.rows.iter().map(|r| r.learned)))?;
+    let kept: Vec<Vec<f64>> = found.draws().collect();
+    for (j, r) in found.rows.iter().enumerate() {
+        draws.set_item(&r.parameter, column(py, kept.iter().map(|d| d[j])))?;
+    }
+    out.set_item("rows", rows)?;
+    out.set_item("draws", draws)?;
+    out.set_item("effective", found.effective)?;
+    out.set_item("accepted", found.accepted)?;
+    if predict > 0 {
+        let table = PyDict::new(py);
+        table.set_item("result", results.iter().map(|p| p.result.as_str()).collect::<Vec<_>>())?;
+        table.set_item("low_5", column(py, results.iter().map(|p| p.low)))?;
+        table.set_item("median", column(py, results.iter().map(|p| p.median)))?;
+        table.set_item("high_95", column(py, results.iter().map(|p| p.high)))?;
+        table.set_item("holds", column(py, results.iter().map(|p| p.holds.unwrap_or(f64::NAN))))?;
+        out.set_item("results", table)?;
+    }
+    Ok(out.unbind())
+}
+
 /// The cycle run with `effects.<effect>` on and with it off, as `sim-cli compare` runs it: "time" and per signal
 /// "<id>.on" and "<id>.off", once per millisecond of the measured pass (every signal, or those `signals` names), and
 /// "differences": columns "signal", "unit", "peak_difference", "rms_difference" of on less off.
@@ -2171,6 +2251,45 @@ fn faults<'py>(py: Python<'py>, config: &PyConfig) -> PyResult<Bound<'py, PyDict
     Ok(out)
 }
 
+/// Writes labelled recordings of faults into the new or empty folder `folder`, as `sim-cli faults --dataset`: `draws` machines within
+/// the config's `[bounds]` run their cycle healthy and with each fault of `config["fault"]` (without one, every fault the config
+/// takes) at each share of `severities`; with `onset` the fault begins somewhere within the recording. `time` s each (None: two passes
+/// of the cycle), sampled every `sample_s`. Returns "runs", "refused", "unseen" and "left_out", counts; docs/python.md has the files.
+#[pyfunction]
+#[pyo3(signature = (config, folder, *, draws=10, seed=1, severities=vec![1.0], onset=false, time=None, sample_s=1e-3))]
+#[allow(clippy::too_many_arguments)] // the options of the command
+fn fault_dataset<'py>(
+    py: Python<'py>,
+    config: &PyConfig,
+    folder: std::path::PathBuf,
+    draws: usize,
+    seed: u64,
+    severities: Vec<f64>,
+    onset: bool,
+    time: Option<f64>,
+    sample_s: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    use sim_components::fault_data::{How, Plan};
+    use sim_components::provenance::{Provenance, table};
+    let (entry, cfg) = (config.entry, config.cfg.clone());
+    let refused = |e| config_error(entry, e);
+    let resolved = sim_components::catalog::resolve(entry, &cfg).map_err(refused)?;
+    let made = table(Some(&Provenance::of(entry, &config.text, &config.base, &resolved).map_err(refused)?), &[]);
+    let how = How { draws, seed, sample_s, time_s: time, severities, onset };
+    let (done, left_out) = py
+        .detach(|| {
+            let plan = Plan::new(entry, &cfg, how)?;
+            Ok((plan.write(&folder, made, |_| ())?, plan.left_out.len()))
+        })
+        .map_err(refused)?;
+    let out = PyDict::new(py);
+    out.set_item("runs", done.runs)?;
+    out.set_item("refused", done.refused)?;
+    out.set_item("unseen", done.unseen)?;
+    out.set_item("left_out", left_out)?;
+    Ok(out)
+}
+
 /// A simulation stepped from Python, for a controller of the user's own: each `step` runs one controller cycle
 /// (`profile.setpoint_interval_s`, or `time` seconds) with the given torques, speeds or position setpoints held over it
 /// (`sim_components::DriveMode`), and returns every signal at its end. What it ran is recorded as `analyze` measures a
@@ -2301,6 +2420,54 @@ impl PySim {
     /// Every signal now, as `{signal id: float}`.
     fn signals<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         self.signal_dict(py)
+    }
+
+    /// What the drives read now, as `{signal id: float}` with the ids of `signals`: per motor "angle_setpoint", "angle" (the
+    /// encoder's, with its noise, counts and faults), "speed_command", "speed" (from the encoder, filtered), "torque_command",
+    /// "current" (the current sensors'), "voltage" and "dc_link_voltage". A real controller has these and not `signals`.
+    fn readings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        use sim_components::fault_data::{READINGS, readings};
+        let mut values = Vec::new();
+        readings(&self.sim, &mut values);
+        let out = PyDict::new(py);
+        for (motor, row) in self.sim.machine.motors().iter().zip(values.chunks(READINGS.len())) {
+            for (name, value) in READINGS.iter().zip(row) {
+                out.set_item(format!("motor.{}.{name}", motor.id), *value)?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tool axes as columns: "id", "unit", "min", "max".
+    #[getter]
+    fn axes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let (axes, out) = (self.sim.machine.axes(), PyDict::new(py));
+        out.set_item("id", axes.iter().map(|a| a.id).collect::<Vec<_>>())?;
+        out.set_item("unit", axes.iter().map(|a| a.unit).collect::<Vec<_>>())?;
+        out.set_item("min", axes.iter().map(|a| a.min).collect::<Vec<_>>())?;
+        out.set_item("max", axes.iter().map(|a| a.max).collect::<Vec<_>>())?;
+        Ok(out)
+    }
+
+    /// The motors as columns: "id", "torque" (the most the motor gives with its drive, N m, or N on a linear motor) and "speed" (the
+    /// fastest it may turn, rad/s, or m/s).
+    #[getter]
+    fn motors<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let (motors, out) = (self.sim.machine.motors(), PyDict::new(py));
+        let of = |k: usize| self.sim.control.drive_params_of(k);
+        let torque = |k| of(k).torque_of(of(k).max_current.min(of(k).drive_max_current));
+        out.set_item("id", motors.iter().map(|m| m.id).collect::<Vec<_>>())?;
+        out.set_item("torque", (0..motors.len()).map(torque).collect::<Vec<f64>>())?;
+        let speed = |k| of(k).max_speed.min(of(k).no_load_speed);
+        out.set_item("speed", (0..motors.len()).map(speed).collect::<Vec<f64>>())?;
+        Ok(out)
+    }
+
+    /// Whether the drives are on: not after a `stop`, nor once a drive has tripped (its DC link's voltage too high, or its
+    /// monitoring with effects.drive_monitoring). While they are off a `step` with a torque, speed or setpoint raises.
+    #[getter]
+    fn enabled(&self) -> bool {
+        self.sim.control.enabled()
     }
 
     /// Injects a fault into the running simulation from now on (`part` and `kind` as `faults` lists them, `severity` 0 to 1). A fault
@@ -2499,6 +2666,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(modes, m)?)?;
     m.add_function(wrap_pyfunction!(sensitivity, m)?)?;
     m.add_function(wrap_pyfunction!(global_sensitivity, m)?)?;
+    m.add_function(wrap_pyfunction!(posterior, m)?)?;
     m.add_function(wrap_pyfunction!(replay, m)?)?;
     m.add_function(wrap_pyfunction!(compare, m)?)?;
     m.add_function(wrap_pyfunction!(report, m)?)?;
@@ -2547,6 +2715,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(insight::upgrade_text, m)?)?;
     m.add_function(wrap_pyfunction!(faults, m)?)?;
     m.add_function(wrap_pyfunction!(fault_run, m)?)?;
+    m.add_function(wrap_pyfunction!(fault_dataset, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

@@ -22,6 +22,9 @@ incline_deg = 0.0
 friction_coulomb_n = 80.0
 friction_viscous_n_s_m = 100.0
 friction_smoothing_m_s = 0.002
+# With effects.film_friction [chosen]: the speed at which friction_viscous_n_s_m holds; the drag goes with the speed to
+# the power 2/3 around it.
+friction_film_speed_m_s = 0.5
 # With effects.slide_presliding [estimate]: the guides' breakaway force, 1.5 times their Coulomb level (as the motor
 # shafts'), the speed over which it falls to that level, and the presliding stiffness: Dahl's sigma, the guides
 # turning over within a few micrometres of travel at a reversal.
@@ -83,6 +86,13 @@ no_load_speed_rpm = 3000.0
 # stiffness). The gearbox makers publish neither for this series: half an arcmin each.
 lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [source] What repeats with the pinion on a measured rack axis (pinion of 20 teeth, module 4: once, twice and three times
+# a turn and at every tooth, 12.2, 2.1, 1.2 and 1.7 um; doi:10.18419/darus-6452, datasets/isw-rack-pinion-axis), as
+# travel over this pinion's radius of 28.65 mm; the tooth's order is this pinion's 27. A size, not this axis's own error.
+transmission_error_orders = [1.0, 2.0, 3.0, 27.0]
+transmission_error_amplitudes_rad = [4.27e-4, 7.2e-5, 4.3e-5, 6.1e-5]
+transmission_error_phases_deg = [0.0, 0.0, 0.0, 0.0]
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
 stiffness_t1_nm = 38.0

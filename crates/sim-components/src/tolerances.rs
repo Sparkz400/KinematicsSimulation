@@ -693,7 +693,7 @@ fn alike(entry: &MachineEntry, cfg: &Config, key: &Key, poses: &[(Vec<f64>, Vec<
 }
 
 /// The value `share` of the sorted `values` do not go over.
-fn quantile(sorted: &[f64], share: f64) -> f64 {
+pub(crate) fn quantile(sorted: &[f64], share: f64) -> f64 {
     let at = (share * sorted.len() as f64).ceil() as usize;
     sorted.get(at.saturating_sub(1)).copied().unwrap_or(f64::NAN)
 }

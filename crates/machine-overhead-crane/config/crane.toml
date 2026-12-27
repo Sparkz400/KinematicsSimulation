@@ -61,6 +61,9 @@ motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = false
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -379,6 +382,11 @@ stiffness_t1_nm = 10.0
 stiffness_t2_nm = 30.0
 stiffness_k2_nm_rad = 2.0e4
 stiffness_k3_nm_rad = 2.0e4
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 
 # [estimate] The trolley's: 25:1 on its 50 mm wheels, 500 rad/m, 300 rad/s at 0.6 m/s.
 [gearbox.trolley]

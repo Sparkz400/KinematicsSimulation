@@ -141,6 +141,9 @@ gearbox_drag = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -292,6 +295,11 @@ inertia_at_input_kgm2 = 7e-05
 # Siemens fits, chapter 6.5 of its manual): "efficiency at full load 94 %" at its nominal torque T2N = 259 N m.
 efficiency_torque_nm = 259.0
 hysteresis_rad = 0.0 # [estimate] none
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_lost_motion [estimate]: the band beyond the backlash over which the flanks' stiffness rises from
 # 0 to stiffness_nm_rad, half an arcmin (WITTENSTEIN publishes none; it measures the backlash at 2 % of T2B, where the
 # twist is 0.22 arcmin). The hysteresis loop's width at zero torque: 0 here. The model's hysteresis is a friction on

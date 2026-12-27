@@ -9,7 +9,7 @@ import numpy.typing as npt
 __version__: str
 __all__ = [
     "Config", "Sim", "Job", "Cancelled", "machines", "signals", "label", "run", "analyze", "verdicts", "sizing", "search_parts", "sweep", "optimise", "fit", "identify",
-    "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "replay", "compare", "report", "check_dataset", "fmu",
+    "step", "bode", "tuning", "margins", "modes", "sensitivity", "global_sensitivity", "posterior", "replay", "compare", "report", "check_dataset", "fmu",
     "why", "explain", "best_order", "best_place", "design", "line", "stand", "profile_choices", "capability", "cad", "aas", "urdf_as_machine_file", "use_catalog", "project_check",
     "path_notes", "not_judged", "left_out", "faults", "fault_run",
     "accuracy", "__version__",
@@ -73,6 +73,9 @@ class Config:
     def set(self, assignment: str) -> None:
         """One `path = value` assignment with the value in TOML syntax, exactly as `sim-cli --set` takes it."""
     def copy(self) -> Config: ...
+    def drawn(self, seed: int) -> Config:
+        """A copy with every value of `[bounds]` drawn at random between its bounds, and sensor noise of its
+        own; the same for the same seed."""
     def leaves(self) -> dict[str, Any]: ...
     def named_files(self) -> list[tuple[str, str]]:
         """The files the config names (a key ending in `_file`), as (key, name); not an empty name or one built in."""
@@ -108,6 +111,18 @@ class Sim:
     def enable(self) -> None:
         """The drives on again after a stop, holding where the motors stand."""
     def signals(self) -> dict[str, float]: ...
+    def readings(self) -> dict[str, float]:
+        """What the drives read now, by the ids of `signals`: angle_setpoint, angle (the encoder's), speed_command, speed,
+        torque_command, current (the sensors'), voltage, dc_link_voltage per motor. A real controller has these."""
+    @property
+    def axes(self) -> dict[str, list[Any]]:
+        """The tool axes: id, unit, min, max."""
+    @property
+    def motors(self) -> dict[str, list[Any]]:
+        """The motors: id, torque (the most with its drive, N m; N on a linear motor), speed (the highest, rad/s; m/s)."""
+    @property
+    def enabled(self) -> bool:
+        """Whether the drives are on: not after a stop, nor once a drive has tripped (DC link overvoltage, or its monitoring)."""
     @property
     def time(self) -> float: ...
     @property
@@ -381,6 +396,21 @@ def fault_run(
 ) -> dict[str, list[Any]]:
     """Run `time` s as `run` does and give what the injected faults did, the columns of `Sim.fault_report`."""
 
+def fault_dataset(
+    config: Config,
+    folder: str | PathLike[str],
+    *,
+    draws: int = 10,
+    seed: int = 1,
+    severities: Sequence[float] = (1.0,),
+    onset: bool = False,
+    time: float | None = None,
+    sample_s: float = 1e-3,
+) -> dict[str, int]:
+    """Write labelled recordings of faults into a new or empty folder (docs/python.md, "Datasets of faults"): `draws` machines
+    within the config's [bounds] run the cycle healthy and with each fault of config["fault"] (none: every fault the config
+    takes) at each share of `severities`. Counts: runs, refused, unseen (no reading shows the fault), left_out."""
+
 def accuracy(
     config: Config, *, points: int = 5, repeats: int = 5, dwell: float = 0.3, bands: int = 0, seed: int = 1,
     report: str | None = None, lang: Literal["en", "de"] = "en",
@@ -409,6 +439,22 @@ def global_sensitivity(
 ) -> dict[str, Any]:
     """All values of [bounds] moving at once, ranked per result: result, rank, parameter, and mu_star, mu, sigma
     (morris) or first, first_low, first_high, total, total_low, total_high (sobol)."""
+
+def posterior(
+    config: Config,
+    *,
+    trace_file: str | PathLike[str],
+    parameters: Mapping[str, tuple[float, float]],
+    map_file: str | PathLike[str] | None = None,
+    walkers: int | None = None,
+    steps: int = 200,
+    seed: int = 1,
+    predict: int = 0,
+) -> dict[str, Any]:
+    """What a recording says about uncertain values, as probabilities. parameters gives each path its low and high value;
+    every value between them is equally likely before the recording. walkers x steps replays. Returns rows (parameter,
+    config, low_5, median, high_95, learned), draws (per parameter the kept combinations), effective, accepted, and with
+    predict > 0 results (result, low_5, median, high_95, holds) of the cycle over that many of them."""
 
 def replay(
     config: Config, *, trace_file: str | PathLike[str], map_file: str | PathLike[str] | None = None

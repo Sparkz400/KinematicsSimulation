@@ -190,3 +190,46 @@ shaft_tolerance_m = 0.00002
 eccentricity_m = 0.00001
 tilt_rad = 0
 length_m = 0.05
+
+[[case]]
+id = "spindle_bearing"
+model = "ball_bearing"
+source = "SKF model for calculating the frictional moment. 6205 with contact seals, C0 from catalog/schaeffler"
+series = "62"
+bore_m = 0.025
+outside_m = 0.052
+static_rating_n = 7800
+radial_n = 500
+axial_n = 0
+speed_rad_s = 157.07963267948966
+viscosity_m2_s = 1e-4
+film_coefficient = 0.05
+seals = "RS1"
+seal_diameter_m = 0.0318
+
+[[case]]
+id = "carriages"
+model = "guide"
+source = "HIWIN G99TE24-2410 page 9, Eq. 1.11 with 0.004 for balls. Four HGH25CA, drag of their end seals"
+normal_n = 1000
+rolling_coefficient = 0.004
+carriages = 4
+seal_drag_n = 6.28
+
+[[case]]
+id = "pinion"
+model = "tooth_mesh"
+source = "Ohlendorf and Schlenk as in Fernandes et al., Mech. Sci. 6 (2015) 81. Spur pinion of 20 teeth on its rack"
+mate = "rack"
+teeth = 20
+module_m = 0.002
+pressure_angle_rad = 0.3490658503988659
+helix_angle_rad = 0
+tip_radius_m = 0.022
+rack_addendum_m = 0.002
+face_width_m = 0.02
+force_n = 2000
+speed_m_s = 1
+viscosity_pa_s = 0.1
+roughness_m = 0.8e-6
+lubricant_factor = 1

@@ -25,6 +25,8 @@ mod design;
 mod evidence;
 mod help;
 mod line;
+mod milling;
+mod posterior;
 mod practice;
 mod precision;
 mod project;
@@ -98,8 +100,9 @@ const COMMON: [&str; 31] = [
     "--lang",
 ];
 /// Options without a value.
-const FLAGS: [&str; 22] = [
+const FLAGS: [&str; 23] = [
     "--campaign",
+    "--onset",
     "--gear-envelope",
     "--faces",
     "--known-frame",
@@ -474,7 +477,11 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("numerics") => &["--path", "--time-optimal", "--converge"],
         Some("inventory") => &["--missing"],
         Some("component") => &["--study"],
+        Some("milling") => &["--study", "--along", "--across", "--chart"],
         Some("uncertainty") => &["--sigma", "--correlation"],
+        Some("posterior") => {
+            &["--trace", "--map", "--parameter", "--walkers", "--steps", "--seed", "--predict", "--draws"]
+        }
         Some("sensitivity") => &["--delta", "--group", "--method", "--samples", "--seed", "--result"],
         Some("step") => &["--axis-index", "--size", "--time"],
         Some("bode") => &["--axis-index", "--from", "--to", "--count", "--amplitude"],
@@ -483,7 +490,18 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("tune") => &["--phase-margin", "--gain-margin", "--no-notch", "--bands", "--corners"],
         Some("modes") => &["--axis-index", "--points", "--shapes"],
         Some("workspace") => &["--z", "--points", "--report"],
-        Some("faults") => &["--campaign", "--points", "--category"],
+        Some("faults") => &[
+            "--campaign",
+            "--points",
+            "--category",
+            "--dataset",
+            "--samples",
+            "--severities",
+            "--time",
+            "--sample-s",
+            "--seed",
+            "--onset",
+        ],
         Some("diagnose") => &["--report"],
         Some("replay") => &["--trace", "--map", "--tolerance"],
         Some("fit") => &[
@@ -681,7 +699,9 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("verdicts") => verdicts(args, tr),
         Some("inventory") => inventory(args),
         Some("component") => component(args, tr),
+        Some("milling") => milling::milling(args, tr),
         Some("uncertainty") => precision::uncertainty(args, tr),
+        Some("posterior") => posterior::posterior(args, tr),
         Some("numerics") => numerics(args, tr),
         Some("search") => search(args, tr),
         Some("transmission") => transmission(args, tr),
@@ -694,7 +714,7 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("tune") => tune(args, tr),
         Some("modes") => modes(args),
         Some("workspace") => workspace(args, tr),
-        Some("faults") => faults(args),
+        Some("faults") => faults(args, tr),
         Some("diagnose") => diagnose(args, tr),
         Some("replay") => replay(args, tr),
         Some("fit") => fit(args, tr),
@@ -3338,8 +3358,17 @@ fn study_report(
 
 /// `faults <machine>`: every fault the machine takes as `part`, `kind` and what `--fault` does with that pair on this config: `ok`,
 /// or the key of the refusal (`error-fault-needs-effect` with the switch, `error-fault-needs-value` with the keys), tab-separated.
-fn faults(args: &Args) -> Result<(), Failure> {
+fn faults(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
+    if let Some(folder) = args.option("--dataset") {
+        return fault_dataset(args, folder, tr);
+    }
+    if let Some(option) = ["--samples", "--severities", "--time", "--sample-s", "--seed", "--onset"]
+        .into_iter()
+        .find(|o| args.flag(o) || args.option(o).is_some())
+    {
+        return Err(Failure("cli-error-bad-argument", format!("{option} (--dataset)")));
+    }
     let mut out = output(args, "--out")?;
     if args.flag("--campaign") {
         let category = stop_category(args, "--category")?;
@@ -3392,6 +3421,47 @@ fn faults(args: &Args) -> Result<(), Failure> {
         writeln!(out, "{}\t{}\t{result}", row.part, row.kind).map_err(io)?;
     }
     out.flush().map_err(io)
+}
+
+/// `faults <machine> --dataset DIR`: labelled recordings of the faults of `--fault`, or of all the config takes (`fault_data`).
+fn fault_dataset(args: &Args, folder: &str, tr: &Translations) -> Result<(), Failure> {
+    use sim_components::fault_data::{How, Plan};
+    if let Some(option) =
+        ["--campaign", "--points", "--category", "--out"].into_iter().find(|o| args.flag(o) || args.option(o).is_some())
+    {
+        return Err(Failure("cli-error-conflict", format!("--dataset / {option}")));
+    }
+    let (entry, text, _, named, cfg) = text_and_configs(args)?;
+    let default = How::default();
+    let severities = match args.option("--severities") {
+        None => default.severities,
+        Some(list) => list
+            .split(',')
+            .map(|v| v.trim().parse().ok())
+            .collect::<Option<_>>()
+            .ok_or_else(|| Failure("cli-error-bad-argument", format!("--severities {list}")))?,
+    };
+    let how = How {
+        draws: args.whole("--samples", default.draws, 1, 100_000)?,
+        seed: args.whole("--seed", default.seed as usize, 0, MOST)? as u64,
+        sample_s: args.number("--sample-s")?.unwrap_or(default.sample_s),
+        time_s: args.number("--time")?,
+        severities,
+        onset: args.flag("--onset"),
+    };
+    let draws = how.draws;
+    let plan = Plan::new(entry, &cfg, how)?;
+    let resolved = sim_components::catalog::resolve(entry, &cfg)?;
+    let made = sim_components::provenance::Provenance::of(entry, &text, &named, &resolved)?;
+    let made = sim_components::provenance::table(Some(&made), &args.0);
+    let told = |done| eprintln!("{}", tr.tr_arg("cli-dataset-draw", &format!("{done} / {draws}")));
+    let done = plan.write(std::path::Path::new(folder), made, told)?;
+    let line = |key, count: usize| (count > 0).then(|| eprintln!("{}", tr.tr_arg(key, &count.to_string())));
+    line("cli-dataset-runs", done.runs);
+    line("cli-dataset-left-out", plan.left_out.len());
+    line("cli-dataset-refused", done.refused);
+    line("cli-dataset-unseen", done.unseen);
+    Ok(())
 }
 
 /// `diagnose <machine> --fault ...`: the signal that shows the config's faults best and where in it to look (`diagnose::diagnose`).

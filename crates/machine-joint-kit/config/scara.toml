@@ -138,6 +138,9 @@ incline_deg = 90.0 # [chosen]
 friction_coulomb_n = 10.0
 friction_viscous_n_s_m = 20.0
 friction_smoothing_m_s = 0.002
+# With effects.film_friction [chosen]: the speed at which friction_viscous_n_s_m holds; the drag goes with the speed to
+# the power 2/3 around it.
+friction_film_speed_m_s = 0.5
 # With effects.slide_presliding [estimate]: the guides' breakaway force, 1.5 times their Coulomb level (as the motor
 # shafts'), the speed over which it falls to that level, and the presliding stiffness: Dahl's sigma, the guides
 # turning over within a few micrometres of travel at a reversal.
@@ -206,6 +209,11 @@ no_load_speed_rpm = 2000.0
 # [catalogue] the hysteresis loss, Harmonic Drive's Table 44 (size 25, ratio 50 and up): 2.9e-4 rad (1 arcmin).
 lost_motion_band_rad = 0.0 # [estimate] none
 hysteresis_rad = 2.909e-4
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 25): K1 is
 # stiffness_nm_rad up to T1, K2 up to T2, K3 beyond. Its K1 is 3.1e4 N m/rad; stiffness_nm_rad is an
 # estimate of its own. Ratio 50 (joint 4) has K2 3.4e4 and K3 4.4e4.

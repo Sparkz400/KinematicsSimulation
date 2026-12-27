@@ -77,9 +77,15 @@ motor_stiction = true
 # at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
 # in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
 slide_presliding = false
+# The part of a slide's friction that grows with the speed follows Palmgren's law for rolling contacts in oil or grease,
+# the speed to the power 2/3 (slide.friction_film_speed_m_s), as the gearbox's drag does, in place of a line through 0.
+film_friction = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
 # gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
 # under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
@@ -299,6 +305,9 @@ tool_axes = ["x", "y", "z", "rx", "ry", "rz"]
 # joints nearest home_joints, "joint_limits" nearest the middles of their ranges (each offset as a share of its
 # range), off their stops.
 redundancy = "home"
+# What the tool's turns rx, ry, rz are counted from, in tool space: "zero" the flange's orientation at zero joints, "home"
+# its orientation at home_joints (an arm whose work is half a turn from its zero, where the rotation vector jumps).
+orientation_from = "zero"
 
 # In tool space: the range of x, y, z (m) and rx, ry, rz (rad, the turn from the flange's orientation at zero joints,
 # which on this URDF is the base frame's), here around the flange pointing down (ry = pi/2) by up to 0.6 rad each way;
@@ -415,6 +424,11 @@ no_load_speed_rpm = 2000.0
 # [catalogue] the hysteresis loss, Harmonic Drive's Table 44 (size 32, ratio 50 and up): 2.9e-4 rad (1 arcmin).
 lost_motion_band_rad = 0.0 # [estimate] none
 hysteresis_rad = 2.909e-4
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn (a
+# strain wave gear's first is twice its ratio: two waves per turn of its generator). [estimate] none for this example.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 32): K1 is
 # stiffness_nm_rad up to T1, K2 up to T2, K3 beyond.
 stiffness_t1_nm = 29.0

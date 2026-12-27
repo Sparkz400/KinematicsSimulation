@@ -1,7 +1,8 @@
 //! Component calculations fed by identified inputs and actual cycle extrema.
 //! Deliberately separate from the time integrator. A peak of one signal and
 //! the peak of another need not coincide. No result here releases a machine.
-//! No material constants, friction coefficients or loads are filled in.
+//! No material constants, friction coefficients or loads are filled in; what a printed formula itself fixes (SKF's
+//! constants per bearing series, Schlenk's 0.048) comes with the formula.
 use crate::analysis::CycleLoad;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
@@ -92,6 +93,17 @@ impl Case<'_> {
         let x = self.number(key, unit)?;
         require(x >= 0., &format!("{key} ≥ 0"))?;
         Ok(x)
+    }
+
+    /// A name that picks a row of a formula's table.
+    fn word(&mut self, key: &str) -> Checked<String> {
+        match self.fields.remove(key) {
+            Some(Value::String(s)) if !s.trim().is_empty() && !s.contains(['\n', '\r']) => {
+                self.used.push(format!("{key}={s}"));
+                Ok(s)
+            }
+            _ => Err(key.into()),
+        }
     }
 
     fn order(&mut self) -> Checked<u32> {
@@ -252,6 +264,81 @@ impl Case<'_> {
                 self.put("seal", "W", seal * w, "Mseal|ω|");
                 self.put("drag", "W", drag * w, "M₀(η|ω|/(η₀ω₀))^(2/3)|ω|");
                 self.put("total", "W", (drag + mu * r * force + seal) * w, "(Mdrag+Mroll+Mseal)|ω|");
+            }
+            "ball_bearing" => {
+                // The SKF model with grease, two contact seals at most. The loads act on this one bearing.
+                use crate::part_friction::{Bearing, Series, seal_moment};
+                let series = self.word("series")?;
+                let bearing = Bearing {
+                    series: Series::from_name(&series).ok_or_else(|| format!("series = {series}"))?,
+                    bore: self.pos("bore_m", "m")?,
+                    outside: self.pos("outside_m", "m")?,
+                    static_rating: self.pos("static_rating_n", "N")?,
+                    radial: self.nonneg("radial_n", "N")?,
+                    axial: self.nonneg("axial_n", "N")?,
+                    speed: self.number("speed_rad_s", "rad/s")?,
+                    viscosity: self.pos("viscosity_m2_s", "m²/s")?,
+                    film_coefficient: self.nonneg("film_coefficient", "1")?,
+                };
+                require(bearing.outside > bearing.bore, "outside_m > bore_m")?;
+                let seals = match self.word("seals")?.as_str() {
+                    "none" => 0.,
+                    kind => {
+                        require(matches!(bearing.series, Series::DeepGroove(_)), &format!("seals = {kind}"))?;
+                        let counterface = self.pos("seal_diameter_m", "m")?;
+                        seal_moment(kind, bearing.outside, counterface).ok_or_else(|| format!("seals = {kind}"))?
+                    }
+                };
+                let [rolling, sliding] = bearing.moments();
+                let total = rolling + sliding + seals;
+                self.put("rolling", "N m", rolling, "φish φrs Grr(νn)^0.6");
+                self.put("sliding", "N m", sliding, "Gsl(φbl μbl+(1−φbl)μEHL)");
+                self.put("seals", "N m", seals, "KS1 ds^β+KS2");
+                self.put("total", "N m", total, "Mrr+Msl+Mseal");
+                self.put("loss", "W", total * bearing.speed.abs(), "M|ω|");
+            }
+            "guide" => {
+                let normal = self.nonneg("normal_n", "N")?;
+                let mu = self.nonneg("rolling_coefficient", "1")?;
+                let blocks = self.pos("carriages", "1")?;
+                require(blocks.fract() == 0., "carriages ∈ {1,2,…}")?;
+                let seal = self.nonneg("seal_drag_n", "N")?;
+                self.put("rolling", "N", mu * normal, "μW");
+                self.put("seals", "N", blocks * seal, "nS");
+                self.put("total", "N", mu * normal + blocks * seal, "μW+nS");
+            }
+            "tooth_mesh" => {
+                // The load-dependent tooth loss alone. Bearings, seals and churning are not in it.
+                use crate::part_friction::{GearMesh, Mate};
+                let mate = match self.word("mate")?.as_str() {
+                    "rack" => Mate::Rack { addendum: self.pos("rack_addendum_m", "m")? },
+                    "wheel" => Mate::Wheel {
+                        teeth: self.pos("wheel_teeth", "1")?,
+                        tip_radius: self.pos("wheel_tip_radius_m", "m")?,
+                        centre_distance: self.pos("centre_distance_m", "m")?,
+                    },
+                    other => return Err(format!("mate = {other}")),
+                };
+                let mesh = GearMesh {
+                    teeth: self.pos("teeth", "1")?,
+                    module: self.pos("module_m", "m")?,
+                    pressure_angle: self.pos("pressure_angle_rad", "rad")?,
+                    helix: self.number("helix_angle_rad", "rad")?,
+                    tip_radius: self.pos("tip_radius_m", "m")?,
+                    mate,
+                    face_width: self.pos("face_width_m", "m")?,
+                    force: self.pos("force_n", "N")?,
+                    speed: self.pos("speed_m_s", "m/s")?,
+                    viscosity: self.pos("viscosity_pa_s", "Pa s")?,
+                    roughness: self.pos("roughness_m", "m")?,
+                    lubricant: self.pos("lubricant_factor", "1")?,
+                };
+                let loss = mesh.losses().ok_or("εα+εβ ≥ 1")?;
+                self.put("contact_ratio", "1", loss.contact_ratio, "ε₁+ε₂");
+                self.put("loss_factor", "1", loss.loss_factor, "π(1+z₁/z₂)/(z₁cosβb)(1−εα+ε₁²+ε₂²)");
+                self.put("coefficient", "1", loss.coefficient, "0.048(w/(vΣρ))^0.2 η^−0.05 Ra^0.25 XL");
+                self.put("efficiency", "1", loss.efficiency, "1−μHV");
+                self.put("loss", "W", (1. - loss.efficiency) * mesh.force * mesh.speed, "(1−η)Fv");
             }
             "wear" => {
                 let normal = self.nonneg("normal_n", "N")?;

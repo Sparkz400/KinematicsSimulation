@@ -281,6 +281,24 @@ fn a_presliding_slide_holds_its_load_without_creeping() {
     assert!((crept + 0.2435e-3).abs() < 0.03e-3, "{crept}");
 }
 
+/// effects.film_friction on the screw axis, whose 40 N s/m hold at 0.5 m/s (20 N): at 0.5 / 8 m/s the slide's drag is
+/// 20 / 4 = 5 N instead of 2.5 N, and the plan's friction (`Machine::rigid_friction`, at the motor) rises by those 2.5 N
+/// times the lead 0.02 m / 2 pi over the screw's efficiency.
+#[test]
+fn the_film_friction_of_a_slide_reaches_the_plan() {
+    let drag = |on: bool| {
+        let mut cfg = SCREW.config();
+        cfg.set_text(&format!("effects.film_friction = {on}")).unwrap();
+        let sim = Sim::new(&SCREW, &cfg).unwrap();
+        let mut out = Vec::new();
+        sim.machine.rigid_friction(&[0.2], &[0.0625], &mut out);
+        out[0][1]
+    };
+    let (line, film) = (drag(false), drag(true));
+    assert!((film / line - 2.0).abs() < 1e-12, "{film} against {line}");
+    assert!(line > 2.5 * 0.02 / std::f64::consts::TAU && line < 1.3 * 2.5 * 0.02 / std::f64::consts::TAU, "{line}");
+}
+
 /// The screw axis's drive train for the planner (`Machine::trains`) is the elastic model's own mode: the coupling and
 /// the screw in series, K1 (`Converter::apply_back` puts the screw's compliance into it), between the rotor and the
 /// carriage, referred to the motor. The train's frequency with the motor held, over sqrt(1 - the load's share), is the
@@ -1887,6 +1905,59 @@ fn the_seven_joint_arm_reaches_a_pose_nearest_its_home_posture() {
     assert!(off > 0.05 && along.abs() < 1e-6 * off.max(1.0), "{along} rad of {off} along the null space");
 }
 
+/// `kinematics.orientation_from = "home"`: the iiwa's flange points up at zero joints and down over its work, half a turn
+/// away, where the rotation vector jumps. Counted from the home its start pose is no turn and is reached to 1e-9, with a
+/// tilt of 0.3 rad about each axis too; counted from zero joints the same place pointing down is refused.
+#[test]
+fn a_flange_pointing_up_at_zero_can_count_its_turns_from_the_home() {
+    let mut cfg = tool_config(&URDF_ARM, IIWA14_CONFIG);
+    let m = (URDF_ARM.build)(&cfg).unwrap();
+    let (mut motors, mut back) = ([0.0; 7], [0.0; 6]);
+    for turn in [[0.0; 3], [0.3, 0.0, 0.0], [0.0, 0.3, 0.0], [0.0, 0.0, 0.3]] {
+        let pose = [0.58, -0.25, 0.38, turn[0], turn[1], turn[2]];
+        assert_eq!(m.unreachable(&pose, 0.0), None, "{pose:?}");
+        m.inverse(&pose, &mut motors);
+        m.forward(&motors, &mut back);
+        assert!(back.iter().zip(&pose).all(|(a, b)| (a - b).abs() < 1e-9), "{back:?} against {pose:?}");
+        // The flange's own z axis there: down, tilted as the turn says.
+        let q: Vec<f64> = motors.iter().zip(cfg.f64s("arm.gear_ratios").unwrap()).map(|(m, i)| m / i).collect();
+        let z = arm::chain(&cfg).unwrap().tip(&q).0.map(|row| row[2]);
+        let want = sim_components::rigid::exp(turn).map(|row| -row[2]);
+        assert!((0..3).all(|i| (z[i] - want[i]).abs() < 1e-6), "{z:?} against {want:?}");
+    }
+    cfg.set_text("kinematics.orientation_from = \"zero\"").unwrap();
+    let from_zero = (URDF_ARM.build)(&cfg).unwrap();
+    let down = [0.58, -0.25, 0.38, 0.0, std::f64::consts::PI, 0.0];
+    assert!(from_zero.unreachable(&down, 0.0).is_some());
+    cfg.set_text("kinematics.orientation_from = \"start\"").unwrap();
+    assert!((URDF_ARM.build)(&cfg).is_err());
+}
+
+/// The iiwa 14 stretched out level (joint 2 at a quarter turn) with its 14 kg on: joint 2 carries, by hand from the
+/// URDF's masses and lengths, 9.80665 (6.35 x 0.059 + 3.5 (0.2045 + 0.13) + 3.5 (0.42 + 0.067) + 3.5 (0.6045 + 0.076) +
+/// 1.8 (0.82 + 0.0006) + 1.2 (0.901 + 0.02) + 14 (0.901 + 0.045 + 0.06)) = 218.7 N m, through the ratio 160 at the
+/// motor. Its maker's 320 N m holds it, and the FR3's 87 N m its 3 kg.
+#[test]
+fn the_real_arms_hold_their_rated_payload_stretched_out() {
+    for (text, limit, by_hand) in [(IIWA14_CONFIG, 320.0, Some(218.67)), (FR3_CONFIG, 87.0, None)] {
+        let mut cfg = tool_config(&URDF_ARM, text);
+        cfg.set_text("kinematics.tool_space = false").unwrap();
+        let mut m = (URDF_ARM.build)(&cfg).unwrap();
+        m.set_payload_attached(true);
+        let ratio = cfg.f64s("arm.gear_ratios").unwrap();
+        let motors: Vec<f64> =
+            (0..7).map(|k| if k == 1 { std::f64::consts::FRAC_PI_2 * ratio[1] } else { 0.0 }).collect();
+        let (still, mut torque) = ([0.0; 7], [0.0; 7]);
+        m.rigid_split_torque(&motors, &still, &still, &still, &mut torque);
+        let held = (torque[1] * ratio[1]).abs();
+        println!("joint 2 holds {held} N m of {limit}");
+        assert!(held > 0.25 * limit && held < limit, "{held} N m");
+        if let Some(want) = by_hand {
+            assert!((held - want).abs() < 0.05, "{held} N m against {want} by hand");
+        }
+    }
+}
+
 /// The direction of the seven-joint arm's null space at joints `q`: J (6 x 7, of the tool's axes, by central
 /// differences), n = (I - J^T (J J^T)^-1 J) e for the e of the joint the null space is largest along.
 fn null_direction(pose: &tool::Pose, fk: tool::Forward, q: &[f64; 7]) -> Vec<f64> {
@@ -3374,6 +3445,8 @@ fn the_shipped_arms_give_each_motor_one_gear_ratio() {
         tool_config(&URDF_ARM, ARM_TOOL_CONFIG),
         tool_config(&URDF_ARM, ARM5_TOOL_CONFIG),
         tool_config(&URDF_ARM, ARM7_TOOL_CONFIG),
+        tool_config(&URDF_ARM, FR3_CONFIG),
+        tool_config(&URDF_ARM, IIWA14_CONFIG),
         tool_config(&ARM_ON_TRACK, ARM_ON_TRACK_TOOL_CONFIG),
     ];
     for cfg in &configs {

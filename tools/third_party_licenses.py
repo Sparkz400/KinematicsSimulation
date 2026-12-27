@@ -50,7 +50,8 @@ out = ["# Third-party licences", "",
 out += [f"| {l} | {len(v)} |" for l, v in sorted(by_licence.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
 out += ["", "## Crates", "", "| crate | version | licence | source |", "| --- | --- | --- | --- |"]
 out += [f"| {n} | {v} | {crates[(n, v)][0]} | {crates[(n, v)][1]} |" for n, v in sorted(crates)]
-out += ["", "The full licence texts are in each crate's source package on crates.io (`cargo vendor` collects them).", ""]
+out += ["", "The full licence texts are in each crate's source package on crates.io (`cargo vendor` collects them).", "",
+        open("crates/machine-joint-kit/urdf/LICENSES.md", encoding="utf-8").read()]
 open("THIRD-PARTY-LICENSES.md", "w", encoding="utf-8", newline="\n").write("\n".join(out))
 print(f"{len(crates)} crates, {len(by_licence)} licence expressions")
 for l in flagged:

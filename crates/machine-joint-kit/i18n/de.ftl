@@ -156,6 +156,7 @@ param-block_spacing_m = Abstand der Führungswagen längs der Schienen [m]
 param-rack_side = Seite der Zahnstange am Schlitten: +1 oder -1 längs der y-Achse des Schlittens
 param-rack_lever_m = Abstand der Zahnstangenlinie von der Mittellinie des Schlittens [m]
 param-rail_spacing_m = Abstand der Schienen [m]
+param-orientation_from = Drehungen des Werkzeugs gezählt ab: „zero“ (Gelenke auf null) oder „home“
 param-redundancy = Freier Gelenkfreiheitsgrad eines redundanten Arms: „home“ oder „joint_limits“
 
 tool-orientation = Werkzeugorientierung

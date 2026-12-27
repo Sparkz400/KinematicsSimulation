@@ -1,0 +1,13 @@
+# Signals of the CSV files at the motor shaft. The source gives everything as table travel (m); per_rev is the travel per
+# motor turn: pi * 84.882 mm / 16 = 16.66654 mm (pitch diameter and gearbox ratio: [source] README.md).
+# The position loop of the bench closes on the table's scale, so the setpoint is the table's and `load` is what it reads.
+format = "csv"
+time = "time"
+
+[[motor]]
+id = "x"
+setpoint = { signal = "table setpoint", per_rev = 0.01666654 }
+angle = { signal = "motor position", per_rev = 0.01666654 }
+speed = { signal = "motor speed", per_rev = 0.01666654 }
+torque = "torque setpoint"
+load = { signal = "table position", per_rev = 0.01666654 }

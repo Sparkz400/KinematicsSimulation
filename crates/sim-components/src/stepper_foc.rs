@@ -103,6 +103,7 @@ impl Stepper {
         }
         // Each phase has its own sensor; a fault's is phase a's.
         measured[0] += d.faults.current_offset + d.faults.current_gain * d.phases.x[0];
+        d.current_error = measured[0].hypot(measured[1]) - d.phases.x[0].hypot(d.phases.x[1]);
         let gain = d.current_gain();
         let i = rotate(measured, -seen);
 

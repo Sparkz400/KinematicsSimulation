@@ -88,6 +88,10 @@ pub const ARM_TOOL_CONFIG: &str = include_str!("../config/arm-tool.toml");
 /// `urdf/seven-axis.urdf`), for `--config` with the `urdf-arm` machine.
 pub const ARM5_TOOL_CONFIG: &str = include_str!("../config/arm5-tool.toml");
 pub const ARM7_TOOL_CONFIG: &str = include_str!("../config/arm7-tool.toml");
+/// Two real seven-axis arms in tool space, for `--config` with the `urdf-arm` machine: the Franka Research 3
+/// (`urdf/franka-fr3.urdf`) and the KUKA LBR iiwa 14 (`urdf/kuka-iiwa14.urdf`).
+pub const FR3_CONFIG: &str = include_str!("../config/franka-fr3.toml");
+pub const IIWA14_CONFIG: &str = include_str!("../config/kuka-iiwa14.toml");
 /// The six-axis arm on its track in tool space: the track's position beside the flange's pose.
 pub const ARM_ON_TRACK_TOOL_CONFIG: &str = include_str!("../config/arm-on-track-tool.toml");
 

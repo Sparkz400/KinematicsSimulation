@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sim_components::gear_bench;
+
 fn datasets() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../datasets")
 }
@@ -60,11 +62,15 @@ fn table() -> String {
          torque (on several motors, the motor with the largest RMS share). The fit recording is the dataset's first \
          trace, the one the free values are fitted on; the checks are the others, from which nothing was set. First \
          mode: the resonance of the two-mass model fitted to each measured frequency response against the model's \
-         first mode. What each figure means: [docs/validation.md](../docs/validation.md#against-measured-data); how to \
+         first mode. Load against motor, where a scale at the load was recorded: how far the load stands ahead of its \
+         motor (play, twist and transmission error), RMS difference as a share of its measured span, the largest over the \
+         recordings. What each figure means: [docs/validation.md](../docs/validation.md#against-measured-data); how to \
          add a dataset: [docs/measurement-procedure.md](../docs/measurement-procedure.md).\n\n\
-         | Dataset | Machine | Data | Licence | Fit recording: RMS / worst | Checks: RMS / worst | First mode, measured → model |\n\
-         | --- | --- | --- | --- | --- | --- | --- |\n",
+         | Dataset | Machine | Data | Licence | Fit recording: RMS / worst | Checks: RMS / worst | First mode, measured → model | Load against motor |\n\
+         | --- | --- | --- | --- | --- | --- | --- | --- |\n",
     );
+    let mut benches = String::new();
+    let mut measured_machines = std::collections::BTreeSet::new();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(datasets())
         .unwrap()
         .flatten()
@@ -76,8 +82,10 @@ fn table() -> String {
         let data = sim_components::dataset::contents(&dir).unwrap();
         let link = format!("[{0}]({0}/)", data.id);
         let kind = if data.synthetic { "synthetic" } else { "measured" };
-        if data.simulator.is_empty() {
-            out += &format!("| {link} | - | {kind} | {} | not replayed: no `machine.simulator` | | |\n", data.license);
+        let bench = gear_bench::TESTS.contains(&data.recordings[0].test.as_str());
+        if data.simulator.is_empty() && !bench {
+            out +=
+                &format!("| {link} | - | {kind} | {} | not replayed: no `machine.simulator` | | | |\n", data.license);
             continue;
         }
         let report = Path::new(env!("CARGO_TARGET_TMPDIR")).join("results").join(&data.id);
@@ -86,7 +94,18 @@ fn table() -> String {
             .output()
             .unwrap();
         assert!(run.status.success(), "{}: {}", data.id, String::from_utf8_lossy(&run.stderr));
+        if bench {
+            benches += &bench_rows(&link, &rows(&report.join("gearbox.csv")), &data.recordings[0].test);
+            continue;
+        }
+        if !data.synthetic {
+            measured_machines.insert(data.simulator.clone());
+        }
         let summary = rows(&report.join("summary.csv"));
+        let load = rows(&report.join("loads.csv"))
+            .iter()
+            .map(|r| 100.0 * r[4].parse::<f64>().unwrap() / r[3].parse::<f64>().unwrap())
+            .fold(None, |most: Option<f64>, v| Some(most.map_or(v, |m| m.max(v))));
         let modes: Vec<String> = rows(&report.join("modes.csv"))
             .iter()
             .map(|r| {
@@ -97,15 +116,53 @@ fn table() -> String {
             })
             .collect();
         out += &format!(
-            "| {link} | `{}` | {kind} | {} | {} | {} | {} |\n",
+            "| {link} | `{}` | {kind} | {} | {} | {} | {} | {} |\n",
             data.simulator,
             data.license,
             torque_cells(&summary, "fit"),
             torque_cells(&summary, "check"),
-            if modes.is_empty() { "-".into() } else { modes.join("<br>") }
+            if modes.is_empty() { "-".into() } else { modes.join("<br>") },
+            load.map_or("-".into(), share)
         );
     }
+    out += "\n## Gearboxes on a bench of their own\n\nThe simulator's laws for a gearbox, their values fitted on the fit \
+            recording, against the others: the friction torque without a load, the lubricant's temperature from the speed \
+            and the ambient alone, the transmission error without its mean. RMS differences, as a share of the measured \
+            mean torque, in K, and as a share of the measured curve's RMS; for the checks the best and the worst \
+            recording.\n\n| Dataset | What | Fit recording | Checks, best to worst |\n| --- | --- | --- | --- |\n";
+    out += &benches;
+    let without: Vec<String> = sim_machines::MACHINES
+        .iter()
+        .filter(|m| !measured_machines.contains(m.id))
+        .map(|m| format!("`{}`", m.id))
+        .collect();
+    out += &format!(
+        "\n## Machines without measured data\n\n{} of the {} machines have never been compared with a measurement: their \
+         equations are checked (docs/validation.md), their figures are the makers' and estimates. A recording of one is \
+         the most useful contribution there is: [docs/measurement-procedure.md](../docs/measurement-procedure.md).\n\n{}.\n",
+        without.len(),
+        sim_machines::MACHINES.len(),
+        without.join(", ")
+    );
     out
+}
+
+/// The rows of a gearbox's bench from its `gearbox.csv`: per figure the fit recording's and the checks' smallest and
+/// largest.
+fn bench_rows(link: &str, table: &[Vec<String>], test: &str) -> String {
+    let number = |r: &[String], i: usize| r[i].parse::<f64>().unwrap();
+    let row = |what: &str, of: &dyn Fn(&[String]) -> f64, shown: &dyn Fn(f64) -> String| {
+        // A recording that never turns steadily has no friction torque to compare.
+        let checks: Vec<f64> = table[1..].iter().map(|r| of(r)).filter(|v| v.is_finite()).collect();
+        let (low, high) = checks.iter().fold((f64::INFINITY, 0.0_f64), |(a, b), v| (a.min(*v), b.max(*v)));
+        format!("| {link} | {what} | {} | {} to {} |\n", shown(of(&table[0])), shown(low), shown(high))
+    };
+    if test == gear_bench::TESTS[0] {
+        row("friction torque", &|r| 100.0 * number(r, 3) / number(r, 2), &share)
+            + &row("lubricant's temperature", &|r| number(r, 6), &|v| format!("{v:.1} K"))
+    } else {
+        row("transmission error", &|r| 100.0 * number(r, 3) / number(r, 2), &share)
+    }
 }
 
 #[test]

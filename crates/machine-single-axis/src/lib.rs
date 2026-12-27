@@ -735,7 +735,7 @@ impl Machine for SingleAxis {
         let a = (mat[0] - self.held()[0]) / self.r_mat;
         let m: [f64; 2] = std::array::from_fn(|i| self.belt.section(geo[i], mat[i], 0.0, 0.0).material);
         let gear = -self.r_mat * (m[0] - m[1]) - r * self.mesh.force(r * a);
-        let p = ratio * (a + self.gearbox.static_twist(gear)) + self.gear_offset;
+        let p = ratio * (a + self.gearbox.static_twist_at(a, gear)) + self.gear_offset;
         *state = vec![x, a, p, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         state.resize(self.state_len(), 0.0);
         torque[0] = self.ripple.invert(gear / ratio, p);

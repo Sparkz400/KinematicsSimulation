@@ -717,7 +717,7 @@ impl Crane {
             let (pos, _) = self.travel(state, d);
             // At rest the gearbox holds the axis against the rope and the stops.
             let out = -(if d == 2 { pull_l } else { 0.0 }) - j.output_torque(pos, 0.0);
-            let twist = if self.elastic_drives { j.gearbox.static_twist(out) } else { 0.0 };
+            let twist = if self.elastic_drives { j.gearbox.static_twist_at(pos, out) } else { 0.0 };
             let rotor = j.ratio() * (pos + twist);
             if let Some(r0) = self.layout.rotor {
                 state[r0 + d] = rotor;

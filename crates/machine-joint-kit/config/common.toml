@@ -76,9 +76,15 @@ motor_stiction = true
 # at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
 # in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
 slide_presliding = false
+# The part of a slide's friction that grows with the speed follows Palmgren's law for rolling contacts in oil or grease,
+# the speed to the power 2/3 (slide.friction_film_speed_m_s), as the gearbox's drag does, in place of a line through 0.
+film_friction = false
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
 # gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
 # under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
