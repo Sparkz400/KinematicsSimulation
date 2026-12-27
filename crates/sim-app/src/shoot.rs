@@ -34,6 +34,8 @@ use std::sync::{Arc, Mutex};
 pub struct Posed {
     pub scene: Scene,
     pub ghost: Option<Scene>,
+    /// How far the two tools are apart, m (`Ghost::apart`).
+    pub apart: Option<f64>,
     /// What the labels say, which stay legible while the parts blur.
     pub said: Option<Scene>,
     /// Which of how many pictures averaged into one this is.
@@ -42,6 +44,8 @@ pub struct Posed {
     pub marks: bool,
     /// Nothing behind the machine: no floor, no room.
     pub clear: bool,
+    /// Sharp only where the camera turns round, as through a lens (`stage::focus`).
+    pub lens: bool,
 }
 
 /// What the window shows, for a picture of the same.
@@ -58,7 +62,7 @@ pub struct Look {
     aspect: f32,
     /// What it draws now, with the compared run, the machine's last seconds and the path it has travelled.
     scene: Option<Scene>,
-    ghost: Option<(String, bool, Config, Scene)>,
+    ghost: Option<(String, Config, Scene, Option<f64>)>,
     time: Option<f64>,
     recorded: Scenes,
     trail: Vec<TrailPoint>,
@@ -78,7 +82,10 @@ impl Look {
             turned: (state.orbit.yaw, state.orbit.pitch),
             aspect: (right - left).max(1.0) / (bottom - top).max(1.0),
             scene: Some(state.drawn.clone()),
-            ghost: ghost.map(|g| (g.effect.clone(), g.on, g.config.clone(), shown_ghost(g, state.timeline, state.now))),
+            ghost: ghost.map(|g| {
+                let apart = g.apart(&state.model.track, state.timeline, state.now);
+                (g.label.clone(), g.config.clone(), g.shown(state.timeline, state.now), apart)
+            }),
             time: state.timeline.time,
             recorded: state.recorded.clone(),
             trail: state.trail_points.clone(),
@@ -112,6 +119,8 @@ pub struct Order {
     pub size: [u32; 2],
     pub marks: bool,
     pub clear: bool,
+    /// A still picture has a depth of field.
+    pub lens: bool,
     pub path: PathBuf,
     pub what: What,
 }
@@ -166,6 +175,8 @@ pub struct Form {
     pub size: [u32; 2],
     pub marks: bool,
     pub clear: bool,
+    /// A picture has a depth of field.
+    pub lens: bool,
     /// Of a ray-traced picture: paths for each pixel.
     pub paths: u32,
     pub timing: Timing,
@@ -179,6 +190,7 @@ impl Default for Form {
             size: [3840, 2160],
             marks: true,
             clear: false,
+            lens: false,
             paths: 512,
             timing: Timing { start: 0.0, length: 5.0, speed: 1.0, fps: 60, samples: 16, open: 0.5 },
             ending: Ending::Mp4,
@@ -207,7 +219,7 @@ impl Form {
                 self.size.map(|s| s & !1),
             ),
         };
-        Order { look, size, marks: self.marks, clear, path, what }
+        Order { look, size, marks: self.marks, clear, lens: self.lens && self.kind != Kind::Film, path, what }
     }
 }
 
@@ -280,7 +292,7 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(180);
 
 /// Makes what was asked for and says where it is. For a thread of its own; `progress` counts it and can stop it.
 pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> {
-    let Order { look, size, marks, clear, path, what } = order;
+    let Order { look, size, marks, clear, lens, path, what } = order;
     let failed = |why: String| ("ui-film-failed", why);
     if size.iter().any(|s| !(16..=LARGEST).contains(s)) {
         return Err(("ui-shoot-size", format!("{} x {}", size[0], size[1])));
@@ -292,6 +304,8 @@ pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> 
     }
     let traced = matches!(what, What::Traced { .. });
     let mut studio = Studio::new(look, size, marks && !traced, clear, !traced)?;
+    // The marks in space blur with what they stand on, the labels stay (`letter`).
+    studio.state().posed.as_mut().unwrap().lens = lens && !traced;
     match what {
         What::Still { at, samples } => {
             studio.come_to(at, progress)?;
@@ -319,10 +333,13 @@ pub fn make(order: Order, progress: &Progress) -> Result<Vec<Message>, Message> 
             studio.pose(0, 1);
             studio.ready(progress)?;
             let scene = traced::gather(studio.app.world_mut());
+            let state = studio.state();
+            let focus = state.seen.unwrap_or(state.orbit).distance;
             let said = studio.said();
             // Its memory is wanted for the picture.
             drop(studio);
             let (scene, eye, tones) = scene.ok_or(("ui-shoot-not-ready", String::new()))?;
+            let eye = tracer::Eye { lens: lens.then_some(focus), ..eye };
             let light = tracer::trace(&scene, &eye, size, paths, progress)?;
             film::save_png(&path, size, tracer::develop(&light, size[0] as usize, &tones))
                 .map_err(|why| failed(format!("{}: {why}", path.display())))?;
@@ -395,7 +412,7 @@ impl Studio {
         let scale = size[1] as f32 / 1080.0;
         let [width, height] = size.map(|s| s as f32 / scale);
         let resolution = WindowResolution::new(size[0], size[1]).with_scale_factor_override(scale);
-        let card = if draws { default() } else { WgpuSettings { backends: None, ..default() } };
+        let card = if draws { stage::card() } else { WgpuSettings { backends: None, ..default() } };
         let mut app = App::new();
         app.add_plugins(
             DefaultPlugins
@@ -428,22 +445,11 @@ impl Studio {
         (state.panels.over, state.panels.place) = (None, false);
         (state.recorded, state.trail_points, state.timeline.time) = (look.recorded, look.trail, look.time);
         state.posed = Some(Posed { marks, clear, ..default() });
-        if let Some((effect, on, config, scene)) = look.ghost {
+        if let Some((label, config, scene, apart)) = look.ghost {
             let (session, driver) = Session::driven(state.model.entry, &config).map_err(wrong)?;
             ghost_driver = Some(driver);
-            state.ghost = Some(Ghost {
-                session,
-                effect,
-                on,
-                version,
-                config,
-                scene: scene.clone(),
-                sent: None,
-                history: History::new(1),
-                recorded: Scenes::new(),
-                live: Scenes::new(),
-                ahead: None,
-            });
+            state.ghost = Some(Ghost { scene: scene.clone(), ..Ghost::new(session, label, version, config) });
+            state.posed.as_mut().unwrap().apart = apart;
             state.posed.as_mut().unwrap().ghost = Some(scene);
         }
         // A narrower picture than the view has the same width of it.
@@ -472,12 +478,13 @@ impl Studio {
     /// Sets the machine going from its start, and as far as `until`.
     fn perform(&mut self, until: f64, progress: &Progress) -> Result<(), Message> {
         let mut state = self.state();
+        let state = &mut *state;
         (state.timeline.time, state.recorded) = (None, Scenes::new());
         state.trail_points.clear();
         state.model.perform();
-        if let Some(ghost) = &state.ghost {
+        if let Some(ghost) = &mut state.ghost {
             let command = state.model.path_run.as_ref().map(|run| Command::Trajectory(run.points.clone()));
-            ghost.session.send(Request::Command(command.unwrap_or(Command::StartCycle)));
+            ghost.command(command.unwrap_or(Command::StartCycle));
         }
         let mut time = 0.0;
         self.go_to(0.0, true);
@@ -506,8 +513,10 @@ impl Studio {
         };
         replay::record(&mut state.recorded, time, &scene, state.model.window_s);
         let ghost = self.ghost.as_mut().map(|driver| driver.scene_at(time, state.model.exaggeration));
+        let tools = self.driver.tool().zip(self.ghost.as_ref().and_then(Driver::tool));
         let posed = state.posed.as_mut().unwrap();
         if first {
+            posed.apart = tools.map(|(a, b)| ghost::distance(a, b));
             posed.said = Some(scene.clone());
         }
         (posed.scene, posed.ghost) = (scene, ghost);
@@ -720,7 +729,7 @@ fn picture_height(target: &RenderTarget) -> f32 {
 fn letter(
     mut contexts: Query<&mut EguiContext, With<Letters>>,
     state: Res<State>,
-    camera: Single<(&Camera, &GlobalTransform), With<WorldCamera>>,
+    camera: Single<(&Camera, &Transform, &Projection), With<WorldCamera>>,
     mut lettering: Local<Lettering>,
     mut themed: Local<bool>,
 ) {
@@ -733,7 +742,9 @@ fn letter(
     }
     let [x0, y0, x1, y1] = state.view_rect;
     let view = egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
-    annotate(ctx, &state, camera.into_inner(), Floating { view, above: None }, &mut lettering);
+    let (camera, place, lens) = camera.into_inner();
+    let (camera, place) = stage::from_the_middle(&state, camera, place, lens);
+    annotate(ctx, &state, (&camera, &place.into()), Floating { view, above: None }, &mut lettering);
 }
 
 /// A picture's size with the longer side `long`, as wide for its height as the view is.

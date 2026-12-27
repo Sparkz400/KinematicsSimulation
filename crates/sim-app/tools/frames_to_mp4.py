@@ -1,7 +1,7 @@
-"""Encodes the 3D view's recorded frames into an H.264 video at 30 frames per second, through Blender's video
+"""Encodes the 3D view's recorded frames into an H.264 video, through Blender's video
 sequencer and its FFmpeg output. The app runs it on stopping a recording:
 
-    blender --background --factory-startup --python frames_to_mp4.py -- <folder of numbered PNGs> <video.mp4>
+    blender --background --factory-startup --python frames_to_mp4.py -- <frames per second> <folder of numbered PNGs> <video.mp4>
 
 Written for Blender 5.2: the sequencer's strips are `sequence_editor.strips` (`sequences` before 4.4) and video
 output needs `image_settings.media_type = "VIDEO"` (5.0 on). Exits with 1 on any failure, so the app can say
@@ -14,7 +14,7 @@ import bpy
 
 
 def held(names):
-    """The frames in the order shown. The files are numbered by time (one per 1/30 s); a number the app dropped (full
+    """The frames in the order shown. The files are numbered by time (one per frame of the video); a number the app dropped (full
     queue) holds the frame before, so that the video keeps real time. Ordered by number, not by name (the app pads to
     six digits, which a recording past 9 hours outgrows). Names that are not all numbers keep their sorted order."""
     names = sorted(names)
@@ -31,7 +31,8 @@ def held(names):
 
 def main():
     # Absolute: Blender does not read relative paths from the working folder.
-    frames_dir, out_path = (os.path.abspath(p) for p in sys.argv[sys.argv.index("--") + 1 :][:2])
+    fps, *paths = sys.argv[sys.argv.index("--") + 1 :][:3]
+    frames_dir, out_path = (os.path.abspath(p) for p in paths)
     frames = held(f for f in os.listdir(frames_dir) if f.lower().endswith(".png"))
     if not frames:
         raise SystemExit("no frames in " + frames_dir)
@@ -43,7 +44,7 @@ def main():
     # made otherwise.
     render.resolution_x, render.resolution_y = width - width % 2, height - height % 2
     render.resolution_percentage = 100
-    render.fps, render.fps_base = 30, 1.0
+    render.fps, render.fps_base = int(fps), 1.0
     scene.frame_start, scene.frame_end = 1, len(frames)
     # The frames are already tone mapped by the app: pass their colours through unchanged.
     scene.view_settings.view_transform = "Standard"

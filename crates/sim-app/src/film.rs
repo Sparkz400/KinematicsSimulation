@@ -227,6 +227,25 @@ fn ffmpeg_in(chosen: Option<&str>, path: Option<&std::ffi::OsStr>) -> Option<Pat
     named.or_else(|| folders.find_map(|folder| Some(folder.join(&name)).filter(|file| file.is_file())))
 }
 
+/// What ffmpeg is told for a .mp4, which plays while it is still being loaded.
+pub const MP4: &[&str] = &["-movflags", "+faststart", "-f", "mp4"];
+
+/// Has ffmpeg make a film `size` wide and high of what it reads, after the filters `first` (each followed by a comma).
+pub fn coded(command: &mut Command, first: &str, size: [u32; 2], fps: u32, codec: &[&str]) {
+    // The rate by the size: a tenth of a bit for each pixel shows no blocks on a drawn picture.
+    let rate = (f64::from(size[0]) * f64::from(size[1]) * f64::from(fps) * 0.1).max(2e6) as u64;
+    // The colours as every player takes them for a film of this size, and says so.
+    command.args(["-vf", &format!("{first}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p")]);
+    command.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+    command.args(["-threads", &threads().to_string(), "-b:v", &rate.to_string()]).args(codec);
+    #[cfg(windows)]
+    {
+        // No console window, and behind the app's own work.
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000 | 0x0000_4000);
+    }
+}
+
 /// Where a film's pictures go. Dropped before `finish`, nothing of it stays.
 pub struct Reel {
     to: To,
@@ -255,11 +274,9 @@ impl Reel {
             std::fs::create_dir(&path).map_err(failed)?;
             return Ok(Self { to: To::Pictures(0), size, path, done: false });
         }
-        // Of its own choice for .mp4 (H.264 where the user's build has it), VP9 for .webm. The rate by the size: a tenth of
-        // a bit for each pixel shows no blocks on a drawn picture.
-        let rate = (f64::from(size[0]) * f64::from(size[1]) * f64::from(fps) * 0.1).max(2e6) as u64;
+        // Of its own choice for .mp4 (H.264 where the user's build has it), VP9 for .webm.
         let codec: &[&str] = match ending.as_str() {
-            "mp4" => &["-movflags", "+faststart", "-f", "mp4"],
+            "mp4" => MP4,
             "webm" => &["-c:v", "libvpx-vp9", "-row-mt", "1", "-cpu-used", "4", "-f", "webm"],
             _ => return Err(("ui-film-ending", path.display().to_string())),
         };
@@ -269,17 +286,8 @@ impl Reel {
         let mut command = Command::new(ffmpeg);
         command.args(["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"]);
         command.args(["-s", &format!("{}x{}", size[0], size[1]), "-r", &fps.to_string(), "-i", "-", "-an"]);
-        // The colours as every player takes them for a film of this size, and says so.
-        command.args(["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"]);
-        command.args(["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
-        command.args(["-threads", &threads().to_string(), "-b:v", &rate.to_string()]).args(codec).arg(&part);
-        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            // No console window, and behind the app's own work.
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000 | 0x0000_4000);
-        }
+        coded(&mut command, "", size, fps, codec);
+        command.arg(&part).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|e| {
             let _ = std::fs::remove_file(&part);
             ("ui-film-failed", format!("{}: {e}", ffmpeg.display()))

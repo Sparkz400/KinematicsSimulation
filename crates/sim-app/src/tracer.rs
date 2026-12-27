@@ -253,15 +253,33 @@ pub struct World {
     pub backdrop: Option<Room>,
 }
 
+/// The radius of an exported picture's lens for the distance it is set on: a part half as far again is a disc of
+/// 0.01 (1 - 1 / 1.5) = 0.0033 of its distance, some 9 pixels of a picture 2160 high.
+pub const LENS: f32 = 0.01;
+
 /// From where: what turns a place of the picture into one of the world, and the eye's own place, `None` for a view
 /// without perspective.
 #[derive(Clone, Copy, Debug)]
 pub struct Eye {
     pub world_from_clip: Mat4,
     pub at: Option<Vec3>,
+    /// How far away it is sharp, where it sees through a lens as wide as the exported picture's (`LENS`).
+    pub lens: Option<f32>,
 }
 
 impl Eye {
+    /// The ray through a place of the picture, `u` of 0 to 1 twice where on the lens it begins.
+    fn through(&self, x: f32, y: f32, u: impl FnOnce() -> Vec2) -> (Vec3, Vec3) {
+        let (from, way) = self.ray(x, y);
+        let (Some(focus), Some(_)) = (self.lens, self.at) else { return (from, way) };
+        let ahead = self.ray(0.0, 0.0).1;
+        let (across, up) = ahead.any_orthonormal_pair();
+        let u = u();
+        let at = Vec2::from_angle(std::f32::consts::TAU * u.x) * u.y.sqrt() * LENS * focus;
+        let begin = from + across * at.x + up * at.y;
+        (begin, (from + way * (focus / way.dot(ahead)) - begin).normalize())
+    }
+
     /// The ray through a place of the picture, both -1 to 1, up and to the right.
     fn ray(&self, x: f32, y: f32) -> (Vec3, Vec3) {
         // The nearer plane is at 1, as Bevy has its depths, and the farther may be at infinity.
@@ -671,7 +689,7 @@ pub fn trace(
                             let u = numbers.two();
                             let across = (x as f32 + u.x) / width as f32 * 2.0 - 1.0;
                             let up = 1.0 - (y as f32 + u.y) / height as f32 * 2.0;
-                            let (from, way) = eye.ray(across, up);
+                            let (from, way) = eye.through(across, up, || numbers.two());
                             let (found, there) = world.follow(from, way, &mut numbers);
                             if there && found.is_finite() {
                                 let found = found.extend(1.0).to_array();
@@ -761,7 +779,7 @@ mod tests {
         let up = if at.x == 0.0 && at.z == 0.0 { Vec3::NEG_Z } else { Vec3::Y };
         let place = Transform::from_translation(at).looking_at(Vec3::ZERO, up).to_matrix();
         let lens = PerspectiveProjection { fov: 0.01, aspect_ratio: 1.0, ..Default::default() }.get_clip_from_view();
-        let eye = Eye { world_from_clip: place * lens.inverse(), at: Some(at) };
+        let eye = Eye { world_from_clip: place * lens.inverse(), at: Some(at), lens: None };
         let light = trace(world, &eye, [8, 8], paths, &Progress::default()).unwrap();
         light.iter().map(|p| Vec3::new(p[0], p[1], p[2])).sum::<Vec3>() / light.len() as f32
     }
@@ -880,13 +898,30 @@ mod tests {
         }
     }
 
+    /// Set on 2 m, every ray through one place of the picture meets the others 2 m ahead, wherever on the lens it begins, up
+    /// to 2 * 0.01 = 20 mm aside; at 3 m they are 20 * (3 / 2 - 1) = 10 mm apart from the middle one at most.
+    #[test]
+    fn a_lens_is_sharp_where_it_is_set() {
+        let lens = PerspectiveProjection { fov: 0.8, aspect_ratio: 1.0, ..Default::default() }.get_clip_from_view();
+        let eye = Eye { world_from_clip: lens.inverse(), at: Some(Vec3::ZERO), lens: Some(2.0) };
+        // Looking along -z: where a ray is at this depth.
+        let meets = |(from, way): (Vec3, Vec3), depth: f32| from + way * ((-depth - from.z) / way.z);
+        let middle = eye.ray(0.5, -0.3);
+        for u in [Vec2::new(0.1, 1.0), Vec2::new(0.6, 1.0), Vec2::new(0.9, 0.3)] {
+            let ray = eye.through(0.5, -0.3, || u);
+            assert!((ray.0.length() - 0.02 * u.y.sqrt()).abs() < 1e-6, "{ray:?}");
+            assert!(meets(ray, 2.0).distance(meets(middle, 2.0)) < 1e-5);
+            assert!((meets(ray, 3.0).distance(meets(middle, 3.0)) - 0.01 * u.y.sqrt()).abs() < 1e-5);
+        }
+    }
+
     /// Stopped, it ends without a picture.
     #[test]
     fn a_picture_can_be_stopped() {
         let world = world(vec![matt(0.5)], &[], even(1.0), vec![]);
         let progress = Progress::default();
         progress.cancel.store(true, Relaxed);
-        let eye = Eye { world_from_clip: Mat4::IDENTITY, at: None };
+        let eye = Eye { world_from_clip: Mat4::IDENTITY, at: None, lens: None };
         assert_eq!(trace(&world, &eye, [64, 64], 9, &progress).unwrap_err().0, "ui-job-cancelled");
     }
 }

@@ -81,6 +81,12 @@ pub fn settings(
             });
         }
         ui.horizontal_wrapped(|ui| {
+            ui.label(tr("ui-video-rate"));
+            for (smooth, fps) in [false, true].into_iter().zip(sim_app::video::RATES) {
+                ui.radio_value(&mut now.smooth_video, smooth, fps.to_string());
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             if ui.button(tr("ui-folder-pick")).clicked() {
                 actions.push(Action::Folder(FolderAction::Pick));
             }

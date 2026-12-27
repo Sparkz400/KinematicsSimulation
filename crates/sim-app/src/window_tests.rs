@@ -2338,7 +2338,7 @@ fn the_views_quality_is_picked_kept_and_put_in_place() {
 fn the_compared_run_is_drawn_behind_the_machine() {
     let mut d = Driver::new();
     d.settle();
-    start_ghost(&mut d.state_mut(), "effects.belt_stretch".into());
+    start_ghost(&mut d.state_mut(), Other::Effect("effects.belt_stretch".into()));
     d.wait("the ghost", |d| !d.state().ghost_parts.is_empty());
     assert_eq!(d.state().ghost_parts.len(), d.state().ghost.as_ref().unwrap().scene.parts.len());
     let world = d.app.world_mut();
@@ -2351,6 +2351,112 @@ fn the_compared_run_is_drawn_behind_the_machine() {
     assert!(!ghosts.is_empty());
     for ghost in ghosts.iter().map(|g| materials.get(g).unwrap()) {
         assert!(ghost.depth_bias < 0.0 && ghost.alpha_mode == AlphaMode::Blend, "{ghost:?}");
+    }
+    // The solids themselves, where a plain box has 24 corners: a motor has its ribs.
+    let shapes: Vec<_> = world.query_filtered::<&Mesh3d, With<GhostPart>>().iter(world).map(|m| m.0.clone()).collect();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let corners = |shape: &Handle<Mesh>| meshes.get(shape).unwrap().count_vertices();
+    assert!(shapes.iter().filter(|s| corners(s) > 24).count() > shapes.len() / 4, "{} solids", shapes.len());
+}
+
+/// A second run with a value it had already is the same run: started at another time, on another thread, its tool is where
+/// the machine's is, all through the cycle. Without the speed feedforward it lags by v / kv: at X's 0.8 m/s and 45 1/s
+/// that is 0.8 / 45 = 17.8 mm.
+#[test]
+fn the_compared_run_goes_in_step_with_the_machine() {
+    let mut d = Driver::new();
+    d.settle();
+    let apart = |d: &Driver| {
+        let state = d.state();
+        state.ghost.as_ref().and_then(|g| g.apart(&state.model.track, state.timeline, state.now))
+    };
+    let furthest = |d: &mut Driver, value: &str| {
+        end_ghost(&mut d.state_mut());
+        start_ghost(&mut d.state_mut(), Other::Value(value.into()));
+        d.wait("the other run", |d| d.state().ghost.is_some());
+        if !d.state().model.track.cycling() {
+            // As one begun before the other run was there and told of only now: it runs it by itself.
+            d.state_mut().model.command(Command::StartCycle);
+        }
+        d.eventually("both at the same place of the cycle", |d| {
+            let found = apart(d).is_some();
+            let ghost = d.state().ghost.as_ref().map(|g| (g.matched, g.ahead, g.scene.time)).unwrap();
+            let seen = (ghost, d.state().now, d.state().model.scene.time, &d.state().model.messages);
+            if found && ghost.0.is_some_and(|m| m.1) { Ok(()) } else { Err(format!("{seen:?}")) }
+        });
+        // By s/v + v/a + a/j: four strokes of 0.3 m in Z of 0.88 s, two of 0.8 m in X of 1.18 s and 0.2 s of dwell, 6.1 s.
+        // Each came to the cycle's first place from elsewhere, and still settles 0.1 mm from that when they are matched; the
+        // position loop has it down to e^(-45 * 0.5) half a second later.
+        let from = d.state().now + 0.5;
+        let (mut most, until) = (0.0, from + 6.5);
+        d.eventually("a whole cycle", |d| {
+            most = f64::max(most, apart(d).filter(|_| d.state().now > from).unwrap_or(0.0));
+            if d.state().now > until { Ok(()) } else { Err(format!("{} s", d.state().now)) }
+        });
+        most
+    };
+    let same = furthest(&mut d, "effects.velocity_feedforward = true");
+    assert!(same < 2e-5, "{same} m");
+    // Begun while the machine runs its cycle, it finds its place in it.
+    let behind = furthest(&mut d, "effects.velocity_feedforward = false");
+    assert!((behind - 0.8 / 45.0).abs() < 1e-3, "{behind} m");
+}
+
+/// What cannot be compared is said, and nothing runs: a value the config does not have, a file of another machine.
+#[test]
+fn what_cannot_be_compared_is_said() {
+    let mut d = Driver::new();
+    d.settle();
+    let other = std::env::temp_dir().join(format!("compared-{}.toml", std::process::id()));
+    std::fs::write(&other, MACHINES[1].default_config).unwrap();
+    for (with, said) in [
+        (Other::Value("drive.no_such_key = 1".into()), None),
+        (Other::File(other.clone()), Some("ui-compare-other-machine")),
+        (Other::Variant("gone".into()), Some("ui-compare-gone")),
+    ] {
+        d.state_mut().model.messages.clear();
+        start_ghost(&mut d.state_mut(), with);
+        d.wait("the answer", |d| d.state().ghost_job.is_none());
+        assert!(d.state().ghost.is_none());
+        let messages = &d.state().model.messages;
+        assert!(messages.iter().any(|(key, _)| said.is_none_or(|said| *key == said)), "{messages:?} for {said:?}");
+    }
+    std::fs::remove_file(other).unwrap();
+}
+
+/// Round after round through the same machines leaves no more meshes, materials, pictures and entities behind than the
+/// rounds before.
+#[test]
+fn machines_shown_and_left_leave_nothing_behind() {
+    let mut d = Driver::new();
+    let round = |d: &mut Driver| {
+        let mut counts = Vec::new();
+        for entry in MACHINES.iter().take(2) {
+            switch_machine(&mut d.state_mut(), entry);
+            d.wait("the machine", |d| d.state().model.entry.id == entry.id && d.state().bounds.is_some());
+            start_ghost(&mut d.state_mut(), Other::Value("drive.kv_1_s = 40.0".into()));
+            d.wait("the other run", |d| !d.state().ghost_parts.is_empty());
+            d.frames(20);
+            let world = d.app.world_mut();
+            counts.push([
+                world.resource::<Assets<Mesh>>().len(),
+                world.resource::<Assets<StandardMaterial>>().len(),
+                world.resource::<Assets<Image>>().len(),
+                world.query::<&Transform>().iter(world).count(),
+            ]);
+            // Pictures without another run, which else is there before the first of them.
+            end_ghost(&mut d.state_mut());
+            d.frames(2);
+        }
+        counts
+    };
+    // The first ones fill what is kept to be used again (`look::Solids`).
+    (0..3).for_each(|_| drop(round(&mut d)));
+    // A machine's belt has a part more or less as it moves; one left behind each round would be three by the last two.
+    let rounds: [_; 6] = std::array::from_fn(|_| round(&mut d));
+    for (i, entry) in MACHINES.iter().take(2).enumerate() {
+        let grown = |k: usize| rounds[4][i][k].min(rounds[5][i][k]) > rounds[0][i][k].max(rounds[1][i][k]) + 1;
+        assert!(!(0..4).any(grown), "{}: {:?}", entry.id, rounds.each_ref().map(|r| r[i]));
     }
 }
 
@@ -2460,7 +2566,7 @@ fn every_part_of_every_machine_is_drawn() {
         let session = Session::start(entry, &entry.config()).unwrap();
         let mut scene = None;
         for _ in 0..500 {
-            scene = session.drain().into_iter().find_map(|e| if let Event::Scene(s) = e { Some(s) } else { None });
+            scene = session.drain().into_iter().find_map(|e| if let Event::Scene(s, _) = e { Some(s) } else { None });
             if scene.is_some() {
                 break;
             }
@@ -3996,7 +4102,7 @@ mod no_frame_waits {
             s.model.window_s = 60.0;
             s.overlays = ui::Overlays { controls: true, frames: true, forces: true, load: true, ..s.overlays };
             let effect = format!("effects.{}", s.model.inputs.compare_effect);
-            start_ghost(s, effect);
+            start_ghost(s, Other::Effect(effect));
         });
         d.frames(60);
         there(&mut d, "the compared run");

@@ -189,6 +189,8 @@ pub struct Model {
     /// The replayed trace's overlay, worked out once when the trace arrives.
     overlay: Overlay,
     cache: Mutex<Cache>,
+    /// When it took its commands and where its tool was, for the run compared beside it.
+    pub track: crate::replay::Track,
     /// The segment of the cycle under way and the simulated time it began, where that is known (`Model::segment_now`).
     segment: Option<(usize, Option<f64>)>,
     /// What each segment took when it last ran through under the config in force, s (`Model::segment_times`).
@@ -328,6 +330,7 @@ impl Model {
             export_jobs: Vec::new(),
             overlay: Vec::new(),
             cache: Mutex::default(),
+            track: Default::default(),
             segment: None,
             measured: Vec::new(),
             window_s: 5.0,
@@ -439,9 +442,10 @@ impl Model {
 
     fn take_events(&mut self) {
         for event in self.session.drain() {
+            self.track.take(&event, self.window_s);
             match event {
-                Event::Sample(sample) => self.history.push(&sample),
-                Event::Scene(scene) => {
+                Event::Sample(sample, _) => self.history.push(&sample),
+                Event::Scene(scene, _) => {
                     self.arrived.push_back((scene.time, scene.clone()));
                     // Bounded, for a model nobody draws (the tests).
                     self.arrived.drain(..self.arrived.len().saturating_sub(100));
@@ -468,7 +472,7 @@ impl Model {
                 Event::Superseded => drop(self.sent.pop_front()),
                 // Bounded, for a model nobody listens to.
                 Event::Switched(what) if self.switched.len() < 16 => self.switched.push(what),
-                Event::Switched(_) => {}
+                Event::Switched(_) | Event::Taken(_) => {}
                 Event::Configured(answer) => {
                     let config = self.sent.pop_front();
                     match answer {
@@ -647,7 +651,7 @@ impl Model {
     }
 
     /// Where the machine's setpoint stands, by the newest sample.
-    fn standing(&self) -> Option<Vec<f64>> {
+    pub fn standing(&self) -> Option<Vec<f64>> {
         let row = self.history.back()?;
         let signal = |axis: &sim_core::AxisInfo| -> Option<usize> {
             self.session.signals.iter().position(|s| s.id == format!("axis.{}.position_setpoint", axis.id))

@@ -3,12 +3,15 @@
 
 use crate::look::{smooth_noise, tiled};
 use crate::*;
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::camera::SubCameraView;
 use bevy::core_pipeline::oit::OrderIndependentTransparencySettings;
 use bevy::core_pipeline::tonemapping::DebandDither;
 use bevy::light::{CascadeShadowConfig, DirectionalLightShadowMap, EnvironmentMapLight, Skybox, SunDisk};
+use bevy::material::OpaqueRendererMethod;
 use bevy::math::{Affine2, Vec4Swizzles};
 use bevy::pbr::generate::{GeneratorBindGroups, GeneratorPipelines};
 use bevy::pbr::{
@@ -19,8 +22,10 @@ use bevy::post_process::bloom::Bloom;
 use bevy::post_process::motion_blur::MotionBlur;
 use bevy::render::render_resource::{AsBindGroup, PipelineCache};
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::settings::{MemoryHints, WgpuSettings};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
+use sim_app::tracer::LENS;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,20 +40,6 @@ pub enum Quality {
     Medium,
     /// With softer shadows, drawn at 1.5 times each dimension, and the machine mirrored in the floor.
     High,
-}
-
-fn effective(state: &State) -> Quality {
-    if state.adaptive.reduced
-        && state.overlays.adaptive
-        && state.overlays.quality == Quality::High
-        && (!state.model.paused || state.adaptive.moving())
-        && state.posed.is_none()
-        && !live::on(state)
-    {
-        Quality::Medium
-    } else {
-        state.overlays.quality
-    }
 }
 
 impl Quality {
@@ -68,12 +59,13 @@ impl Quality {
     }
 
     /// How many lamps make up the main light: several close together are one wide one, whose shadows are sharp where a part
-    /// stands on another and soft further off. Bevy draws ten at most, one of which shines from behind.
+    /// stands on another and soft further off. Bevy draws ten at most: one of them shines from behind, and one is the
+    /// mirror's and the tool view's (`ASIDE`).
     fn lamps(self) -> usize {
         match self {
             Self::Low => 1,
             Self::Medium => 4,
-            Self::High => 9,
+            Self::High => 8,
         }
     }
 
@@ -139,8 +131,31 @@ impl MaterialExtension for Mirrored {
     }
 }
 
+/// The layer the mirror's camera and the tool view's look at. All that is drawn is on it and on the main view's (0), but
+/// of the main light only one lamp: the others' shadows, a map of 4096 x 4096 each, were drawn anew for either camera,
+/// 27 maps a frame at high quality, for a blurred reflection and a picture as wide as a hand.
+const ASIDE: usize = 1;
+
+/// Seen by the main view, the mirror and the tool view.
+pub fn everywhere() -> RenderLayers {
+    RenderLayers::from_layers(&[0, ASIDE])
+}
+
+/// Seen by the mirror and the tool view only; for a camera, that it is one of them.
+pub fn aside() -> RenderLayers {
+    RenderLayers::layer(ASIDE)
+}
+
+/// What the app asks of the graphics card's driver. The blocks its memory is taken in are small ones: the default's of up to
+/// 256 MiB stay taken while a single picture or mesh in them does, and a round through all machines left more of them
+/// behind each time. The shadow maps and the view's pictures are larger than any block and have their own either way.
+pub fn card() -> WgpuSettings {
+    WgpuSettings { memory_hints: MemoryHints::MemoryUsage, ..default() }
+}
+
 /// Takes the floor's shader and material into the app.
 pub fn add(app: &mut App) {
+    app.register_required_components_with::<Mesh3d, RenderLayers>(everywhere);
     if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
         let _ = shaders.insert(&FLOOR_SHADER, Shader::from_wesl(include_str!("floor.wesl"), "floor.wesl"));
     }
@@ -217,6 +232,10 @@ pub struct Mirror;
 #[derive(Component)]
 pub struct Lamp;
 
+/// The one lamp the mirror and the tool view have in place of the many (`ASIDE`).
+#[derive(Component)]
+pub struct LampAside;
+
 /// The floor reaches this far either way, in metres: past where it has faded into the background.
 const FLOOR: f32 = 120.0;
 /// The floor's slabs, in metres; its texture shows two by two of them.
@@ -244,7 +263,8 @@ pub fn studio(light: bool) -> Image {
         (normal, across, across.cross(normal), half, lamp)
     });
     let (room, bounce) = if light { (0.42, 0.30) } else { (0.065, 0.13) };
-    cubemap(128, |d| {
+    // The strips' edges, 0.05 to 0.13 wide, are some ten texels across: at 128 they were steps on a polished shaft.
+    cubemap(512, |d| {
         let mut bright = room * (1.0 + 0.5 * d.y) + bounce * (-d.y).max(0.0).sqrt();
         for (normal, across, up, half, lamp) in boxes {
             let facing = d.dot(normal);
@@ -286,7 +306,7 @@ fn sky(light: bool) -> Image {
     })
 }
 
-fn cubemap(size: u32, colour: impl Fn(Vec3) -> [f32; 3]) -> Image {
+fn cubemap(size: u32, colour: impl Fn(Vec3) -> [f32; 3] + Sync) -> Image {
     let mut image = Image::new_fill(
         Extent3d { width: size, height: size, depth_or_array_layers: 6 },
         TextureDimension::D2,
@@ -296,23 +316,27 @@ fn cubemap(size: u32, colour: impl Fn(Vec3) -> [f32; 3]) -> Image {
     );
     image.texture_view_descriptor =
         Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
-    for face in 0..6 {
-        for y in 0..size {
-            for x in 0..size {
-                let (u, v) = ((x as f32 + 0.5) / size as f32 * 2.0 - 1.0, (y as f32 + 0.5) / size as f32 * 2.0 - 1.0);
-                // The cube's faces in their GPU order: +x, -x, +y, -y, +z, -z.
-                let d = [
-                    Vec3::new(1.0, -v, -u),
-                    Vec3::new(-1.0, -v, u),
-                    Vec3::new(u, 1.0, v),
-                    Vec3::new(u, -1.0, -v),
-                    Vec3::new(u, -v, 1.0),
-                    Vec3::new(-u, -v, -1.0),
-                ][face as usize]
-                    .normalize();
-                let [r, g, b] = colour(d);
-                image.set_color_at_3d(x, y, face, Color::linear_rgb(r, g, b)).unwrap();
-            }
+    // The cube's faces in their GPU order: +x, -x, +y, -y, +z, -z; each on a thread, 1.6 million places in all at 512.
+    let faces: [fn(f32, f32) -> Vec3; 6] = [
+        |u, v| Vec3::new(1.0, -v, -u),
+        |u, v| Vec3::new(-1.0, -v, u),
+        |u, v| Vec3::new(u, 1.0, v),
+        |u, v| Vec3::new(u, -1.0, -v),
+        |u, v| Vec3::new(u, -v, 1.0),
+        |u, v| Vec3::new(-u, -v, -1.0),
+    ];
+    let place = |k: u32| (k as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+    let colour = &colour;
+    let faces: Vec<Vec<[f32; 3]>> = std::thread::scope(|scope| {
+        let drawn = faces.map(|way| {
+            let places = (0..size).flat_map(move |y| (0..size).map(move |x| (place(x), place(y))));
+            scope.spawn(move || places.map(|(u, v)| colour(way(u, v).normalize())).collect())
+        });
+        drawn.into_iter().map(|face| face.join().unwrap()).collect()
+    });
+    for (face, colours) in (0..).zip(faces) {
+        for (k, [r, g, b]) in (0..).zip(colours) {
+            image.set_color_at_3d(k % size, k / size, face, Color::linear_rgb(r, g, b)).unwrap();
         }
     }
     image
@@ -363,6 +387,7 @@ impl Stage {
         let mirror = images.add(Image::new_target_texture(16, 16, TextureFormat::Rgba16Float, None));
         commands.spawn((
             Mirror,
+            aside(),
             Camera3d::default(),
             Camera { order: -2, is_active: false, clear_color: ClearColorConfig::Custom(Color::NONE), ..default() },
             RenderTarget::Image(mirror.clone().into()),
@@ -390,7 +415,8 @@ impl Stage {
             }),
             skies: [false, true].map(|light| images.add(sky(light))),
             floor: materials.add(FloorMaterial {
-                base: slabs.clone(),
+                // Never drawn while the view is ray traced (`lay`): changed meanwhile, it must not be made for that.
+                base: StandardMaterial { opaque_render_method: OpaqueRendererMethod::Forward, ..slabs.clone() },
                 extension: Mirrored {
                     strength: Vec4::ZERO,
                     picture: mirror.clone(),
@@ -452,6 +478,7 @@ pub fn light_rooms(
 /// How wide the lines of the view are drawn, in the picture's pixels, of which `scale` make one of the window's: at a
 /// display scale of 200 % twice as many, or the lines were half as wide there.
 pub fn line_widths(lines: &mut GizmoConfigStore, scale: f32) {
+    lines.iter_mut().for_each(|(_, config, _)| config.render_layers = everywhere());
     lines.config_mut::<DefaultGizmoConfigGroup>().0.line.width = 3.0 * scale;
     lines.config_mut::<measure::OnTop>().0.line.width = 3.0 * scale;
     lines.config_mut::<PathGizmos>().0.line.width = 5.0 * scale;
@@ -481,12 +508,7 @@ pub fn fit_picture(
         if state.posed.is_some() || (state.overlays.steady && state.overlays.can_steady()) || live::on(&state) {
             1.0
         } else {
-            let quality = effective(&state);
-            if quality == Quality::Medium && state.overlays.quality == Quality::High && state.adaptive.scaled {
-                0.8
-            } else {
-                quality.oversize()
-            }
+            state.overlays.quality.oversize() * state.adaptive.share()
         };
     let scale = (window.scale_factor() * oversize).min(most / size.max_element());
     if picture.scale_factor != scale {
@@ -502,11 +524,46 @@ pub fn fit_picture(
         }
     };
     fit(&picture.handle, size * scale);
-    // Keep an existing reflection target warm. During dragging neither
-    // allocate nor repeatedly resize a texture no camera is using.
-    if effective(&state) == Quality::High && !live::on(&state) {
+    // Not by the adaptive share: half as sharp as the screen is little enough.
+    if state.overlays.quality == Quality::High && !live::on(&state) {
         fit(&stage.mirror, size * window.scale_factor() * 0.5);
     }
+}
+
+/// Where the eye of picture `sample` of `of` is on the lens, and by how much of the picture's height the picture moves so
+/// that everything as far away as `focus` stays where it is.
+fn through_lens(sample: usize, of: usize, focus: f32, fov: f32) -> (Vec2, Vec2) {
+    // In another order than the lamps (`sway`), or the light would come from where the eye is.
+    let at = on_disc(sample * 27 % of.max(1), of.max(1) as f32) * LENS * focus;
+    // The picture's y goes down.
+    (at, Vec2::new(-at.x, at.y) / focus / (2.0 * (fov / 2.0).tan()))
+}
+
+/// The view from the middle of the lens, for the labels, whose 64 places would be a grey cloud and no soft writing: from
+/// where the camera stands in this picture, as its matrices may still be those of the picture before.
+pub fn from_the_middle(state: &State, camera: &Camera, place: &Transform, lens: &Projection) -> (Camera, Transform) {
+    let (mut camera, mut place) = (camera.clone(), *place);
+    if let (Some(posed), Projection::Perspective(lens)) = (state.posed.as_ref().filter(|p| p.lens), lens) {
+        let distance = state.seen.unwrap_or(state.orbit).distance;
+        let at = through_lens(posed.sample, posed.of, distance, lens.fov).0;
+        place.translation -= place.rotation * at.extend(0.0);
+        camera.computed.clip_from_view = bevy::camera::CameraProjection::get_clip_from_view(lens);
+    }
+    (camera, place)
+}
+
+/// For a picture averaged of many with a depth of field (`shoot`): each is seen from another place of a lens set on what
+/// the camera turns round.
+pub fn focus(state: Res<State>, camera: Single<(&mut Transform, &mut Camera, &Projection), With<WorldCamera>>) {
+    let (mut place, mut camera, lens) = camera.into_inner();
+    let Some(posed) = state.posed.as_ref().filter(|p| p.lens) else { return };
+    let Projection::Perspective(lens) = lens else { return };
+    let distance = state.seen.unwrap_or(state.orbit).distance;
+    let (at, moved) = through_lens(posed.sample, posed.of, distance, lens.fov);
+    let (right, up) = (place.right(), place.up());
+    place.translation += right * at.x + up * at.y;
+    let size = camera.physical_target_size().unwrap_or(UVec2::ONE);
+    camera.sub_camera_view = Some(SubCameraView { full_size: size, offset: moved * size.y as f32, size });
 }
 
 /// Puts the mirror's camera as far below the floor as the view's is above it, looking up as steeply as that looks down.
@@ -514,19 +571,23 @@ pub fn fit_picture(
 #[allow(clippy::type_complexity)]
 pub fn follow_mirror(
     state: Res<State>,
-    view: Single<(&Transform, &Projection), With<WorldCamera>>,
+    view: Single<(&Transform, &Projection, &Camera), With<WorldCamera>>,
     mirror: Single<(&mut Transform, &mut Projection, &mut Camera), (With<Mirror>, Without<WorldCamera>)>,
 ) {
-    let (from, lens) = view.into_inner();
+    let (from, lens, seen) = view.into_inner();
     let (mut transform, mut projection, mut camera) = mirror.into_inner();
     let floor = state.floor.map(|(_, middle, _)| middle.y);
-    let on = effective(&state) == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
+    let on =
+        state.overlays.quality == Quality::High && !live::on(&state) && floor.is_some_and(|y| from.translation.y > y);
     if camera.is_active != on {
         camera.is_active = on;
     }
     if let Some(y) = floor.filter(|_| on) {
         *transform = below(from, y);
         *projection = lens.clone();
+        // Its left is the view's right.
+        let swapped = |v: &SubCameraView| SubCameraView { offset: v.offset * Vec2::new(-1.0, 1.0), ..*v };
+        camera.sub_camera_view = seen.sub_camera_view.as_ref().map(swapped);
     }
 }
 
@@ -551,10 +612,17 @@ fn sun_from(aside: Vec2) -> Transform {
 
 /// For a picture averaged of many (`shoot`): each is lit from other spots of the softbox, all over it, so that a shadow is
 /// sharp where its part stands on the floor and soft further up.
-pub fn sway(state: Res<State>, mut lamps: Query<(&DirectionalLight, &mut Transform), With<Lamp>>) {
+pub fn sway(
+    state: Res<State>,
+    mut lamps: Query<(&DirectionalLight, &mut Transform), (With<Lamp>, Without<LampAside>)>,
+    mut aside: Query<&mut Transform, With<LampAside>>,
+) {
     let Some(posed) = &state.posed else { return };
-    let count = effective(&state).lamps();
+    let count = state.overlays.quality.lamps();
     let all = (posed.of.max(1) * count) as f32;
+    for mut place in &mut aside {
+        *place = sun_from(on_disc(posed.sample, posed.of.max(1) as f32) * LAMP);
+    }
     let mut main = lamps.iter_mut().filter(|(light, _)| light.shadow_maps_enabled);
     for i in 0..count {
         let Some((_, mut place)) = main.next() else { return };
@@ -599,6 +667,95 @@ pub fn lamps(light: bool) -> [(Vec3, f32, f32, Color); 2] {
     ]
 }
 
+/// What a camera works out from its picture at this quality. Made for perspective, the shade in corners goes without it.
+fn passes(camera: &mut EntityCommands, quality: Quality, ortho: bool, steady: bool, size: f32) {
+    camera.remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows)>();
+    camera.remove::<(TemporalAntiAliasing, ContrastAdaptiveSharpening)>();
+    let bloom = |intensity| Bloom { intensity, ..Bloom::NATURAL };
+    match quality {
+        Quality::Low => camera.insert(Fxaa::default()),
+        Quality::Medium => camera.insert((Smaa { preset: SmaaPreset::High }, bloom(0.06))),
+        Quality::High => camera.insert((Smaa { preset: SmaaPreset::Ultra }, bloom(0.08))),
+    };
+    if steady {
+        // The mean of many pictures, each taken a little aside, is softer than one: sharpened where that shows.
+        camera
+            .remove::<(Smaa, Fxaa)>()
+            .insert((TemporalAntiAliasing::default(), ContrastAdaptiveSharpening::default()));
+    }
+    if quality != Quality::Low && !ortho {
+        camera.insert((
+            occlusion(quality),
+            // Keep the contact band short on fine assemblies. More samples
+            // for close inspection, without raising the moving medium cost.
+            ContactShadows {
+                linear_steps: if quality == Quality::High { 20 } else { 12 },
+                thickness: 0.006 * size,
+                length: 0.034 * size,
+            },
+        ));
+    }
+}
+
+fn occlusion(quality: Quality) -> ScreenSpaceAmbientOcclusion {
+    let quality_level = match quality {
+        Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
+        _ => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
+    };
+    ScreenSpaceAmbientOcclusion { quality_level, ..default() }
+}
+
+/// A camera that is there only so that the card's programs are compiled (`warm`), and the frames it has left.
+#[derive(Component)]
+pub struct Warming(u32);
+
+/// Has the card's programs for the other qualities and for smoothing over time compiled once the view stands, by small
+/// cameras that see what it sees: switched to later they are there, and nothing appears late. They are gone after half a
+/// second in which nothing waited to be compiled.
+pub fn warm(
+    state: Res<State>,
+    programs: Res<Programs>,
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    view: Single<(&Transform, &Projection), With<WorldCamera>>,
+    mut cameras: Query<(Entity, &mut Warming)>,
+    mut begun: Local<bool>,
+) {
+    // Ray traced, the bodies are drawn into the picture of faces, which these cameras have none of.
+    if live::on(&state) {
+        cameras.iter().for_each(|(camera, _)| commands.entity(camera).despawn());
+        *begun = false;
+        return;
+    }
+    if !programs.ready() || state.floor.is_none() {
+        return;
+    }
+    for (camera, mut left) in &mut cameras {
+        left.0 -= 1;
+        if left.0 == 0 {
+            commands.entity(camera).despawn();
+        }
+    }
+    if std::mem::replace(&mut *begun, true) {
+        return;
+    }
+    let ways = Quality::ALL.map(|quality| (quality, false)).into_iter().chain([(Quality::Medium, true)]);
+    for (i, (quality, steady)) in ways.filter(|way| *way != (state.overlays.quality, false)).enumerate() {
+        let (format, seen_as) = (TextureFormat::Rgba8Unorm, Some(TextureFormat::Rgba8UnormSrgb));
+        let mut camera = commands.spawn((
+            Warming(30),
+            aside(),
+            Camera3d::default(),
+            Camera { order: -10 - i as isize, ..default() },
+            RenderTarget::Image(images.add(Image::new_target_texture(64, 64, format, seen_as)).into()),
+            *view.0,
+            view.1.clone(),
+            (Hdr, Msaa::Off, Tonemapping::TonyMcMapface),
+        ));
+        passes(&mut camera, quality, state.overlays.ortho, steady, 1.0);
+    }
+}
+
 /// Puts the quality and the theme in place, when either changes: what the cameras work out from the picture, the lamps
 /// and their shadows, the room and the background. And, as the camera moves, where the floor fades away.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -607,12 +764,13 @@ pub fn light_stage(
     stage: Res<Stage>,
     mut commands: Commands,
     camera: Single<Entity, With<WorldCamera>>,
+    tool: Single<Entity, With<ToolCamera>>,
     old: Query<(Entity, &DirectionalLight), With<Lamp>>,
     (mut floors, mut solids): (ResMut<Assets<FloorMaterial>>, ResMut<Assets<StandardMaterial>>),
     mut clear: ResMut<ClearColor>,
     mut last: Local<Option<SetFor>>,
 ) {
-    let (quality, light, ortho) = (effective(&state), state.panels.light, state.overlays.ortho);
+    let (quality, light, ortho) = (state.overlays.quality, state.panels.light, state.overlays.ortho);
     let size = state.bounds.map_or(1.0, |(low, high)| (high - low).length());
     let away =
         state.seen.as_ref().unwrap_or(&state.orbit).distance + if ortho { ortho_back(state.bounds) } else { 0.0 };
@@ -687,26 +845,31 @@ pub fn light_stage(
         // One lamp as wide as the softbox, which the ray tracer takes as it is.
         let disc = SunDisk { angular_size: 2.0 * LAMP, ..SunDisk::OFF };
         let count = if now.live { 1 } else { quality.lamps() };
+        let lamp = |illuminance, contact_shadows_enabled| {
+            let light = DirectionalLight {
+                illuminance,
+                shadow_maps_enabled: !now.live,
+                contact_shadows_enabled,
+                color,
+                ..default()
+            };
+            (Lamp, light, shadow.clone(), disc.clone())
+        };
+        let contact = quality != Quality::Low && !ortho && !now.live;
         for i in 0..count {
-            let aside = if count == 1 { Vec2::ZERO } else { on_disc(i, count as f32) * LAMP };
-            commands.spawn((
-                Lamp,
-                DirectionalLight {
-                    illuminance: sun / count as f32,
-                    shadow_maps_enabled: !now.live,
-                    contact_shadows_enabled: quality != Quality::Low && !ortho && !now.live,
-                    color,
-                    ..default()
-                },
-                shadow.clone(),
-                disc.clone(),
-                sun_from(aside),
-            ));
+            let off = if count == 1 { Vec2::ZERO } else { on_disc(i, count as f32) * LAMP };
+            // A single one is everybody's.
+            let layers = if count == 1 { everywhere() } else { RenderLayers::layer(0) };
+            commands.spawn((lamp(sun / count as f32, contact), layers, sun_from(off)));
+        }
+        if count > 1 {
+            commands.spawn((lamp(sun, false), LampAside, aside(), sun_from(Vec2::ZERO)));
         }
         // The room fills the shade; the back light only rims the edges.
         commands.spawn((
             Lamp,
             DirectionalLight { illuminance: rim, color: rim_color, ..default() },
+            everywhere(),
             disc,
             Transform::from_translation(behind).looking_at(Vec3::ZERO, Vec3::Y),
         ));
@@ -715,25 +878,13 @@ pub fn light_stage(
     if previous.is_none_or(|p| {
         !same_lamps || p.blur != now.blur || p.steady != now.steady || p.contact_size != now.contact_size || now.live
     }) {
-        // What is worked out from the picture is made for perspective and goes without it.
         let mut world = commands.entity(*camera);
-        world
-        .remove::<(Smaa, Fxaa, Bloom, ScreenSpaceAmbientOcclusion, ContactShadows, TemporalAntiAliasing, MotionBlur)>();
+        passes(&mut world, quality, ortho || now.live, now.steady, now.contact_size);
         world.insert(Skybox { image: Some(stage.skies[usize::from(light)].clone()), brightness: SKY, ..default() });
-        match quality {
-            Quality::Low => world.insert(Fxaa::default()),
-            Quality::Medium => {
-                world.insert((Smaa { preset: SmaaPreset::High }, Bloom { intensity: 0.06, ..Bloom::NATURAL }))
-            }
-            Quality::High => {
-                world.insert((Smaa { preset: SmaaPreset::Ultra }, Bloom { intensity: 0.08, ..Bloom::NATURAL }))
-            }
-        };
         if now.blur {
             world.insert(MotionBlur { shutter_angle: motion::SHUTTER, samples: motion::SAMPLES });
-        }
-        if now.steady {
-            world.remove::<(Smaa, Fxaa)>().insert(TemporalAntiAliasing::default());
+        } else {
+            world.remove::<MotionBlur>();
         }
         if now.live {
             let floor =
@@ -742,21 +893,12 @@ pub fn light_stage(
         } else {
             world.remove::<(live::Eye, live::Room)>();
         }
-        if quality != Quality::Low && !ortho && !now.live {
-            let quality_level = match quality {
-                Quality::High => ScreenSpaceAmbientOcclusionQualityLevel::High,
-                _ => ScreenSpaceAmbientOcclusionQualityLevel::Medium,
-            };
-            world.insert((
-                ScreenSpaceAmbientOcclusion { quality_level, ..default() },
-                // Keep the contact band short on fine assemblies. More samples
-                // for close inspection, without raising the moving medium cost.
-                ContactShadows {
-                    linear_steps: if quality == Quality::High { 20 } else { 12 },
-                    thickness: 0.006 * size.min(3.0),
-                    length: 0.034 * size.min(3.0),
-                },
-            ));
+        // The tool view always has perspective, and is small: the middle quality's edges and shade do for it.
+        let mut tool = commands.entity(*tool);
+        if quality == Quality::Low {
+            tool.remove::<(Smaa, ScreenSpaceAmbientOcclusion)>().insert(Fxaa::default());
+        } else {
+            tool.remove::<Fxaa>().insert((Smaa { preset: SmaaPreset::High }, occlusion(Quality::Medium)));
         }
     }
     if previous.is_some_and(|p| p.light == light && p.quality == quality && p.pool == now.pool) {
@@ -837,6 +979,34 @@ mod tests {
         }
     }
 
+    /// Seen from anywhere on the lens, 0.01 x 2 m = 20 mm from its middle at most, what is 2 m away stays at its pixel; what
+    /// is 3 m away moves by up to 20 (1 / 2 - 1 / 3) / 1000 = 0.00333 of its distance, on a picture 2160 high under 0.8 rad
+    /// 0.00333 / (2 tan 0.4) x 2160 = 8.52 pixels. So too in the floor's mirror, whose left is the view's right.
+    #[test]
+    fn a_picture_through_a_lens_is_sharp_where_it_is_set() {
+        use bevy::camera::CameraProjection;
+        let size = UVec2::new(3840, 2160);
+        let lens = PerspectiveProjection { fov: 0.8, aspect_ratio: 16.0 / 9.0, ..default() };
+        let mut furthest: f32 = 0.0;
+        for sample in 0..64 {
+            let (at, moved) = through_lens(sample, 64, 2.0, lens.fov);
+            for side in [1.0, -1.0] {
+                let pixel = |point: Vec3, at: Vec2, moved: Vec2| {
+                    let offset = moved * Vec2::new(side, 1.0) * size.y as f32;
+                    let view = SubCameraView { full_size: size, offset, size };
+                    let eye = Vec3::new(at.x * side, at.y, 0.0);
+                    let seen = lens.get_clip_from_view_for_sub(&view).project_point3(point - eye);
+                    seen.truncate() * size.as_vec2() / 2.0
+                };
+                let shift = |point| pixel(point, at, moved).distance(pixel(point, Vec2::ZERO, Vec2::ZERO));
+                assert!(shift(Vec3::new(0.5, -0.4, -2.0)) < 0.02, "{sample}: {}", shift(Vec3::new(0.5, -0.4, -2.0)));
+                furthest = furthest.max(shift(Vec3::new(0.5, -0.4, -3.0)));
+            }
+        }
+        // The outermost of 64 places is at sqrt(63.5 / 64) of the edge.
+        assert!((furthest - 8.52 * (63.5f32 / 64.0).sqrt()).abs() < 0.03, "{furthest}");
+    }
+
     #[test]
     fn a_quality_is_known_by_its_name() {
         for quality in Quality::ALL {
@@ -848,6 +1018,15 @@ mod tests {
             ["Cpu", "IntegratedGpu", "DiscreteGpu", "Other"].map(Quality::suited),
             [Quality::Low, Quality::Low, Quality::Medium, Quality::Medium]
         );
+    }
+
+    /// By hand: at high quality the main view has eight shadow maps and the mirror and the tool view one each, ten and not
+    /// 3 x 9 = 27; and with the light from behind no more lamps than Bevy draws.
+    #[test]
+    fn only_the_main_view_has_the_many_lamps() {
+        let main = RenderLayers::default();
+        assert!(everywhere().intersects(&main) && everywhere().intersects(&aside()) && !aside().intersects(&main));
+        assert_eq!(Quality::High.lamps() + 1 + 1, bevy::pbr::MAX_DIRECTIONAL_LIGHTS);
     }
 
     /// The lamps' middle is the light's, near enough that the light comes from where it should, and none stands outside the

@@ -26,7 +26,7 @@ fn is_machine_file(path: &str, text: Option<&str>) -> bool {
 
 /// The machine and config of a config or machine file, as `Model::open_config` reads it with the machine `shown`,
 /// without opening it.
-pub(super) fn config_of(shown: &'static MachineEntry, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
+pub fn config_of(shown: &'static MachineEntry, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
     let text =
         sim_core::files::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
     let text = upgrade::read(upgrade::Kind::Config, text, path);

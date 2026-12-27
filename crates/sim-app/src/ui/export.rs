@@ -59,6 +59,9 @@ pub fn window(
                 ui.add_enabled(clear, Checkbox::new(&mut form.clear, tr("ui-export-clear")))
                     .on_hover_text(tr("ui-export-clear-hint"))
                     .on_disabled_hover_text(tr("ui-export-clear-film"));
+                if form.kind != Kind::Film {
+                    ui.checkbox(&mut form.lens, tr("ui-export-lens")).on_hover_text(tr("ui-export-lens-hint"));
+                }
             });
             match form.kind {
                 Kind::Picture => {}

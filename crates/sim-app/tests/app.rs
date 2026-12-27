@@ -251,7 +251,7 @@ fn editing_a_parameter_reaches_the_running_simulation() {
 }
 
 fn samples(events: &[Event]) -> Vec<&Vec<f64>> {
-    events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None }).collect()
+    events.iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s) } else { None }).collect()
 }
 
 /// A config in which every effect has something to act on: low pretension so the belt can go
@@ -3002,7 +3002,7 @@ fn the_travelled_path_drops_its_oldest_points_at_its_cap() {
     outbox.push(Event::Trail(numbered(0, 5)));
     outbox.push(Event::TrailStart(Some([0.0; 3])));
     for chunk in 0..TRAIL / 1000 + 2 {
-        outbox.push(Event::Sample(vec![chunk as f64]));
+        outbox.push(Event::Sample(vec![chunk as f64], None));
         outbox.push(Event::Trail(numbered(1000 * chunk, 1000 * (chunk + 1))));
     }
     let events = outbox.drain();
@@ -5665,7 +5665,7 @@ fn app_channel_contract_matches_the_base_clock_on_every_machine() {
         let contract = sim_components::provenance::channels(entry, &cfg, &signals, runner.sim.dt, stride).unwrap();
         let mut events = Vec::new();
         runner.advance(4.0 * contract["period_s"].as_float().unwrap(), &mut events);
-        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None });
+        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s) } else { None });
         let mut row = Vec::new();
         for _ in 0..4 {
             for _ in 0..stride {

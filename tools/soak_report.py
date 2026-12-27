@@ -44,6 +44,8 @@ def summarize(rows, samples, rounds, machines):
         counters += ["cache_items", "cache_bytes"]
         if any(int(r["cache_bytes"]) > 64 * 1024**2 or int(r["cache_items"]) > 256 for r in rows):
             raise ValueError("renderer cache exceeded retention budget")
+    # Used and reserved apart: driver blocks that stay behind raise the second alone, a leak raises both.
+    counters += [k for k in ("entities", "card_used", "card_reserved") if k in rows[0]]
     for i, row in enumerate(rows):
         if int(row["round"]) != 1 + i // machines or row["machine"] != order[i % machines]:
             raise ValueError("machine order or round changed")

@@ -10,7 +10,7 @@ static READ: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicBool = AtomicBool::new(false);
 
 /// What `--help` prints: a key per line, the option first.
-const HELP: [(&str, &str); 19] = [
+const HELP: [(&str, &str); 20] = [
     ("--machine-file FILE", "help-machine-file"),
     ("--export-picture FILE", "help-export-picture"),
     ("--export-video FILE", "help-export-video"),
@@ -20,6 +20,7 @@ const HELP: [(&str, &str); 19] = [
     ("--at SECONDS", "help-at"),
     ("--no-marks", "help-no-marks"),
     ("--transparent", "help-transparent"),
+    ("--depth-of-field", "help-depth-of-field"),
     ("--traced", "help-traced"),
     ("--seconds SECONDS", "help-seconds"),
     ("--speed FACTOR", "help-speed"),

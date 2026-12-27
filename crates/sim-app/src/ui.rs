@@ -5,6 +5,7 @@
 //! the user is written here.
 
 use crate::field::Field;
+use crate::ghost::Other;
 use crate::stage::Quality;
 use bevy_egui::egui::{
     self, Align, Checkbox, Color32, ComboBox, CornerRadius, DragValue, FontData, FontDefinitions, FontFamily, FontId,
@@ -450,12 +451,14 @@ pub struct ViewInfo<'a> {
     pub can_trace: bool,
     /// The lowest and highest value the travelled path is coloured by, in SI units.
     pub range: Option<(f64, f64)>,
-    /// The run compared beside the machine's: whether it runs, and the effect (its config path) switched in it.
-    pub compare: (bool, &'a str),
+    /// The run compared beside the machine's: whether it runs, and what it has otherwise.
+    pub compare: (bool, &'a Other),
     /// That run is being started.
     pub starting: bool,
     /// The view is being recorded (`sim_app::video`).
     pub recording: bool,
+    /// The names of the views saved of this machine.
+    pub saved: Vec<&'a str>,
     /// The picture or film being made of it.
     pub shooting: &'a crate::shoot::Shooting,
     /// The time shown, `None` live (`Timeline::time`).
@@ -590,6 +593,8 @@ pub struct PanelState {
     /// The machine's sound (`sound`), and how loud where the user picked it (`volume`).
     pub sound: bool,
     pub loud: Option<f32>,
+    /// The view is recorded at the higher of `video::RATES`.
+    pub smooth_video: bool,
     /// The settings or the help, open over everything.
     pub over: Option<Over>,
     /// The simple mode in place of the expert's panels, and what it keeps (`simple::Look`).
@@ -639,6 +644,10 @@ pub enum Action {
     Speed(f64),
     /// Camera yaw and pitch in degrees.
     View(f32, f32),
+    /// Where the camera stands is kept by a name (empty: a number); the so-many-th view of the machine is shown, forgotten.
+    SaveView(String),
+    ShowView(usize),
+    ForgetView(usize),
     Overlays(Overlays),
     /// Which parts are drawn (`shown`); the one picked hidden, or the only one shown.
     Shown(crate::shown::Shown),
@@ -660,8 +669,10 @@ pub enum Action {
     Step(bool),
     /// How many times larger the deflections are drawn.
     Exaggeration(f64),
-    /// The run beside the machine's with one effect switched: on or off, and the effect (its config path).
-    Compare(bool, String),
+    /// The run beside the machine's: on or off, and what it has otherwise.
+    Compare(bool, Other),
+    /// The system's dialog asks for the config file it has.
+    CompareFile,
     Panels(PanelState),
     /// The scopes' cursors put somewhere, or away; the user's formulas as they are now.
     Cursors(Option<[f64; 2]>),
@@ -784,6 +795,7 @@ impl Action {
             Action::Command(command) => !matches!(command, Command::Stop | Command::Disable | Command::Halt(_)),
             Action::Target(..)
             | Action::Compare(true, _)
+            | Action::CompareFile
             | Action::FindRoute
             | Action::DiagnoseFaults
             | Action::RunTuning
@@ -1081,6 +1093,85 @@ pub fn top_bar(ui: &mut Ui, model: &Model, panels: PanelState, recording: bool, 
     });
 }
 
+/// The views the user saved of this machine: each shown or forgotten, and the present one kept by a name.
+fn saved_views(ui: &mut Ui, model: &Model, saved: &[&str], actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let menu = ui.menu_button(tr("ui-view-saved"), |ui| {
+        for (i, name) in saved.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.button(*name).clicked() {
+                    actions.push(Action::ShowView(i));
+                    ui.close();
+                }
+                let forget = ui.small_button("\u{2715}");
+                if named(forget, &format!("{} {name}", tr("ui-view-saved-forget"))).clicked() {
+                    actions.push(Action::ForgetView(i));
+                }
+            });
+        }
+        let kept = ui.id().with("saved-view-name");
+        let mut name: String = ui.data(|d| d.get_temp(kept)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let hint = tr("ui-view-saved-name");
+            named(ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0).hint_text(&hint)), &hint);
+            if ui.button(tr("ui-view-saved-keep")).clicked() {
+                actions.push(Action::SaveView(std::mem::take(&mut name)));
+                ui.close();
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(kept, name));
+    });
+    menu.response.on_hover_text(tr("ui-view-saved-hint"));
+}
+
+/// The switch of the run beside the machine's, and the list of what it can have otherwise: an effect, one value, a variant
+/// of the project open, another file.
+fn compare_with(ui: &mut Ui, model: &Model, view: &ViewInfo, actions: &mut Vec<Action>) {
+    let tr = |key: &str| model.tr.tr(key).to_string();
+    let (mut on, other) = view.compare;
+    if ui.checkbox(&mut on, tr("ui-view-compare")).on_hover_text(tr("ui-view-compare-hint")).changed() {
+        actions.push(Action::Compare(on, other.clone()));
+    }
+    if view.starting {
+        ui.spinner();
+    }
+    // A wrapped row does not wrap a combo box (it is a row of its own inside): it goes on the next row here.
+    if ui.available_size_before_wrap().x < 160.0 {
+        ui.end_row();
+    }
+    let list = ComboBox::from_id_salt("view-compare").selected_text(other.name(model)).width(150.0);
+    let list = list.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+        let kept = ui.id().with("compare-value");
+        let mut text: String = ui.data(|d| d.get_temp(kept)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let hint = tr("ui-compare-value");
+            named(ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0).hint_text(&hint)), &hint);
+            if ui.add_enabled(!text.trim().is_empty(), egui::Button::new(tr("ui-compare-value-run"))).clicked() {
+                actions.push(Action::Compare(true, Other::Value(text.trim().to_string())));
+                ui.close();
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(kept, text));
+        if ui.button(tr("ui-compare-file")).clicked() {
+            actions.push(Action::CompareFile);
+            ui.close();
+        }
+        let variants = model.views.project.iter().flat_map(|p| &p.project.variants);
+        let variants =
+            variants.filter(|v| v.entry.id == model.entry.id).map(|v| (true, Other::Variant(v.name.clone())));
+        let effects = model.effects().into_iter().map(|(path, ..)| (on, Other::Effect(path)));
+        for (run, choice) in variants.chain(effects) {
+            if ui.selectable_label(choice == *other, choice.name(model)).clicked() {
+                if choice != *other {
+                    actions.push(Action::Compare(run, choice));
+                }
+                ui.close();
+            }
+        }
+    });
+    named(list.response, &tr("ui-view-compare"));
+}
+
 /// The view's own controls, over the 3D view: camera presets, what is drawn besides the parts, and how much
 /// larger the deflections are drawn; the mode, the run compared, the tool's picture, and what the travelled path is
 /// coloured by.
@@ -1108,6 +1199,7 @@ pub fn view_controls(
             if simple {
                 return;
             }
+            saved_views(ui, model, &view.saved, actions);
             // A button like the presets beside it, shown pressed while recording.
             if ui
                 .add(egui::Button::new(tr("ui-view-record")).selected(view.recording))
@@ -1266,27 +1358,7 @@ pub fn view_controls(
             if shown != overlays {
                 actions.push(Action::Overlays(shown));
             }
-            let (mut on, effect) = view.compare;
-            if ui.checkbox(&mut on, tr("ui-view-compare")).on_hover_text(tr("ui-view-compare-hint")).changed() {
-                actions.push(Action::Compare(on, effect.to_string()));
-            }
-            if view.starting {
-                ui.spinner();
-            }
-            let name = |path: &str| tr(&format!("effect-{}", path.strip_prefix("effects.").unwrap_or(path)));
-            // A wrapped row does not wrap a combo box (it is a row of its own inside): it goes on the next row here.
-            if ui.available_size_before_wrap().x < 160.0 {
-                ui.end_row();
-            }
-            let list = ComboBox::from_id_salt("view-compare").selected_text(name(effect)).width(150.0);
-            let list = list.show_ui(ui, |ui| {
-                for (path, key, _) in model.effects() {
-                    if ui.selectable_label(path == effect, tr(&key)).clicked() && path != effect {
-                        actions.push(Action::Compare(on, path));
-                    }
-                }
-            });
-            named(list.response, &tr("ui-view-compare"));
+            compare_with(ui, model, &view, actions);
         });
         ability_row(ui, model, overlays, view.time, actions);
         ui.horizontal_wrapped(|ui| {

@@ -21,6 +21,14 @@ pub fn give_way() {
     rank::lower();
 }
 
+/// Puts this thread a step before other programs' where the processor is short: the window's, the renderer's and the
+/// simulation's, for which a frame waits. The card needs 2 to 3 ms of a frame of 14 to 21 ms on a loaded machine: the rest
+/// is waiting for a turn. One step only, so that sound and the desktop still go first. Windows allows it to every program,
+/// macOS as a class of service; Linux only to one that may lower its nice value, and leaves the thread as it is otherwise.
+pub fn go_first() {
+    rank::raise();
+}
+
 #[cfg(windows)]
 mod rank {
     #[link(name = "kernel32")]
@@ -32,10 +40,16 @@ mod rank {
     }
 
     pub const LOWER: i32 = -1; // THREAD_PRIORITY_BELOW_NORMAL
+    pub const HIGHER: i32 = 1; // THREAD_PRIORITY_ABOVE_NORMAL
 
     pub fn lower() {
         // SAFETY: the handle is this thread's own, always valid and not to be closed; the call only changes its rank.
         unsafe { SetThreadPriority(GetCurrentThread(), LOWER) };
+    }
+
+    pub fn raise() {
+        // SAFETY: as above.
+        unsafe { SetThreadPriority(GetCurrentThread(), HIGHER) };
     }
 
     #[cfg(test)]
@@ -55,10 +69,16 @@ mod rank {
     }
 
     pub const LOWER: i32 = 10;
+    pub const HIGHER: i32 = -5;
 
     pub fn lower() {
         // SAFETY: plain numbers in and out; it only changes this thread's rank.
         unsafe { setpriority(0, 0, LOWER) };
+    }
+
+    pub fn raise() {
+        // SAFETY: as above.
+        unsafe { setpriority(0, 0, HIGHER) };
     }
 
     #[cfg(test)]
@@ -68,9 +88,28 @@ mod rank {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+mod rank {
+    // From libSystem, which every program is linked with.
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative: i32) -> i32;
+    }
+
+    pub fn lower() {
+        // SAFETY: plain numbers in and out; it only changes this thread's class. 0x11 is QOS_CLASS_UTILITY.
+        unsafe { pthread_set_qos_class_self_np(0x11, 0) };
+    }
+
+    pub fn raise() {
+        // SAFETY: as above. 0x21 is QOS_CLASS_USER_INTERACTIVE.
+        unsafe { pthread_set_qos_class_self_np(0x21, 0) };
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod rank {
     pub fn lower() {}
+    pub fn raise() {}
 }
 
 #[cfg(test)]
@@ -93,6 +132,24 @@ mod tests {
             rank::now()
         });
         assert_eq!(there.join().unwrap(), if cfg!(windows) { rank::LOWER } else { rank::LOWER.max(here) });
+        assert_eq!(rank::now(), here);
+    }
+
+    /// The simulation's own thread is the one raised. Linux may refuse: then it keeps its rank, never a lower one.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_thread_that_goes_first_is_ranked_higher() {
+        let here = rank::now();
+        let there = std::thread::spawn(|| {
+            go_first();
+            rank::now()
+        });
+        let there = there.join().unwrap();
+        if cfg!(windows) {
+            assert_eq!(there, rank::HIGHER);
+        } else {
+            assert!([rank::HIGHER, here].contains(&there), "{there}");
+        }
         assert_eq!(rank::now(), here);
     }
 }

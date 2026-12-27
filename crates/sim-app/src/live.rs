@@ -148,7 +148,7 @@ pub struct Drawn3d<'w, 's> {
             Has<marks::Annotation>,
         ),
     >,
-    traced: Query<'w, 's, Entity, With<RaytracingMesh3d>>,
+    traced: Query<'w, 's, Entity, With<Traced>>,
     tool: Query<'w, 's, Entity, With<ToolCamera>>,
 }
 
@@ -162,9 +162,19 @@ pub fn trace(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut changes: MessageReader<AssetEvent<Mesh>>,
-    mut last: Local<bool>,
+    (mut last, mut begun): (Local<bool>, Local<bool>),
 ) {
     let now = on(&state);
+    // `bevy_solari` 0.20.1 makes every mesh ready to be traced, on or off, and lets go of what it no longer needs of that only
+    // as it builds the scene, which it does for as long as there is a body: without this one, a millimetre far below the
+    // floor, all of it stayed on the card, 120 MiB for every 37 machines shown.
+    if state.can_trace && !std::mem::replace(&mut *begun, true) {
+        let speck = Mesh::from(Triangle3d::new(Vec3::ZERO, Vec3::X * 1e-3, Vec3::Z * 1e-3));
+        if let Some(speck) = completed(&speck) {
+            let (speck, plain) = (RaytracingMesh3d(meshes.add(speck)), MeshMaterial3d(materials.add(Color::BLACK)));
+            commands.spawn((speck, plain, Transform::from_xyz(0.0, -1000.0, 0.0)));
+        }
+    }
     let changed: std::collections::HashSet<_> =
         changes.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
     if now != *last {
@@ -183,9 +193,9 @@ pub fn trace(
         // The tool's own view has the same parts, and so their picture of faces too, lit as ever.
         for tool in &drawn.tool {
             if now {
-                commands.entity(tool).insert((DeferredPrepass, Msaa::Off));
+                commands.entity(tool).insert(DeferredPrepass);
             } else {
-                commands.entity(tool).remove::<DeferredPrepass>().insert(Msaa::default());
+                commands.entity(tool).remove::<DeferredPrepass>();
             }
         }
     }
