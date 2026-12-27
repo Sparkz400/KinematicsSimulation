@@ -3318,7 +3318,7 @@ Quelle: [`inject.rs`](../../crates/sim-components/src/inject.rs) (der Zeitplan),
   `a_carriage_whose_belt_is_torn_coasts_at_the_speed_it_had`, `tearing_the_belt_takes_its_strain_energy_out_of_the_machine`.
 - **Ein abgescherter Antriebsstrang** (räumliches Delta `drive.<motor id>`, `shear`; elastisches Modell): Ab Schwere 0,5 überträgt das Getriebe
   kein Moment, weder auf den Arm noch zurück auf den Rotor: Der Arm ist unter der Schwerkraft, der Reibung seines Gelenks und seinen Anschlägen frei, und
-  der Rotor beschleunigt mit T / J unter dem Moment des Motors (J seine eigene Trägheit plus die des Getriebes am Eingang; 1,7e-4 + 7e-5
+  der Rotor beschleunigt mit T / J unter dem Moment des Motors (J seine eigene Trägheit plus die des Getriebes am Eingang; 2,6e-4 mit Bremse + 7e-5
   kg m2 am D3). Die in der Getriebefeder gespeicherte Energie verlässt die Maschine beim Bruch. Die Bremse des Motors hält den Rotor weiterhin.
   Test `a_sheared_drive_train_lets_the_rotor_run_free_and_the_arm_fall`. Die Modalanalyse (`arm_modes`) einer fehlerhaften Maschine
   zählt die Feder des abgescherten Getriebes noch mit.

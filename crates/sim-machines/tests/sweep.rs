@@ -121,3 +121,20 @@ fn the_sweep_fit_tells_the_belt_mode_by_how_it_moves() {
         assert!(found.exponent > 0.3 && found.exponent < 0.55, "x {factor}: {}", found.exponent);
     }
 }
+
+/// A dip that jumps while the backlash opens and closes says nothing about the belt: at 3 N m the single axis read × 0.954 ± 0.019
+/// for a belt at 0.776, as if its dip rose with k^1.87, where no mode rises faster than k^(1/2). At 1 N m it is read.
+#[test]
+fn a_dip_that_jumps_with_the_backlash_is_not_read_as_a_stiffness() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let cfg = entry.config();
+    let mut softer = cfg.clone();
+    softer.set_text("belt.stiffness_ea_n = 3.5e5").unwrap();
+    let fit = |amplitude: f64| {
+        let measured = frequency_sweep(entry, &softer, 0, &log_spaced(20.0, 130.0, 30), amplitude).unwrap();
+        sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, amplitude).unwrap()
+    };
+    assert!(fit(3.0).is_none());
+    let (read, error) = fit(1.0).unwrap().stiffness();
+    assert!((read - 3.5e5 / 451250.0).abs() < error && error < 0.1, "{read} +- {error}");
+}

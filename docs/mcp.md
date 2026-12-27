@@ -199,41 +199,36 @@ machine does not know: mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
 
 ```json
-{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6213, "rms_torque_nm": 0.1871,
-             "peak_speed_rad_s": 201.6, "utilisation": 0.1640, "thermal_utilisation": 0.1473,
-             "winding_rise_k": 1.57, "rms_current_a": 0.4161, "energy_in_j": 95.9, "energy_regenerated_j": 12.5},
-            {"motor": "b", "peak_torque_nm": 0.4592, "thermal_utilisation": 0.1319, "...": "..."}],
+{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.8469, "rms_torque_nm": 0.3014,
+             "peak_speed_rad_s": 201.5, "utilisation": 0.2260, "thermal_utilisation": 0.2373,
+             "winding_rise_k": 4.13, "rms_current_a": 0.2829, "energy_in_j": 242.4, "energy_regenerated_j": 2.492},
+            {"motor": "b", "peak_torque_nm": 0.6979, "thermal_utilisation": 0.2148, "...": "..."}],
  "notes": "utilisation and thermal_utilisation above 1 fail. ... Only one machine (a ball screw bench) was measured; ..."}
 ```
 
 and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
-{"passed": true, "failed": [], "worst_case_failed": [], "not_judged": [],
- "on_estimates": ["belt-tension", "belt-tooth-load", "...", "dc-link-energy", "..."],
- "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
-           "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
-           "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
-          {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
-           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "estimate",
-           "margin_share": 0.1277, "...": "..."}],
- "row_count": 41, "rows_left_out": 38,
+{"passed": false, "failed": [], "worst_case_failed": ["settling", "pulley-bearing-life", "pulley-bearing-life"],
+ "rows": [{"check": "settling", "motor": "", "meaning": "Off target while dwelling [m]",
+           "value": 9.834e-05, "limit": 0.0001, "ok": true, "low": 8.58e-05, "high": 0.0001171, "worst_ok": false,
+           "unit": "m", "source": "fixed", "note": "fails-within-bounds", "margin_share": 0.0166},
+          {"check": "pulley-bearing-life", "motor": "b", "meaning": "Pulley shaft bearing, modified rating life [h]",
+           "value": 33095, "limit": 20000, "ok": true, "low": 8487, "high": 110942, "worst_ok": false,
+           "unit": "h", "source": "catalogue", "note": "fails-within-bounds", "...": "..."}, "..."],
+ "row_count": 39, "rows_left_out": 36,
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
 ```
 
-> **Model:** No check fails: with 3.5 kg each of the 41 checks passes, also with each estimated value alone at
-> its bounds (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches
-> that). The braking energy's limit is a
-> placeholder. The motors are
-> lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows closest to their limits are
-> the DC link's (the braking fills the link and the resistor takes the rest; voltage 13 % below its limit), not the
-> motors.
-> These numbers rest on estimated friction, damping and stiffness (this default config is a placeholder machine, not
-> a product), so treat them as a comparison with the 2 kg case rather than as a guarantee.
+> **Model:** The motors pass with room to spare: motor A is at 23 % of its torque-speed curve and 24 % thermally. No check
+> fails, but two are not safe. In the dwells the tool is up to 98 µm off its target, with 100 µm allowed, and with one of the
+> estimated values at its bound it is 117 µm. The pulley shafts' bearings last 33 000 h of the 20 000 h asked for, and
+> 8 500 h in their worst case.
+> These numbers rest on estimated friction, damping and stiffness, so measure those before you rely on the 3.5 kg.
 
-Asked for a smaller motor, it calls `find_motor {"session": "heavier", "series": "1FK2", "top": 2}`: all 28 candidates
-of the series pass, the lightest first, 1FK2203-2AK with the drive 6SL3210-5HE10-4UF0 (1.16 kg, tightest check
-`gearbox-radial-load` at 0.43, three of its values `estimated`).
+Asked for a smaller motor, it calls `find_motor {"session": "heavier", "series": "1FK2", "top": 2}`: 26 of the 28 candidates
+of the series pass, the lightest first, 1FK2203-2AK with the drive 6SL3210-5HE10-4UF0 (1.53 kg with its brake, tightest check
+`settling` at 0.996, three of its values `estimated`).
 
 ### Tests
 

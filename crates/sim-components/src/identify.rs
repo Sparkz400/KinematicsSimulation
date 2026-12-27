@@ -1553,6 +1553,14 @@ pub fn fit_sweep(
         .filter(|(kp, _)| (kp - k).abs() >= STIFFNESS_PROBE.ln())
         .min_by(|a, b| (a.0 - k).abs().total_cmp(&(b.0 - k).abs()))
         .map_or(slope, |(kp, fp)| (target - fp) / (k - kp));
+    // No linear mode rises faster than the root of one spring's stiffness (Rayleigh: s is half that spring's share of the
+    // mode's energy). A dip that does has jumped, as the backlash opens or closes, and says nothing about the belt (single
+    // axis, 3 N m: s = 1.87, × 0.954 ± 0.019 for a true 0.776). Where the dips' resolution only makes s a little more, 1/2
+    // counts, so that the error is not too small.
+    if exponent > 0.75 {
+        return Ok(None);
+    }
+    let exponent = exponent.min(0.5);
     // The whole measured curve has the last word: where the right mode's dip lies outside the measured range, another's
     // was taken for it, and the config at another stiffness, from 1/4 to 4, meets the measurement better than at that one.
     // Every third frequency tells them apart (by 0.13 and more of 0.45 to 0.48 on the T-shaped belt gantry); a step that

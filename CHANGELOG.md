@@ -65,6 +65,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Motors with a holding brake have the rotor with the brake: some 45 configs left it out (1FK2105-4AF 2.6 instead of
   1.7 kg cm2). Peak torques rise by some 3 %, on light machines by up to a fifth; no verdict turned.
 - `fit` with a sweep took another resonance's dip where the right one lay at the edge of the range. It now says so.
+- `fit` with a sweep no longer reads a stiffness from a dip that jumps as the gearbox's backlash opens and closes.
+- An error in a path file names its line; it said line 0.
 - `fit --stiffness` stated errors several times too small on axes with backlash. It takes them from ten stretches of
   the trace and refuses more often.
 - Stiff attachments on a shaft no longer diverge.

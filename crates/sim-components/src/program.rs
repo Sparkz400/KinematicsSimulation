@@ -257,7 +257,12 @@ fn read_from(file_name: &str, text: &str, axes: &[AxisInfo], start: &[f64], read
         _ if text.lines().any(|l| l.trim().to_ascii_lowercase().starts_with("move")) => robot_csv(text, axes, start),
         _ => crate::path::parse(text)
             .map(|pieces| vec![Run { feed: None, caps: Vec::new(), pieces, corner: None, dwell_s: 0.0 }])
-            .map_err(|line| ProgramError { line: 0, key: "program-error-word", detail: line }),
+            // The first line that reads so is the one `parse` stopped at.
+            .map_err(|line| ProgramError {
+                line: text.lines().position(|l| l.trim() == line).map_or(0, |n| n + 1),
+                key: "program-error-word",
+                detail: line,
+            }),
     }
 }
 
@@ -1763,6 +1768,8 @@ MoveC,0,0,0.5,0.5,0,0",
     fn unsupported_gcode_is_refused_by_line() {
         let axes = [axis("x"), axis("y"), axis("z")];
         let error = |text: &str| gcode(text, &axes, &[0.0; 3]).unwrap_err();
+        let path = read("p.csv", "# a path\nline,0.5\nline,abc\n", &axes, &[0.0; 3]).unwrap_err();
+        assert_eq!((path.line, path.detail.as_str()), (3, "line,abc"));
         assert_eq!(error("G0 X1\nG41"), ProgramError { line: 2, key: "program-error-word", detail: "G41".into() });
         assert_eq!(error("G1 X1").key, "program-error-feed");
         assert_eq!(error("F100\nG2 X10 I3").key, "program-error-arc");

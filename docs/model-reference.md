@@ -3311,7 +3311,7 @@ Source: [`inject.rs`](../crates/sim-components/src/inject.rs) (the schedule), `S
   `a_carriage_whose_belt_is_torn_coasts_at_the_speed_it_had`, `tearing_the_belt_takes_its_strain_energy_out_of_the_machine`.
 - **A sheared drive train** (spatial delta `drive.<motor id>`, `shear`; elastic model): from severity 0.5 the gearbox passes
   no torque, neither to the arm nor back to the rotor: the arm is free under gravity, its joint's friction and its stops, and
-  the rotor accelerates at T / J under the motor's torque (J its own inertia plus the gearbox's at the input; 1.7e-4 + 7e-5
+  the rotor accelerates at T / J under the motor's torque (J its own inertia plus the gearbox's at the input; 2.6e-4 with its brake + 7e-5
   kg m2 on the D3). The gearbox spring's stored energy leaves the machine at the break. The motor's brake still holds the rotor.
   Test `a_sheared_drive_train_lets_the_rotor_run_free_and_the_arm_fall`. The modal analysis (`arm_modes`) of a faulted machine
   still counts the sheared gearbox's spring.

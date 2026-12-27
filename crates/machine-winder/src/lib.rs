@@ -510,7 +510,9 @@ impl Winder {
                 cfg,
                 on("web_stretch")?,
                 cfg.positive("web.tension_n")? * roll.full,
-                cfg.positive("gearbox.ratio")?.powi(2) * cfg.positive("motor.rotor_inertia_kgm2")?,
+                cfg.positive("gearbox.ratio")?.powi(2)
+                    * (cfg.positive("motor.rotor_inertia_kgm2")?
+                        + cfg.non_negative("gearbox.inertia_at_input_kgm2")?),
             )?,
             brake_open: [false; 2],
             air: 1.0,
