@@ -1451,6 +1451,8 @@ fn a_drawing_is_run_where_its_frame_puts_it() {
     assert!(run.notes.len() == 1 && run.notes[0].ends_with('2'), "{:?}", run.notes);
     let low = run.points.iter().map(|(_, p)| p[1]).fold(f64::INFINITY, f64::min);
     assert!((low - 0.2).abs() < 1e-6, "{low}");
+    // It is cut at a feed: every simulation that runs it knows where, so that the process force acts there.
+    assert!(matches!(run.command, Command::FedTrajectory(..)));
 }
 
 #[test]
@@ -2052,6 +2054,9 @@ fn a_motor_is_picked_from_the_catalogue_list() {
 fn a_belt_is_picked_from_the_catalogue_list() {
     let mut d = Driver::new();
     d.tab("ui-config");
+    // Tall enough for all five lists at once.
+    d.resize(1280.0, 1100.0);
+    d.settle();
     // The first: the list scrolls after a dozen, and a row out of sight cannot be clicked.
     let belt = sim_components::catalog::belt_names()[0].clone();
     let lists = d.in_region(SETUP, Role::ComboBox);

@@ -202,6 +202,8 @@ pub struct TGantry {
     /// Force on the tool in [X, Z] while the cycle dwells.
     process: [f64; 2],
     dwelling: bool,
+    /// What the process adds to `process` along a path's feed move (`Machine::set_feed_force`), N.
+    feed_force: Option<[f64; 2]>,
     /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
     /// elastic model's `coordinates`. Held until changed.
     push: Short<f64, MAX_COORDINATES>,
@@ -485,6 +487,7 @@ impl TGantry {
                 on("process_force", cfg.f64("process.force_z_n")?)?,
             ],
             dwelling: false,
+            feed_force: None,
             push: Short::zeros(2),
             axis_push: [0.0; 2],
             stops: HardStop::from_config(cfg)?,
@@ -1233,7 +1236,11 @@ impl TGantry {
     }
 
     fn process_force(&self) -> [f64; 2] {
-        if self.dwelling { self.process } else { [0.0; 2] }
+        match self.feed_force {
+            Some(more) => std::array::from_fn(|i| self.process[i] + more[i]),
+            None if self.dwelling => self.process,
+            None => [0.0; 2],
+        }
     }
 
     /// Force of the end stops on an axis.
@@ -2227,6 +2234,8 @@ impl Machine for TGantry {
             - belt_x;
         let fz =
             (self.m_z() + self.m_motors() + self.idle_z()) * acc[1] + belt_xz * acc[0] + self.z_load(pos[1]) - belt_z;
+        let [px, pz] = self.feed_force.map_or([0.0; 2], |_| self.process_force());
+        let (fx, fz) = (fx - px, fz - pz);
         let k = self.r / (2.0 * self.gearbox.ratio);
         out[0] = k * (fx + fz);
         out[1] = k * (fx - fz);
@@ -2349,6 +2358,9 @@ impl Machine for TGantry {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.feed_force = force.map(|f| [f[0], f[1]]);
     }
     /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
     /// the process's.

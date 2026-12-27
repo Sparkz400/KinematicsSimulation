@@ -202,11 +202,11 @@ fn a_path_as_a_robot_program_reads_back_in_the_same_time() {
         for (a, b) in found.iter().zip(&wanted) {
             assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-7), "{name}: {a:?} {b:?}\n{program}");
         }
-        // The plan starts 35 um beside the start pose, where the arms sag to: the way back takes 14 ms. Today's reader takes
-        // no notice of a KRL or RAPID program's stops and rounding and rounds every corner by the config's tolerance, 0.18 s.
+        // The plan starts 35 um beside the start pose, where the arms sag to: the way back takes 14 ms. A KRL or RAPID
+        // program's rounding is not read (the config's tolerance stands, as `program::notes` says): here it stops instead.
         let off = time(name, &program) - whole;
-        let early = if name == "b.nc" { 0.0 } else { 0.2 };
-        assert!(-early <= off && off < 0.02, "{name}: {off} s of {whole} s\n{program}");
+        let late = if name == "b.nc" { 0.02 } else { 0.1 };
+        assert!((0.0..late).contains(&off), "{name}: {off} s of {whole} s\n{program}");
     }
 }
 

@@ -860,10 +860,14 @@ program-error-word = This word or line of the program is not read (see docs/user
 program-error-axis = The program names an axis this machine does not have: { $arg }
 program-error-feed = A G1, G2 or G3 move without a feed: give F before it. { $arg }
 program-error-motion = An axis is named before any move (G0, G1, G2, G3): { $arg }
-program-error-helix = An arc changes an axis outside its plane (a helix), which the path cannot take: { $arg }
+program-error-helix = An arc turns another axis than its plane's third on the way, which the path cannot take: { $arg }
 program-error-arc = An arc cannot be laid out: its start and end are at different distances from its centre, its radius is too small for its ends, its three points lie on one line, or its numbers are too large to compute its centre with. { $arg }
 program-error-named = A move to a named position the program does not declare, or a move without a target: { $arg }
 program-error-p = G4 needs P (a dwell in seconds, 0 to 3600) alone in its block, and G64 takes P as a tolerance that is not negative: { $arg }
+program-error-cycle = A drilling cycle needs an axis in its block, R, a depth below it, a peck Q above 0 (G73, G83) and whole repeats L, and turns no axis: { $arg }
+program-error-flow = What follows here, or how long it takes, is decided while the program runs (a branch, a loop without fixed whole-number bounds, a jump, a call, a wait for a signal or the operator), so it cannot be planned: { $arg }
+program-error-routine = The file has several routines and none is called main, so it does not say which of them runs: { $arg }
+program-error-size = The program grows beyond the most pieces that are read, with its loops written out: { $arg }
 program-error-frame = The workpiece's frame takes the path out of the directions this machine moves in, or its first axes are not x, y, z in metres. Its axes: { $arg }
 program-error-dxf = The drawing cannot be read here (a text DXF with a section ENTITIES is needed, with complete entities): { $arg }
 program-error-dxf-unit = The drawing does not say its unit ({ $arg }): set program.dxf_unit_m, 0.001 for millimetres.
@@ -874,6 +878,7 @@ program-note-frame = The program names a workpiece frame whose place this file d
 program-note-contours = Contours in the drawing: { $arg }
 program-note-open = Contours that do not close, with their two ends [mm]: { $arg }
 program-note-skipped = Not read in the drawing: { $arg }
+program-note-settings = The program sets accelerations, axis speeds or approximations; the config's stand in their place: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
 quantity-d-current = d current (field weakening)

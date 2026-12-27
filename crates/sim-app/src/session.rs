@@ -275,7 +275,10 @@ impl Runner {
         match request {
             Request::Command(command) => {
                 // A path the machine takes starts the travelled path anew, a cycle ends it; refused, neither.
-                let (path, cycle) = (matches!(command, Command::Trajectory(_)), matches!(command, Command::StartCycle));
+                let (path, cycle) = (
+                    matches!(command, Command::Trajectory(_) | Command::FedTrajectory(..)),
+                    matches!(command, Command::StartCycle),
+                );
                 let running = self.sim.control.busy();
                 let turns = !matches!(command, Command::Stop | Command::Enable | Command::Setpoint(_));
                 let done = self.sim.command(command);

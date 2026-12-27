@@ -1327,7 +1327,7 @@ fn sync_scene(
         state.trail_points.clear();
         // The machine took a path (the model sends it by itself when its plan arrives): the compared run takes it too.
         if let (Some(ghost), Some(run), false) = (&mut state.ghost, &state.model.path_run, news.trail.is_empty()) {
-            ghost.command(Command::Trajectory(run.points.clone()));
+            ghost.command(run.command.clone());
         }
     }
     state.trail_points.extend(news.trail);

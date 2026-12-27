@@ -374,6 +374,11 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "payload.liquid.shape_moves",
     "ratings.product_safety_factor",
     "ratings.gripper_safety_factor",
+    // What the process puts on the tool along a path's feed moves (`process::PathForce`).
+    "process",
+    "process.force_tangential_n",
+    "process.force_normal_n",
+    "process.force_axial_n",
     // A path in place of the cycle (`sim::with_path`).
     "path",
     "path.file",

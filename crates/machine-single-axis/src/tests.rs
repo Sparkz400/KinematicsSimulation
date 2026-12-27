@@ -2522,6 +2522,63 @@ fn process_force_changes_the_holding_torque_by_the_hand_calculated_amount() {
     assert!((with - without + 0.04).abs() < 0.02 * 0.04, "{} N m", with - without);
 }
 
+/// The process force along a path: 500 N against the motion of a feed move raise the motor's torque by F r / (i eta) =
+/// 500 N * 0.02 m / (5 * 0.95) = 2.1053 N m at the steady feed, in either direction, and so do 500 N of the machine's own axis against a
+/// motion towards +x (`process.force_x_n` = -500). The rapid at the same speed and a program's dwell are not loaded, and the
+/// feedforward (loss-free) gives 2 N m of it: the drive's integrator has only the gearbox's loss to find.
+#[test]
+fn a_feed_move_against_a_process_force_takes_the_hand_calculated_torque() {
+    let run = |edits: &[&str]| -> Vec<(f64, f64, f64)> {
+        let mut cfg = ideal_rigid();
+        for e in ["effects.gearbox_efficiency = true", "gearbox.efficiency = 0.95", "drive.peak_torque_nm = 5.0"]
+            .iter()
+            .chain(["axis.x.max_velocity_m_s = 0.2", "effects.torque_saturation = false"].iter())
+            .chain(edits)
+        {
+            sim_components::set_config_text(&ENTRY, &mut cfg, e).unwrap();
+        }
+        let mut sim = Sim::new(&ENTRY, &cfg).unwrap();
+        // Out at the feed, a dwell, back at the feed and out again as a rapid, all at 0.2 m/s over 0.4 m.
+        let text = "F12000\nG1 X500\nG4 P0.5\nG1 X100\nG0 X500";
+        let runs = sim_components::program::gcode(text, sim.machine.axes(), &[0.1]).unwrap();
+        let points = sim.plan_program(&runs, false).unwrap();
+        let end = points[points.len() - 1].0;
+        sim.command(sim_components::Command::Trajectory(points)).unwrap();
+        let mut out = Vec::new();
+        while sim.time() < end {
+            sim.step();
+            out.push((sim.time(), sim.torque[0], sim.control.drives[0].torque_ff));
+        }
+        out
+    };
+    let on = "effects.process_force = true";
+    let without = run(&["effects.process_force = false"]);
+    let tangential = run(&[on, "process.force_x_n = 0.0", "process.force_tangential_n = 500.0"]);
+    let constant = run(&[on, "process.force_x_n = -500.0"]);
+    // 0.4 m at 0.2 m/s, 4 m/s^2 or more: each move takes some 2.1 s, so these are the middles of the moves and of the dwell.
+    let whole = without[without.len() - 1].0;
+    let each = (whole - 0.5) / 3.0;
+    let at = |rows: &[(f64, f64, f64)], t: f64| rows[rows.partition_point(|r| r.0 < t)];
+    let more = 500.0 * 0.02 / (5.0 * 0.95);
+    for (what, t, sign) in [
+        ("out", 0.5 * each, 1.0),
+        ("dwell", each + 0.4, 0.0),
+        ("back", 1.5 * each + 0.5, -1.0),
+        ("rapid", 2.5 * each + 0.5, 0.0),
+    ] {
+        let ((_, torque, ff), (_, bare, bare_ff)) = (at(&tangential, t), at(&without, t));
+        assert!((torque - bare - sign * more).abs() < 0.01 * more, "{what}: {} N m", torque - bare);
+        assert!((ff - bare_ff - sign * 2.0).abs() < 0.01, "{what}: {} N m of feedforward", ff - bare_ff);
+    }
+    let out = at(&constant, 0.5 * each).1 - at(&without, 0.5 * each).1;
+    assert!((out - more).abs() < 0.01 * more, "{out} N m");
+    // A force to the side needs a second axis.
+    let mut cfg = ideal_rigid();
+    cfg.set_text(on).unwrap();
+    sim_components::set_config_text(&ENTRY, &mut cfg, "process.force_normal_n = 5.0").unwrap();
+    assert!(Sim::new(&ENTRY, &cfg).is_err());
+}
+
 /// Holding brake against a hand calculation, on the axis set upright. Disabled, the motor has to hold
 /// m g r / i = 6 * 9.80665 * 0.02 / 5 = 0.2354 N m. A brake of 0.26 N m holds the carriage. One of 0.2 N m slips
 /// with its torque: it carries 0.2 * 5 / 0.02 = 50 N of the 58.84 N weight, and the rest accelerates carriage,

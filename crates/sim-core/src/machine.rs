@@ -571,6 +571,10 @@ pub trait Machine: Send {
     }
     /// Told every step whether the cycle dwells at a target, for machines with a process force there.
     fn set_dwelling(&mut self, _dwelling: bool) {}
+    /// Told every step what the process puts on the tool along a feed move of a path, for machines with a process force: per
+    /// axis (N) beside the constant one it has of its own (`process.force_<axis>_n`), which acts there too. `None` outside of
+    /// feed moves. While it is set, `feedforward_torque_moving` has both in it.
+    fn set_feed_force(&mut self, _force: Option<&[f64]>) {}
     /// An external force on the contact coordinates (`contact_state`, by default the tool's: one component per axis, N,
     /// or N m on a rotary axis; the generalised force of each), held until changed: an obstacle's push on the parts
     /// that can touch it (effects.crash). Returns whether the machine takes it; by default `false` (not supported), and

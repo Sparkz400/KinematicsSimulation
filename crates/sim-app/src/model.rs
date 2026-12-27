@@ -614,7 +614,7 @@ impl Model {
                     // for. It refuses by itself where it has moved since, or is busy.
                     let stale = config != self.config;
                     if !stale {
-                        self.command(Command::Trajectory(run.points.clone()));
+                        self.command(run.command.clone());
                     }
                     let note = tripped(&run.load).or(stale.then_some(("ui-analysis-stale", String::new())));
                     self.path_run = Some(Arc::new(run));

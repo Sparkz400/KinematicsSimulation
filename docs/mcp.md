@@ -360,8 +360,8 @@ gearbox.ratio,5.0,4.0,6.0,+0.1551,-0.0981,+0.1568,-0.0943
 $ sim-cli analyze t-gantry --path corner.path --out path.csv
 $ cut -d, -f1-3,16-18 path.csv
 motor,cycle_s,peak_torque_nm,path_error_peak_m,path_error_rms_m,tracking_error_peak_m
-a,2.128000,0.539364,1.386e-4,4.689e-5,1.861e-4
-b,2.128000,0.300413,1.386e-4,4.689e-5,1.861e-4
+a,2.128000,0.597417,1.626e-4,9.360e-5,1.930e-4
+b,2.128000,0.278093,1.626e-4,9.360e-5,1.930e-4
 
 $ sim-cli fmu t-gantry --out t.fmu --binary target/release/sim_fmi.dll
 ```

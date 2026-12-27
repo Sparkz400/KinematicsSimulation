@@ -28,7 +28,8 @@
 //!   smoothing speed, as for the gantry's idlers). They carry no weight.
 //! * a cable chain on an axis (`cable_chain = true`): mass m(q) = mu (L0 + q / 2) that moves with the axis, which
 //!   takes m dv/dt + m' v^2 / 2, and a drag that fades out below the axis guide's Stribeck speed (`mech::CableChain`).
-//! * a process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells.
+//! * a process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells and along a
+//!   path's feed moves.
 //! * the frame (`machine.frame`, elastic model only): it sways by u along a horizontal axis f on its spring. The axes
 //!   are measured on the frame, so the bodies move at v + e_f du/dt over ground: M (a + e_f u'') = F, and the frame
 //!   takes the forces its belt, guides, idlers, chain and stops put on them back, m_frame u'' = -k u - c u' - F_f
@@ -493,6 +494,8 @@ pub struct ConfigMachine {
     /// The forces between the carriages and what carries them (`Machine::set_axis_force`), per coordinate.
     axis_push: Vec<f64>,
     dwelling: bool,
+    /// What the process adds to `process` along a path's feed move (`Machine::set_feed_force`), N.
+    feed_force: Option<Vec<f64>>,
     /// The netlist has a frame, and with effects.frame_compliance in the elastic model it sways.
     frame_node: bool,
     frame: Option<FrameMode>,
@@ -1357,6 +1360,7 @@ impl ConfigMachine {
             tool_push: Vec::new(),
             axis_push: Vec::new(),
             dwelling: false,
+            feed_force: None,
             frame_node: net.frame.is_some(),
             frame,
             thermal,
@@ -2170,7 +2174,7 @@ impl ConfigMachine {
         }
         (force, on_frame)
     }
-    /// The force on the tool along each axis: the process force while the cycle dwells, and an obstacle's push.
+    /// The force on the tool along each axis: the process force and an obstacle's push.
     fn process_force(&self) -> Vec<f64> {
         let mut force = self.dwelling_force();
         force.iter_mut().zip(&self.tool_push).for_each(|(f, p)| *f += p);
@@ -2178,7 +2182,13 @@ impl ConfigMachine {
     }
     /// The process force alone (its power is the budget's process row; a push's is the crash row, `sim::Sim::pushed`).
     fn dwelling_force(&self) -> Vec<f64> {
-        if self.dwelling { self.process.clone() } else { vec![0.0; self.n()] }
+        match &self.feed_force {
+            Some(more) => {
+                self.process.iter().enumerate().map(|(i, f)| f + more.get(i).copied().unwrap_or(0.0)).collect()
+            }
+            None if self.dwelling => self.process.clone(),
+            None => vec![0.0; self.n()],
+        }
     }
     /// The generalised force on the coordinates q of a force on the tool along its axes (`process_force`): its virtual
     /// work per unit of each coordinate, sum_i F_i d tool_i / d q_j. The tool's axes are the first coordinates, so
@@ -4245,8 +4255,12 @@ impl Machine for ConfigMachine {
         let (gravity, inertial) = (self.gravity(&q), self.inertial(&q, &dq));
         // The rigid model's speed terms as `rigid_solve` has them: the belt's runs and the growing chains.
         let (runs, chain) = (self.runs_speed(&q, &dq, [0.0; 3], 0.0).0, self.chain_inertia(&dq, 0.0).0);
-        let forces: Vec<f64> =
+        let mut forces: Vec<f64> =
             (0..self.n()).map(|i| dot(&mass[i], &ddq) - gravity[i] - inertial[i] - runs[i] - chain[i]).collect();
+        if self.feed_force.is_some() {
+            let process = self.on_coordinates(&q, &self.dwelling_force());
+            forces.iter_mut().zip(process).for_each(|(f, p)| *f -= p);
+        }
         out.copy_from_slice(&self.to_motors(&forces));
     }
 
@@ -4435,6 +4449,9 @@ impl Machine for ConfigMachine {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.feed_force = force.map(<[f64]>::to_vec);
     }
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.tool_push.clear();

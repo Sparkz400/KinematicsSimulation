@@ -32,10 +32,11 @@
 //! the place straight and turns the orientation by slerp (`Geo::Slerp`): about one fixed axis at a steady rate, not
 //! along the straight line between the two rotation vectors, which is not the same turn where they are not parallel.
 //!
-//! `pieces` reads the pieces and makes the curves of `curves` of them; `corners` rounds and eases what lies between two;
+//! `pieces` reads the pieces and makes the curves of `curves` of them; `chords` joins what a program cut up; `corners` rounds and eases what lies between two;
 //! `within_axes` times the path within the axis limits, `by_motors` as fast as `motors` says the motors allow.
 
 mod by_motors;
+mod chords;
 mod corners;
 mod curves;
 mod motors;
@@ -45,6 +46,7 @@ mod testkit;
 mod within_axes;
 
 pub(crate) use by_motors::*;
+use chords::*;
 use corners::*;
 use curves::*;
 pub use motors::*;

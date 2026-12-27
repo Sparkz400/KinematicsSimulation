@@ -1203,7 +1203,8 @@ line_module_efficiency = 0.9
     /// pick and place at 0 up to 0.3 m and across 0.4 m, `lowest` 0.25 m, the corners rounded within 3 * 0.05 / 16 =
     /// 9.375 mm start d = 16 / 3 of that = 0.05 m before each corner (`path::round_corners`, a right angle), at 0.25 m on
     /// the way up and down: the path stays at `lowest` or above. Half as much again starts 0.075 m before the corners, at
-    /// 0.225 m, below `lowest`: refused.
+    /// 0.225 m, below `lowest`: refused. At 0.3 m/s, which the curve allows (its tightest radius sqrt(2) d / 3 = 23.6 mm at
+    /// 200 m/s^3: (200 * 0.0236^2)^(1/3) = 0.48 m/s), so that rounding by all of d is the quickest; at 1 m/s a stop is.
     #[test]
     fn a_lift_with_rounded_corners_keeps_above_the_lowest_height() {
         let axis = |id| sim_core::AxisInfo {
@@ -1212,7 +1213,7 @@ line_module_efficiency = 0.9
             unit: "m",
             min: -1.0,
             max: 1.0,
-            max_vel: 1.0,
+            max_vel: 0.3,
             max_acc: 10.0,
             max_jerk: 200.0,
         };

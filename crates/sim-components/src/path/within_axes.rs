@@ -9,13 +9,13 @@ use sim_core::AxisInfo;
 
 /// A change of speed by `dv` under an acceleration and a jerk limit, with no acceleration before and after:
 /// the time of each of the two jerk phases and the time at constant acceleration between them.
-fn ramp(dv: f64, a: f64, j: f64) -> (f64, f64) {
+pub(super) fn ramp(dv: f64, a: f64, j: f64) -> (f64, f64) {
     let dv = dv.abs();
     if dv * j < a * a { ((dv / j).sqrt(), 0.0) } else { (a / j, dv / a - a / j) }
 }
 
 /// The distance such a ramp covers: its time at the mean of the two speeds, because it is symmetric.
-fn ramp_distance(v0: f64, v1: f64, a: f64, j: f64) -> f64 {
+pub(super) fn ramp_distance(v0: f64, v1: f64, a: f64, j: f64) -> f64 {
     let (tj, ta) = ramp(v1 - v0, a, j);
     0.5 * (v0 + v1) * (2.0 * tj + ta)
 }
@@ -128,7 +128,7 @@ pub(super) fn limits(geo: &Geo, bounds: &[Bounds; 3]) -> [f64; 3] {
 ///
 /// The limits are shared out 3 : 4 : 5. Acceleration: 0.6 along, 0.8 towards the centre. Jerk: 0.4 for the
 /// ramps and 0.4 for v^3 / r^2, together 0.8 along, and 0.6 towards the centre: all of it for 3 v dv/dt / r
-/// on an arc, and on a transition curve 0.4 for v^3 dk and 0.2 for 3 v dv/dt / r. The binormal takes the share g of the
+/// on an arc, and on a transition curve at most 0.4 for v^3 dk and what that leaves, 0.2 or more, for 3 v dv/dt / r. The binormal takes the share g of the
 /// jerk limit that v^3 kappa tau needs (at most `BINORMAL_SHARE`) and the other two take sqrt(1 - g^2) of their
 /// shares, so the three together stay within the limit (no torsion: g = 0, as without it).
 fn curved(r: f64, r_jerk2: f64, dk: f64, binormal: f64, [v, a, j]: [f64; 3]) -> [f64; 3] {
@@ -141,8 +141,8 @@ fn curved(r: f64, r_jerk2: f64, dk: f64, binormal: f64, [v, a, j]: [f64; 3]) -> 
     // The share the binormal needs at the speed the full limit would allow; the lower speed with the smaller limit needs less.
     let g = (binormal * top(j).powi(3) / j).min(BINORMAL_SHARE);
     let j_tn = j * (1.0 - g * g).sqrt();
-    let (v, share) = (top(j_tn), if dk > 0.0 { 0.2 / 3.0 } else { 0.2 });
-    [v, (0.6 * a).min(share * j_tn * r / v), 0.4 * j_tn]
+    let v = top(j_tn);
+    [v, (0.6 * a).min((0.6 * j_tn - v.powi(3) * dk) * r / (3.0 * v)), 0.4 * j_tn]
 }
 
 /// `limits` on a piece whose derivatives by distance p', p'', p''' are read along it, not given in closed form: a slerp
@@ -298,8 +298,8 @@ pub fn plan_within(
     tolerance: impl Into<Tolerance>,
     slack: f64,
 ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-    let (speed, bounds) = (axis_speed(axes), axis_bounds(axes));
-    let (geo, _, caps) = geometry_fed(axes, start, pieces, feeds, tolerance, &speed, slack)?;
+    let bounds = axis_bounds(axes);
+    let (geo, _, caps) = geometry_fed(axes, start, pieces, feeds, tolerance, &axis_limits(axes), slack)?;
     let limits: Vec<[f64; 3]> = geo
         .iter()
         .zip(&caps)
@@ -333,6 +333,37 @@ fn timed(
     limits: &[[f64; 3]],
     cycle: f64,
 ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
+    let (stretches, total) = stretches_within(axes, geo, limits, cycle)?;
+    if !(total / cycle <= PLAN_POINTS_MOST) {
+        return Err(CommandError { key: "error-path-long" });
+    }
+    Ok(poses(axes, geo, &stretches, cycle))
+}
+
+/// The stretches of `timed` and how long they take together.
+fn stretches_within(
+    axes: &[AxisInfo],
+    geo: &[Geo],
+    limits: &[[f64; 3]],
+    cycle: f64,
+) -> Result<(Vec<Stretch>, f64), CommandError> {
+    let single = |of: std::ops::Range<usize>| Ok(one_by_one(axes, &geo[of.clone()], &limits[of], cycle));
+    let stretches = stretches(axes, geo, cycle, single, |of, joints| {
+        let length = geo[of.clone()].iter().map(Geo::length).sum();
+        chain_timed(|share| chain_within(&geo[of.clone()], &limits[of.clone()], joints, cycle, share), length, cycle)
+    })?;
+    let total = stretches.iter().map(|s| s.knots[s.knots.len() - 1][0]).sum();
+    Ok((stretches, total))
+}
+
+/// How long the path `geo` takes under the limits `of` its pieces, at a cycle of 1 ms.
+pub(super) fn time_within(axes: &[AxisInfo], geo: &[Geo], of: &Limits) -> f64 {
+    let limits: Vec<[f64; 3]> = geo.iter().map(|g| of(g, f64::INFINITY)).collect();
+    stretches_within(axes, geo, &limits, 1e-3).map_or(f64::INFINITY, |(_, total)| total)
+}
+
+/// The knots of each piece of a path from rest to rest whose junctions are passed with no acceleration.
+fn one_by_one(axes: &[AxisInfo], geo: &[Geo], limits: &[[f64; 3]], cycle: f64) -> Vec<Vec<[f64; 4]>> {
     let n = geo.len();
     // Two cycles at steady speed on either side of a junction, so that the jerk of a ramp and the steps of
     // the junction never fall into the same three cycles.
@@ -357,15 +388,16 @@ fn timed(
         speed[i + 1] = largest(before.min(speed[i + 1]), speed[i + 1], |v| need(i, before, v) <= geo[i].length());
     }
 
-    // Per piece the phases of constant jerk as (duration, jerk): steady, up to the top speed, cruise, down, steady.
-    let mut phases = Vec::new();
+    // Per piece the phases of constant jerk as (duration, jerk): steady, up to the top speed, cruise, down, steady; as
+    // knots between them.
+    let mut single = Vec::new();
     for i in 0..n {
         let ([v_max, a, j], v0, v1, length) = (limits[i], speed[i], speed[i + 1], geo[i].length());
         let covered = |top: f64| hold * (v0 + v1) + ramp_distance(v0, top, a, j) + ramp_distance(top, v1, a, j);
         let top = largest(v0.max(v1), v_max, |top| covered(top) <= length);
         let (up, down, cruise) = (ramp(top - v0, a, j), ramp(top - v1, a, j), ((length - covered(top)) / top).max(0.0));
         let steady = |v: f64| if v > 0.0 { hold } else { 0.0 };
-        phases.push([
+        let phases = [
             (steady(v0), 0.0),
             (up.0, j),
             (up.1, 0.0),
@@ -375,29 +407,44 @@ fn timed(
             (down.1, 0.0),
             (down.0, j),
             (steady(v1), 0.0),
-        ]);
-    }
-
-    let durations: Vec<f64> = phases.iter().map(|p| p.iter().map(|p| p.0).sum::<f64>()).collect();
-    let total: f64 = durations.iter().sum();
-    if !(total / cycle <= PLAN_POINTS_MOST) {
-        return Err(CommandError { key: "error-path-long" });
-    }
-    let mut points = Vec::new();
-    let (mut i, mut start) = (0, 0.0);
-    for k in 0..=(total / cycle - 1e-9).ceil() as usize {
-        let mut t = piece_at(&durations, k as f64 * cycle, &mut i, &mut start);
-        let (mut s, mut v, mut a) = (0.0, speed[i], 0.0);
-        for (time, jerk) in phases[i] {
-            let h = t.min(time);
-            s += v * h + a * h * h / 2.0 + jerk * h * h * h / 6.0;
-            v += a * h + jerk * h * h / 2.0;
-            a += jerk * h;
-            t -= h;
+        ];
+        let mut knots = vec![[0.0, 0.0, v0, 0.0]];
+        for (h, jerk) in phases {
+            let [t, s, v, a] = knots[knots.len() - 1];
+            knots.push([
+                t + h,
+                s + v * h + a * h * h / 2.0 + jerk * h * h * h / 6.0,
+                v + a * h + jerk * h * h / 2.0,
+                a + jerk * h,
+            ]);
         }
-        points.push((k as f64 * cycle, within(axes, geo[i].at(s.min(geo[i].length()))[0].clone())));
+        single.push(knots);
     }
-    Ok(points)
+    single
+}
+
+/// The pieces with no stop between them as one chain, each under its own limits.
+fn chain_within(
+    geo: &[Geo],
+    limits: &[[f64; 3]],
+    joints: &[[f64; 2]],
+    cycle: f64,
+    share: f64,
+) -> Result<PieceLimits, CommandError> {
+    let pieces: Vec<(usize, f64, f64)> = geo
+        .iter()
+        .zip(limits)
+        .map(|(g, [.., jerk])| {
+            let gaps = ((g.length() / PLACE_SPACING).ceil() as usize).clamp(8, PLACES_MOST);
+            (gaps, g.length() / gaps as f64, *jerk)
+        })
+        .collect();
+    let owner: Vec<usize> = pieces.iter().enumerate().flat_map(|(i, (gaps, ..))| vec![i; gaps + 1]).collect();
+    let beside: Vec<f64> = limits.windows(2).map(|w| w[0][0].min(w[1][0])).collect();
+    let Chain { at, of, cap, jerk } = Chain::new(&pieces, joints, &beside, cycle);
+    let least = |k: usize, which: usize| limits[owner[of[k][0]]][which].min(limits[owner[of[k][1]]][which]);
+    let tops = cap.iter().enumerate().map(|(k, cap)| cap.min(least(k, 0))).collect();
+    limits_over(at, tops, &|k, _| [least(k, 1); 2], &jerk, 1, share)
 }
 
 /// The piece the moment `at` falls into (`i`, the moments rising, so it and its `start` only move on) and the time since

@@ -113,13 +113,13 @@ fn junction_speeds(axes: &[AxisInfo], geo: &[Geo], limits: &[PieceLimits], cycle
 }
 
 /// The places at which the time-optimal plan reads the rigid model are about this far apart along a piece (m), and on
-/// a curve no more than `PLACE_TURN` of its turning (rad), at least `PLACES_LEAST` and at most `PLACES_MOST` of them
-/// per piece. Between two places the bounds are taken as straight; where the direction turns by 0.02 rad they bend
+/// a curve no more than `PLACE_TURN` of its turning (rad), at least `PLACES_LEAST` from one stop to the next and at most
+/// `PLACES_MOST` of them per piece. Between two places the bounds are taken as straight; where the direction turns by 0.02 rad they bend
 /// away from that by about 0.02^2 / 8 = 5e-5 of themselves, within what the plan keeps back (`KEPT_BACK`).
-const PLACE_SPACING: f64 = 2e-3;
+pub(super) const PLACE_SPACING: f64 = 2e-3;
 const PLACE_TURN: f64 = 0.02;
-const PLACES_LEAST: usize = 32;
-const PLACES_MOST: usize = 1000;
+pub(super) const PLACES_LEAST: usize = 32;
+pub(super) const PLACES_MOST: usize = 1000;
 /// The share of each torque and tension limit that the time-optimal plan keeps back, for what falls between its
 /// places and the rounding of its steps.
 pub(super) const KEPT_BACK: f64 = 2e-4;
@@ -156,13 +156,14 @@ const BEND_STEP: f64 = 1e-4;
 /// the ramps' jerk its own jerk may use: the rest lets a run catch up with the curve and follow its bends.
 const CURVE_ACCELERATION: f64 = 0.9;
 const CURVE_JERK: f64 = 0.5;
-/// How far a run with no top may get above the speed curve it follows (`follow`, for `curve_join`), as a share of the
-/// curve's speed: a run that comes onto the curve at its ceiling of acceleration passes it by some 1e-4 before it
-/// settles on it; one that starts faster than the curve lets it slow down passes it by far more. The plans' tests allow
-/// the motors 0.1 % over their rated speed for the same rounding.
-const CURVE_OVERSHOOT: f64 = 1e-3;
+/// How far below the speed curve a run with no top aims (`follow`, for `curve_join`), as a share of the curve's speed: a
+/// run that comes onto it at its ceiling of acceleration passes its aim by some 1e-4 before it settles on it, and the
+/// curve lies on the places' limits; one that gets above the curve started faster than it lets the run slow down.
+const CURVE_SHORT: f64 = 1e-3;
 /// The most sweeps that lower the speed curve until its acceleration and jerk hold.
 const CURVE_SWEEPS: usize = 300;
+/// The places up to which `smoothed` sweeps at once, without a coarser curve first.
+const CURVE_COARSE: usize = 64;
 /// The speeds, evenly from zero to the curve's highest, at which the ceilings of acceleration are worked out
 /// (`PieceLimits::most`): a run takes the ceilings of the lowest level at or above the speed it can reach.
 const LEVELS: usize = 32;
@@ -292,6 +293,7 @@ impl Place {
     /// bounds that do not widen with the speed (a motor's curve), so those at `top`; the bends get tighter with the
     /// speed, so `top` is. A row's form that grows with the acceleration meets its high bound, one that falls its low
     /// bound (`against`).
+    #[cfg(test)]
     pub(super) fn most(&self, top: f64, sign: f64) -> f64 {
         self.most_each_way(top)[if sign > 0.0 { 0 } else { 1 }]
     }
@@ -322,39 +324,61 @@ impl Place {
     }
 }
 
-/// A piece as the time-optimal plan sees it: its places, evenly spaced by `spacing` from its start to its end, the
-/// jerk along the path its ramps may use, the lowest of the places' speeds without acceleration, and for a run from
-/// the start ([0]) and one from the end ([1]), each by the distance from where it starts: the speed curve it follows
-/// (`smoothed`, as squared speeds at the places) and, per speed level (`level` apart, `LEVELS` of them), the most
+/// A piece, or a chain of pieces that pass into one another without a stop (`chain_limits`), as a run along it sees it:
+/// its places at the distances `at`, the highest speed at each without acceleration (`tops`, the lowest of them
+/// `lowest`), and for a run from the start ([0]) and one from the end ([1]), each by the distance from where it starts:
+/// the speed curve it follows (`smoothed`, as squared speeds at the places) and, per speed level (`level` apart), the most
 /// acceleration and deceleration of the run at each place at speeds up to that level (`ceiling`), as
 /// most[run][acceleration or deceleration][level][place].
 pub(super) struct PieceLimits {
-    places: Vec<Place>,
-    spacing: f64,
-    jerk: f64,
+    at: [Vec<f64>; 2],
+    tops: Vec<f64>,
     lowest: f64,
     curve: [Vec<f64>; 2],
     /// Per run, the lowest of the curve over 2^i places from each place on, as lowest_ahead[run][i][place].
     lowest_ahead: [Vec<Vec<f64>>; 2],
     level: f64,
     most: [[Vec<Vec<f64>>; 2]; 2],
+    /// Per run and gap between two places the jerk along the path the ramps may use there, and the least they may use
+    /// over the way a run needs from there to let its acceleration fall to zero.
+    jerk: [Vec<[f64; 2]>; 2],
+    /// The time along the whole speed curve (s): no run is much longer.
+    along: f64,
 }
 
 impl PieceLimits {
     /// The speed level whose ceilings hold up to the speed `v`.
     fn level_of(&self, v: f64) -> usize {
-        ((v / self.level).ceil() as usize).clamp(1, LEVELS) - 1
+        ((v / self.level).ceil() as usize).clamp(1, self.most[0][0].len()) - 1
     }
 
     /// The lowest squared speed of a run's curve between the distances `from` and `to` (by the places around them).
     fn lowest_between(&self, backward: bool, from: f64, to: f64) -> f64 {
-        let table = &self.lowest_ahead[backward as usize];
+        let (table, at) = (&self.lowest_ahead[backward as usize], &self.at[backward as usize]);
         let last = table[0].len() - 1;
-        let (i, j) = (((from / self.spacing) as usize).min(last), ((to / self.spacing).ceil() as usize).min(last));
+        let (i, j) = (gap_of(at, from), at.partition_point(|x| *x < to).min(last));
         let (i, j) = (i.min(j), i.max(j));
         let size = (usize::BITS - 1 - (j - i + 1).leading_zeros()) as usize;
         table[size][i].min(table[size][j + 1 - (1 << size)])
     }
+
+    /// Whether every place from the distance `from` to `to` (and the ones around them) holds at the speed `top`, to the
+    /// rounding of the places' tops, read by differences: a top on the curve is on the places' tops.
+    fn cruises(&self, top: f64, from: f64, to: f64) -> bool {
+        let last = self.at[0].partition_point(|x| *x < to).min(self.tops.len() - 1);
+        let first = (self.at[0].partition_point(|x| *x <= from).max(1) - 1).min(last);
+        self.tops[first..=last].iter().all(|t| *t >= top * (1.0 - 1e-8))
+    }
+
+    /// The jerk the ramps may use at the distance `s` of a run, and the one it may count on ahead (`jerk`).
+    fn jerk_at(&self, backward: bool, s: f64) -> [f64; 2] {
+        self.jerk[backward as usize][gap_of(&self.at[backward as usize], s)]
+    }
+}
+
+/// The gap between two of the places `at` that holds the distance `s`: the index of the place before it.
+fn gap_of(at: &[f64], s: f64) -> usize {
+    at.partition_point(|x| *x <= s).clamp(1, at.len() - 1) - 1
 }
 
 /// The lowest of `values` over 2^i entries from each entry on, for i from 0 while 2^i fits: a range's lowest is then the
@@ -372,45 +396,90 @@ fn lowest_ahead(values: &[f64]) -> Vec<Vec<f64>> {
 /// The speed curve a piece follows from below, as squared speeds x at its places: no place's top exceeded, the
 /// acceleration along it (x' / 2) within `CURVE_ACCELERATION` of the places' ceilings (`Place::most`, at speeds up to
 /// the curve's), and its jerk (v times the change of that acceleration per distance, so |x''| <= 2 j / v) within
-/// `CURVE_JERK` of the ramps' jerk. It starts at the places' tops (infinite ones at the highest finite) and is only ever
+/// `jerk`, the share of the ramps' that is the curve's (`CURVE_JERK`). It starts at the places' tops (infinite ones at the highest finite) and is only ever
 /// lowered, in sweeps forwards and backwards: a rise or a fall too steep lowers its upper end; a peak too sharp is
 /// lowered onto the bound; at a dip too sharp the higher of its two sides is lowered, then both. So it never falls below
 /// its lowest place's top, which is also why the end speeds a piece is planned with (no more than that,
 /// `timed_by_motors`) are always below it.
 ///
+/// A sweep carries a bend from one place to the next only, so over many places a wide one would need as many sweeps as
+/// they are squared. The curve over every fourth place alone (and so on down to `CURVE_COARSE` places), which has fewer
+/// bounds, is therefore smoothed first; laid between those places as high as its bends allow, it is where the sweeps
+/// over all of them start.
+///
 /// shortcut: the sweeps stop once one changes the curve by no more than 1e-7 of its highest, or after `CURVE_SWEEPS`
 /// (a sharp dip converges slowly, by about 1 % a sweep); what is left of a bend too sharp is far within the jerk the runs
 /// keep beside the curve's. Solve the bends directly (a parabola in x around each dip) if a machine's dips need more.
-fn smoothed(places: &[Place], spacing: f64, jerk: f64, highest: f64) -> Vec<f64> {
-    let n = places.len();
-    let mut x: Vec<f64> = places.iter().map(|p| p.top.min(highest).powi(2)).collect();
-    let most = |k: usize, x: f64, sign: f64| CURVE_ACCELERATION * places[k].most(x.sqrt(), sign);
-    let bend = 2.0 * CURVE_JERK * jerk * spacing * spacing;
-    let bend_at = |x: &mut Vec<f64>, k: usize| {
-        let (c, d2) = (bend / x[k].sqrt(), x[k - 1] + x[k + 1] - 2.0 * x[k]);
-        if d2 < -c {
-            x[k] = 0.5 * (x[k - 1] + x[k + 1] + c);
-        } else if d2 > c {
-            let (high, low) = if x[k - 1] > x[k + 1] { (k - 1, k + 1) } else { (k + 1, k - 1) };
-            let mut excess = d2 - c;
-            let first = excess.min(x[high] - x[low]);
-            (x[high], excess) = (x[high] - first, excess - first);
-            x[k - 1] -= 0.5 * excess;
-            x[k + 1] -= 0.5 * excess;
+fn smoothed(at: &[f64], tops: &[f64], most: &dyn Fn(usize, f64) -> [f64; 2], jerk: &[f64], highest: f64) -> Vec<f64> {
+    let n = at.len();
+    let gap: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut x: Vec<f64> = tops.iter().map(|top| top.min(highest).powi(2)).collect();
+    if n > CURVE_COARSE {
+        let taken: Vec<usize> = (0..n - 1).step_by(4).chain([n - 1]).collect();
+        let pick = |of: &[f64]| taken.iter().map(|k| of[*k]).collect::<Vec<f64>>();
+        let jerks: Vec<f64> =
+            taken.windows(2).map(|w| jerk[w[0]..w[1]].iter().fold(0.0, |a: f64, j| a.max(*j))).collect();
+        let coarse = smoothed(&pick(at), &pick(tops), &|k, v| most(taken[k], v), &jerks, highest);
+        for (i, w) in taken.windows(2).enumerate() {
+            let wide = at[w[1]] - at[w[0]];
+            for k in w[0] + 1..w[1] {
+                let (before, after) = (at[k] - at[w[0]], at[w[1]] - at[k]);
+                let between = (coarse[i] * after + coarse[i + 1] * before) / wide;
+                // A parabola that bends by x'' = 2 j / v lies x'' / 2 times the two distances above its chord.
+                x[k] = x[k].min(between + jerks[i] / between.sqrt().max(1e-9) * before * after);
+            }
+            x[w[0]] = x[w[0]].min(coarse[i]);
         }
+        x[n - 1] = x[n - 1].min(coarse[coarse.len() - 1]);
+    }
+    let most = |k: usize, x: f64, way: usize| CURVE_ACCELERATION * most(k, x.sqrt())[way];
+    // Twice the accelerations before and after the place k may differ by twice the jerk over the time between the gaps'
+    // middles.
+    let bend_at = |x: &mut Vec<f64>, k: usize| {
+        let (h0, h1) = (gap[k - 1], gap[k]);
+        let c = jerk[k - 1].min(jerk[k]) * (h0 + h1) / x[k].sqrt();
+        let d2 = (x[k + 1] - x[k]) / h1 - (x[k] - x[k - 1]) / h0;
+        if d2 < -c {
+            x[k] = (x[k - 1] / h0 + x[k + 1] / h1 + c) / (1.0 / h0 + 1.0 / h1);
+        } else if d2 > c {
+            let (high, low, h) = if x[k - 1] > x[k + 1] { (k - 1, k + 1, h0) } else { (k + 1, k - 1, h1) };
+            let mut excess = d2 - c;
+            let first = (excess * h).min(x[high] - x[low]);
+            (x[high], excess) = (x[high] - first, excess - first / h);
+            let both = excess / (1.0 / h0 + 1.0 / h1);
+            x[k - 1] -= both;
+            x[k + 1] -= both;
+        }
+    };
+    // The most of the place `fast` coming from `slow` beside it, the way `way`: the acceleration of each at its own speed.
+    // It falls with the speed, to nothing at a place's top on a bend, so the speed that holds is between the two.
+    let reached = |x: &[f64], slow: usize, fast: usize, way: usize| {
+        let wide = 2.0 * gap[slow.min(fast)];
+        let from = most(slow, x[slow], way);
+        let holds = |to: f64| to <= x[slow] + wide * from.min(most(fast, to, way));
+        if x[fast] <= x[slow] || holds(x[fast]) {
+            return x[fast];
+        }
+        let (mut low, mut high) = (x[slow], x[fast].min(x[slow] + wide * from));
+        if holds(high) {
+            return high;
+        }
+        while high - low > 1e-4 * high {
+            let mid = 0.5 * (low + high);
+            if holds(mid) { low = mid } else { high = mid }
+        }
+        low
     };
     for _ in 0..CURVE_SWEEPS {
         let before = x.clone();
         for k in 0..n - 1 {
-            let rise = most(k, x[k + 1], 1.0).min(most(k + 1, x[k + 1], 1.0));
-            x[k + 1] = x[k + 1].min(x[k] + 2.0 * spacing * rise);
+            x[k + 1] = reached(&x, k, k + 1, 0);
             if k > 0 {
                 bend_at(&mut x, k);
             }
         }
         for k in (0..n - 1).rev() {
-            let fall = most(k, x[k], -1.0).min(most(k + 1, x[k], -1.0));
-            x[k] = x[k].min(x[k + 1] + 2.0 * spacing * fall);
+            x[k] = reached(&x, k + 1, k, 1);
             if k + 2 < n {
                 bend_at(&mut x, k + 1);
             }
@@ -425,12 +494,12 @@ fn smoothed(places: &[Place], spacing: f64, jerk: f64, highest: f64) -> Vec<f64>
 
 /// The most acceleration of a run or the most it slows down at each place, by the distance from where the run starts:
 /// `most`, the places' own (`Place::most`) at speeds up to the run's `curve` there and up to `cap`, lowered ahead of where
-/// it falls by the jerk times the least time between two places (their spacing over that speed), so that the acceleration
+/// it falls by the jerk times the least time between two places (their gap over that speed), so that the acceleration
 /// can follow it. Between places it is taken as straight (`ceiling_at`), within what the plan keeps back (`KEPT_BACK`).
-fn ceiling(mut most: Vec<f64>, curve: &[f64], spacing: f64, jerk: f64, cap: f64) -> Vec<f64> {
+fn ceiling(mut most: Vec<f64>, curve: &[f64], at: &[f64], jerk: &[[f64; 2]], cap: f64) -> Vec<f64> {
     let speed: Vec<f64> = curve.iter().map(|x| x.sqrt().min(cap)).collect();
     for k in (0..most.len() - 1).rev() {
-        most[k] = most[k].min(most[k + 1] + jerk * spacing / speed[k].max(speed[k + 1]));
+        most[k] = most[k].min(most[k + 1] + jerk[k][1] * (at[k + 1] - at[k]) / speed[k].max(speed[k + 1]));
     }
     most
 }
@@ -465,6 +534,7 @@ pub(super) fn piece_places(
     curves: &Arc<[MotorCurve]>,
     limits: &PlanLimits,
     geo: &Geo,
+    least: usize,
     cycle: f64,
 ) -> Result<(Vec<Place>, f64, f64), CommandError> {
     let (reserve, [lowest, highest, share]) = (limits.reserve, limits.tension);
@@ -482,7 +552,7 @@ pub(super) fn piece_places(
         }
     };
     let count =
-        ((length / PLACE_SPACING).max(tightest * length / PLACE_TURN).ceil() as usize).clamp(PLACES_LEAST, PLACES_MOST);
+        ((length / PLACE_SPACING).max(tightest * length / PLACE_TURN).ceil() as usize).clamp(least, PLACES_MOST);
     let spacing = length / count as f64;
     // The pose and its derivatives by distance; the third from the second by central differences within the piece.
     let h = spacing / 4.0;
@@ -771,54 +841,91 @@ pub(super) fn piece_places(
 
 /// A piece's `PieceLimits` from its places, `spacing` apart, and the jerk along the path its ramps may use.
 pub(super) fn piece_limits_of(places: Vec<Place>, spacing: f64, jerk: f64) -> Result<PieceLimits, CommandError> {
-    let lowest = places.iter().map(|p| p.top).fold(f64::INFINITY, f64::min);
+    let at = (0..places.len()).map(|k| k as f64 * spacing).collect();
+    let tops = places.iter().map(|p| p.top).collect();
+    limits_over(at, tops, &|k, v| places[k].most_each_way(v), &vec![jerk; places.len() - 1], LEVELS, CURVE_JERK)
+}
+
+/// `PieceLimits` over places at the distances `at` (three at least) with the highest speed `tops` at each, the most
+/// acceleration and deceleration `most` at a place at speeds up to one, and per gap between them the `jerk` along the path
+/// the ramps may use; read at `levels` speeds (one where the accelerations do not fall with the speed); `share` of the jerk is the speed
+/// curve's.
+pub(super) fn limits_over(
+    at: Vec<f64>,
+    tops: Vec<f64>,
+    most: &dyn Fn(usize, f64) -> [f64; 2],
+    jerk: &[f64],
+    levels: usize,
+    share: f64,
+) -> Result<PieceLimits, CommandError> {
+    let lowest = tops.iter().copied().fold(f64::INFINITY, f64::min);
     // A piece that turns no motor has no speed limit: refused as the per-piece limits refuse it.
-    if !(lowest.is_finite() && lowest > 0.0 && jerk.is_finite() && jerk > 0.0) {
+    if !(lowest.is_finite() && lowest > 0.0 && jerk.iter().all(|j| j.is_finite() && *j > 0.0)) {
         return Err(CommandError { key: "error-path-torque" });
     }
-    let highest = places.iter().map(|p| p.top).filter(|t| t.is_finite()).fold(lowest, f64::max);
-    let forward = smoothed(&places, spacing, jerk, highest);
-    let backward: Vec<f64> = forward.iter().rev().copied().collect();
-    let level = forward.iter().fold(0.0, |a: f64, b| a.max(*b)).sqrt() / LEVELS as f64;
+    let highest = tops.iter().copied().filter(|t| t.is_finite()).fold(lowest, f64::max);
+    let forward = smoothed(&at, &tops, most, &jerk.iter().map(|j| share * j).collect::<Vec<f64>>(), highest);
+    let level = forward.iter().fold(0.0, |a: f64, b| a.max(*b)).sqrt() / levels as f64;
     // Per speed level each place's most acceleration and deceleration, which the runs from both ends share.
-    let read: Vec<Vec<[f64; 2]>> = (1..=LEVELS)
-        .map(|l| places.iter().zip(&forward).map(|(p, x)| p.most_each_way(x.sqrt().min(l as f64 * level))).collect())
+    let read: Vec<Vec<[f64; 2]>> = (1..=levels)
+        .map(|l| forward.iter().enumerate().map(|(k, x)| most(k, x.sqrt().min(l as f64 * level))).collect())
         .collect();
-    let tables = |curve: &[f64], way: usize, backward: bool| -> Vec<Vec<f64>> {
+    let along = at.windows(2).zip(forward.windows(2)).map(|(s, x)| 2.0 * (s[1] - s[0]) / (x[0].sqrt() + x[1].sqrt()));
+    let along = along.sum();
+    let length = at[at.len() - 1];
+    let least = jerk.iter().copied().fold(f64::INFINITY, f64::min);
+    let turned = |values: &[f64]| values.iter().rev().copied().collect::<Vec<f64>>();
+    let ats = [at.clone(), at.iter().rev().map(|s| length - s).collect()];
+    let curves = [forward.clone(), turned(&forward)];
+    // The least jerk of the way over which a run's acceleration falls to zero at the least jerk there is, half as much
+    // again and two places. (By what is left at the curve's speed; a run with more may find too little jerk: `follow`.)
+    let jerks = [0, 1].map(|run: usize| {
+        let here = if run == 0 { jerk.to_vec() } else { turned(jerk) };
+        let (at, curve) = (&ats[run], &curves[run]);
+        let steady = here.iter().all(|j| *j == least);
+        (0..here.len())
+            .map(|k| {
+                let place = if run == 0 { k } else { here.len() - k };
+                let [up, down] = read[levels - 1][place];
+                let v = curve[k].max(curve[k + 1]).sqrt();
+                let end = at[k + 1] + 1.5 * v * up.max(down).min(1e300) / least;
+                let ahead = (k..here.len()).take_while(|&m| !steady && (m < k + 2 || at[m] <= end));
+                [here[k], ahead.map(|m| here[m]).fold(if steady { least } else { here[k] }, f64::min)]
+            })
+            .collect::<Vec<_>>()
+    });
+    let tables = |run: usize, way: usize| -> Vec<Vec<f64>> {
         let table = |(l, read): (usize, &Vec<[f64; 2]>)| {
             let most = read.iter().map(|m| m[way]);
-            let most = if backward { most.rev().collect() } else { most.collect() };
-            ceiling(most, curve, spacing, jerk, (l + 1) as f64 * level)
+            let most = if run == 1 { most.rev().collect() } else { most.collect() };
+            ceiling(most, &curves[run], &ats[run], &jerks[run], (l + 1) as f64 * level)
         };
         read.iter().enumerate().map(table).collect()
     };
-    let most = [
-        [tables(&forward, 0, false), tables(&forward, 1, false)],
-        [tables(&backward, 1, true), tables(&backward, 0, true)],
-    ];
-    let lowest_ahead = [lowest_ahead(&forward), lowest_ahead(&backward)];
-    Ok(PieceLimits { places, spacing, jerk, lowest, curve: [forward, backward], lowest_ahead, level, most })
+    let most = [[tables(0, 0), tables(0, 1)], [tables(1, 1), tables(1, 0)]];
+    let lowest_ahead = [lowest_ahead(&curves[0]), lowest_ahead(&curves[1])];
+    Ok(PieceLimits { at: ats, tops, lowest, curve: curves, lowest_ahead, level, most, jerk: jerks, along })
 }
 
 /// A table of `ceiling` at the distance `s`, between its places by straight lines.
-fn ceiling_at(most: &[f64], spacing: f64, s: f64) -> f64 {
-    let x = (s / spacing).clamp(0.0, (most.len() - 1) as f64);
-    let k = (x as usize).min(most.len() - 2);
-    most[k] + (x - k as f64) * (most[k + 1] - most[k])
+fn ceiling_at(most: &[f64], at: &[f64], s: f64) -> f64 {
+    let k = gap_of(at, s);
+    most[k] + ((s - at[k]) / (at[k + 1] - at[k])).clamp(0.0, 1.0) * (most[k + 1] - most[k])
 }
 
 /// The speed curve of a run (`PieceLimits::curve`) at the distance `s`: its speed, its acceleration v dv/ds (straight
 /// between the middles of the places' gaps) and its jerk, v times the change of that acceleration per distance.
-fn along_curve(curve: &[f64], spacing: f64, s: f64) -> [f64; 3] {
+fn along_curve(curve: &[f64], at: &[f64], s: f64) -> [f64; 3] {
     let n = curve.len();
-    let x = (s / spacing).clamp(0.0, (n - 1) as f64);
-    let k = (x as usize).min(n - 2);
-    let speed = (curve[k] + (x - k as f64) * (curve[k + 1] - curve[k])).max(0.0).sqrt();
-    let acc = |i: usize| (curve[i + 1] - curve[i]) / (2.0 * spacing);
-    let m = (x - 0.5).clamp(0.0, (n - 2) as f64);
-    let i = (m as usize).min(n - 3);
-    let (a0, a1) = (acc(i), acc(i + 1));
-    [speed, a0 + (m - i as f64) * (a1 - a0), speed * (a1 - a0) / spacing]
+    let k = gap_of(at, s);
+    let share = ((s - at[k]) / (at[k + 1] - at[k])).clamp(0.0, 1.0);
+    let speed = (curve[k] + share * (curve[k + 1] - curve[k])).max(0.0).sqrt();
+    let acc = |i: usize| (curve[i + 1] - curve[i]) / (2.0 * (at[i + 1] - at[i]));
+    // The two middles around s, or the nearest two.
+    let i = if share < 0.5 { k.saturating_sub(1) } else { k }.min(n - 3);
+    let (a0, a1, apart) = (acc(i), acc(i + 1), 0.5 * (at[i + 2] - at[i]));
+    let share = ((s - 0.5 * (at[i] + at[i + 1])) / apart).clamp(0.0, 1.0);
+    [speed, a0 + share * (a1 - a0), speed * (a1 - a0) / apart]
 }
 
 /// A jerk-limited run along a piece from the speed `from`, with no acceleration, at the distance `start` from where it
@@ -826,7 +933,7 @@ fn along_curve(curve: &[f64], spacing: f64, s: f64) -> [f64; 3] {
 /// reaches `top` with no acceleration, no further than `end`. Its knots (time, distance, speed, acceleration) with the
 /// jerk constant between them, at steps of `step`. `None` where it does not reach top by `end`, or stops. With no top
 /// (infinite) the run follows the curve as far as `end` and its knots end there; `None` where it gets above the curve
-/// (by more than `CURVE_OVERSHOOT` of it): it started faster than the curve lets it slow down (`curve_join`).
+/// (it aims `CURVE_SHORT` below it): it started faster than the curve lets it slow down (`curve_join`).
 ///
 /// Each step the acceleration rises by as much as the jerk allows, but no more than three things allow: the ceiling of
 /// acceleration ahead; that it can still fall to zero at the jerk limit by the time the speed reaches top; and that it
@@ -844,14 +951,35 @@ fn follow(
     backward: bool,
     step: f64,
 ) -> Option<Vec<[f64; 4]>> {
+    follow_from(limits, [0.0, start, from, 0.0], top, end, backward, step)
+}
+
+/// `follow` from a knot on its way.
+fn follow_from(
+    limits: &PieceLimits,
+    from: [f64; 4],
+    top: f64,
+    end: f64,
+    backward: bool,
+    step: f64,
+) -> Option<Vec<[f64; 4]>> {
     let (curve, [up, down]) = (&limits.curve[backward as usize], &limits.most[backward as usize]);
-    let (jerk, spacing) = (limits.jerk, limits.spacing);
-    let rise = jerk * step;
-    let mut knots = vec![[0.0, start, from, 0.0]];
-    while knots.len() < RUN_STEPS {
+    let at = &limits.at[backward as usize];
+    let mut knots = vec![from];
+    // With no top the run comes onto the curve from both sides, so it aims a little below it.
+    let aim = if top.is_infinite() { 1.0 - CURVE_SHORT } else { 1.0 };
+    // (Twice the time along the curve: a run gets onto it from rest.)
+    let most_steps = RUN_STEPS.max((2.0 * limits.along / step).min(2.0 * CHAIN_STEPS_MOST) as usize);
+    while knots.len() < most_steps {
         let [t, s, v, a] = knots[knots.len() - 1];
+        // The acceleration rises, and is planned to come back to zero, at the least jerk of the way ahead; it falls at up
+        // to the jerk of the place itself.
+        let [here, jerk] = limits.jerk_at(backward, s);
+        let (rise, drop) = (jerk * step, here * step);
+        // (A jerk that falls on the way may leave too little room to come to no acceleration: `rest`, a hundredth of a step.)
+        let rest = 0.01 * drop;
         if v >= top {
-            return Some(knots);
+            return (a <= rest).then_some(knots);
         }
         // The largest change du of the acceleration in this step after which it can still fall to zero at the jerk
         // limit by the time the speed reaches top: (a + du)^2 <= 2 jerk (top - v - a step - du step / 2).
@@ -863,6 +991,9 @@ fn follow(
             // over the time h in which the speed reaches top, h = 2 (top - v) / a. On the brake curve that is the
             // jerk limit; below it, less.
             let h = (2.0 * (top - v) / a).max(0.0);
+            if a > here * h + rest {
+                return None;
+            }
             let s = s + v * h + a * h * h / 3.0;
             knots.push([t + h, s, top, 0.0]);
             return (s <= end).then_some(knots);
@@ -871,38 +1002,44 @@ fn follow(
         // Onto the curve: with y the acceleration above the curve's after this step and g the gap to the curve's speed
         // then, at the jerk k beside the curve's own the gap closes as y falls to zero where y^2 <= 2 k g, and
         // g = gap - y step / 2, gap = curve - v - (a + curve's a) step / 2 at an acceleration rising evenly to it.
-        let [speed, acc, own] = along_curve(curve, spacing, ahead);
+        // (A curve that rises does so along the way, on which the run is slower than the curve.)
+        let [speed, acc, own] = along_curve(curve, at, ahead);
+        let acc = if acc > 0.0 { acc * (v / speed).min(1.0) } else { acc };
         let k = (jerk - own.abs()).max((1.0 - CURVE_JERK) * jerk);
-        let gap = speed - v - 0.5 * (a + acc) * step;
+        let gap = aim * speed - v - 0.5 * (a + acc) * step;
         let y =
             if gap >= 0.0 { 0.5 * ((k * k * step * step + 8.0 * k * gap).sqrt() - k * step) } else { 2.0 * gap / step };
         // The ceilings for the most speed the run can reach if its acceleration falls to zero from after this step.
         let high = (a + rise).max(0.0);
         let level = limits.level_of(v + (a + rise / 2.0) * step + high * high / (2.0 * jerk));
-        let floor = (-ceiling_at(&down[level], spacing, ahead) - a).clamp(-rise, rise);
-        let du = brake.min(ceiling_at(&up[level], spacing, ahead) - a).min(rise).max(floor);
+        let floor = (-ceiling_at(&down[level], at, ahead) - a).clamp(-drop, rise);
+        let du = brake.min(ceiling_at(&up[level], at, ahead) - a).min(rise).max(floor);
         // Below the curve all the way if the acceleration falls to zero from after this step: the speed rises to
         // `reach` over the time a / jerk; there the curve's own slowing down has to have room (y >= 0 at no gap).
         let after = a + du;
         let reach = v + (a + du / 2.0) * step + after.max(0.0).powi(2) / (2.0 * jerk);
         let there = ahead + reach * after.max(0.0) / jerk;
-        let [end_speed, end_acc, end_own] = along_curve(curve, spacing, there);
+        let [end_speed, end_acc, end_own] = along_curve(curve, at, there);
         let room = (jerk - end_own.abs()).max((1.0 - CURVE_JERK) * jerk);
         // (To the rounding of a run that ends on the curve's speed.)
-        let reach = reach * (1.0 - 1e-9);
+        let reach = reach * (1.0 - 1e-9) / aim;
         // Below the lowest of the curve all the rest of the way, the run never has to follow its slowing down: a curve
         // that falls faster than the jerk can follow but stays above the run (a turn about z alone, whose motors' speed
-        // limit falls by a fifth over the turn) held the run at rest and refused the piece as a crawl.
-        let below_rest = reach * reach <= limits.lowest_between(backward, ahead, (curve.len() - 1) as f64 * spacing);
-        let clear = reach * reach <= limits.lowest_between(backward, ahead, there)
-            && (below_rest || end_acc.min(0.0).powi(2) <= 2.0 * room * (end_speed - reach).max(0.0));
+        // limit falls by a fifth over the turn) held the run at rest and refused the piece as a crawl. The way ends at
+        // `end`: what the curve does beyond it is the other run's.
+        let below_rest = reach * reach <= limits.lowest_between(backward, ahead, end);
+        let clear = reach * reach <= limits.lowest_between(backward, ahead, there.min(end))
+            && (below_rest
+                || there >= end && top.is_finite()
+                || end_acc.min(0.0).powi(2) <= 2.0 * room * (end_speed - reach).max(0.0));
         let du = if clear { du } else { du.min(y + acc - a).max(floor) };
         let next = [t + step, s + v * step + (a / 2.0 + du / 6.0) * step * step, v + (a + du / 2.0) * step, a + du];
         if top.is_infinite() {
             if next[1] > end {
                 return Some(knots);
             }
-            if next[2] > (1.0 + CURVE_OVERSHOOT) * along_curve(curve, spacing, next[1])[0] {
+            // (The ceilings are read at speeds up to the curve's: above it they do not hold.)
+            if next[2] > along_curve(curve, at, next[1])[0] {
                 return None;
             }
         }
@@ -930,18 +1067,26 @@ fn piece_timing(
     step: f64,
     slack: f64,
 ) -> Option<Vec<[f64; 4]>> {
-    let (start, end) = (hold * v0, length + slack - hold * v1);
-    let rise = follow(limits, v0, top, [start, end], false, step)?;
-    let reached = rise[rise.len() - 1][1];
-    let fall = follow(limits, v1, top, [hold * v1, length + slack - reached], true, step)?;
+    let whole = length + slack;
+    let start = hold * v0;
+    let last = |run: &[[f64; 4]]| run[run.len() - 1][1];
+    // The second run only has to go as far as the first leaves it: either may be the first, as the speed curve may be
+    // low at either end of the piece.
+    let rise_first = || {
+        let rise = follow(limits, v0, top, [start, whole - hold * v1], false, step)?;
+        let fall = follow(limits, v1, top, [hold * v1, whole - last(&rise)], true, step)?;
+        Some((rise, fall))
+    };
+    let fall_first = || {
+        let fall = follow(limits, v1, top, [hold * v1, whole - start], true, step)?;
+        let rise = follow(limits, v0, top, [start, whole - last(&fall)], false, step)?;
+        Some((rise, fall))
+    };
+    let (rise, fall) = rise_first().or_else(fall_first)?;
+    let reached = last(&rise);
     let (braking, took) = ((length - fall[fall.len() - 1][1]).max(reached), fall[fall.len() - 1][0]);
     // The cruise between the climbs holds at top at every place it passes.
-    let (first, last) = (
-        (reached / limits.spacing).floor() as usize,
-        ((braking / limits.spacing).ceil() as usize).min(limits.places.len() - 1),
-    );
-    // (To the rounding of the places' tops, read by differences: a top on the curve is on the places' tops.)
-    if limits.places[first.min(last)..=last].iter().any(|p| p.top < top * (1.0 - 1e-8)) {
+    if !limits.cruises(top, reached, braking) {
         return None;
     }
     let mut knots = vec![[0.0, 0.0, v0, 0.0]];
@@ -991,6 +1136,18 @@ fn run_at(knots: &[[f64; 4]], t: f64) -> [f64; 3] {
 fn curve_join(limits: &PieceLimits, length: f64, [v0, v1]: [f64; 2], hold: f64, step: f64) -> Option<Vec<[f64; 4]>> {
     let rise = follow(limits, v0, f64::INFINITY, [hold * v0, length - hold * v1], false, step)?;
     let fall = follow(limits, v1, f64::INFINITY, [hold * v1, length - hold * v0], true, step)?;
+    joined(limits, length, [v0, v1], hold, step, [&rise, &fall])
+}
+
+/// `curve_join` of the runs `rise` and `fall`.
+fn joined(
+    limits: &PieceLimits,
+    length: f64,
+    [v0, v1]: [f64; 2],
+    hold: f64,
+    step: f64,
+    [rise, fall]: [&[[f64; 4]]; 2],
+) -> Option<Vec<[f64; 4]>> {
     // A fall of its start knot alone has no span to meet the rise on: the cruise join (`piece_timing`) times the piece.
     if fall.len() < 2 {
         return None;
@@ -1004,10 +1161,10 @@ fn curve_join(limits: &PieceLimits, length: f64, [v0, v1]: [f64; 2], hold: f64, 
         let (mut early, mut late) = (fall[k - 1][0], fall[k][0]);
         for _ in 0..60 {
             let mid = 0.5 * (early + late);
-            if run_at(&fall, mid)[0] < back { early = mid } else { late = mid }
+            if run_at(fall, mid)[0] < back { early = mid } else { late = mid }
         }
         let t = 0.5 * (early + late);
-        let [_, v, a] = run_at(&fall, t);
+        let [_, v, a] = run_at(fall, t);
         [t, v, -a]
     };
     // The rise meets the fall where it is first as fast as the fall at the same place: within the rise's step up to its
@@ -1019,7 +1176,7 @@ fn curve_join(limits: &PieceLimits, length: f64, [v0, v1]: [f64; 2], hold: f64, 
     // than the plan held.) Both are on the curve if their accelerations agree to the jerk of a few steps.
     let reach = length - fall[fall.len() - 1][1];
     let ahead = |t: f64| {
-        let [s, v, _] = run_at(&rise, t);
+        let [s, v, _] = run_at(rise, t);
         s >= reach && v >= fall_at(s)[1]
     };
     let meet = rise.iter().position(|&[_, s, v, _]| s >= reach && v >= fall_at(s)[1])?;
@@ -1033,17 +1190,25 @@ fn curve_join(limits: &PieceLimits, length: f64, [v0, v1]: [f64; 2], hold: f64, 
         }
         late
     };
-    let [s_meet, v_meet, a_meet] = run_at(&rise, t_meet);
+    let [s_meet, v_meet, a_meet] = run_at(rise, t_meet);
     let [took, v_fall, a_fall] = fall_at(s_meet);
-    if (v_meet - v_fall).abs() > KEPT_BACK * v_meet.max(1e-9) || (a_meet - a_fall).abs() > 4.0 * limits.jerk * step {
+    let [jerk, _] = limits.jerk_at(false, s_meet);
+    if (v_meet - v_fall).abs() > KEPT_BACK * v_meet.max(1e-9) || (a_meet - a_fall).abs() > 4.0 * jerk * step {
         return None;
     }
-    // The switch keeps the jerk limit over the profile cycle up to it: from the rise's acceleration a cycle before the meet
-    // to the fall's at its first knot after it. (A rise still ramping at the full jerk met a fall a cycle's jerk further
+    // The switch keeps the jerk limit over the profile cycle up to it and over the one after it: from the rise's
+    // acceleration a cycle before the meet to the fall's at its first knot after it, and from the rise's at the meet to the
+    // fall's a cycle on. (A rise still ramping at the full jerk met a fall a cycle's jerk further
     // on, 4 steps' worth, and the plan stepped its acceleration on the same way: 1.23 times the jerk over that cycle.)
-    let after = fall.iter().rev().find(|knot| knot[1] < length - s_meet);
+    let after = fall.partition_point(|knot| knot[1] < length - s_meet);
     let [t_back, _, _, a_back] = rise[meet.saturating_sub(STEPS_PER_CYCLE as usize)];
-    if after.is_some_and(|&[t, _, _, a]| (a + a_back).abs() > limits.jerk * (t_meet - t_back + took - t) * (1.0 + 1e-9))
+    let steps = |k: usize, from: f64, before: f64| {
+        let [t, _, _, a] = fall[k];
+        (a + from).abs() > jerk * (before + took - t) * (1.0 + 1e-9)
+    };
+    if after > 0
+        && (steps(after - 1, a_back, t_meet - t_back)
+            || steps(after.saturating_sub(STEPS_PER_CYCLE as usize), a_meet, 0.0))
     {
         return None;
     }
@@ -1070,47 +1235,306 @@ fn curve_join(limits: &PieceLimits, length: f64, [v0, v1]: [f64; 2], hold: f64, 
     Some(knots)
 }
 
+/// Where two pieces of a chain meet: the highest speed there and the share of the axes' jerk that the steps of the axes'
+/// rates take at it (`junction_in_chain`).
+type Joint = [f64; 2];
+
+/// The places of a chain of pieces with no stop between them, laid end to end: the distance `at` of each, which two of
+/// the pieces' own places bound it (`of`, counted through the chain; the same one twice for a place of a piece), the cap
+/// of its speed (a junction's), and per gap between two of them the jerk along the path the ramps may use.
+pub(super) struct Chain {
+    pub(super) at: Vec<f64>,
+    pub(super) of: Vec<[usize; 2]>,
+    pub(super) cap: Vec<f64>,
+    pub(super) jerk: Vec<f64>,
+}
+
+impl Chain {
+    /// From each piece's number of gaps between its places, their spacing and its jerk, and the `joints` between them, each
+    /// passed no faster than the pieces `beside` it allow. Within two cycles of a joint the ramps leave the steps of the
+    /// axes' rates there their share of the jerk, which falls with the speed at least as fast as the speed itself.
+    pub(super) fn new(pieces: &[(usize, f64, f64)], joints: &[Joint], beside: &[f64], cycle: f64) -> Self {
+        let slowed = |(&[v, share], most): (&Joint, &f64)| [v.min(*most), share * (most / v).min(1.0)];
+        let joints: Vec<Joint> = joints.iter().zip(beside).map(slowed).collect();
+        let mut out = Self { at: vec![0.0], of: vec![[0, 0]], cap: vec![f64::INFINITY], jerk: Vec::new() };
+        let reach = |[v, share]: Joint| if share > 1e-3 { 2.0 * cycle * v } else { 0.0 };
+        let (mut first, mut start) = (0, 0.0);
+        for (i, &(gaps, spacing, jerk)) in pieces.iter().enumerate() {
+            // A place of its own at the end of a joint's reach where that ends well inside a gap.
+            let inside = |reach: f64| reach > 0.0 && reach < 0.8 * spacing;
+            let before = if i > 0 { reach(joints[i - 1]) } else { 0.0 };
+            let after = joints.get(i).map_or(0.0, |j| reach(*j));
+            let mut push = |at: f64, of: [usize; 2]| {
+                out.at.push(at);
+                out.of.push(of);
+                out.cap.push(f64::INFINITY);
+                out.jerk.push(jerk);
+            };
+            for k in 0..gaps {
+                let (from, both) = (k as f64 * spacing, [first + k, first + k + 1]);
+                let ends = [(k == 0 && inside(before), before), (k + 1 == gaps && inside(after), spacing - after)];
+                let mut ends: Vec<f64> = ends.into_iter().filter(|(is, _)| *is).map(|(_, own)| own).collect();
+                ends.sort_by(f64::total_cmp);
+                ends.dedup_by(|b, a| *b - *a < 1e-3 * spacing);
+                ends.iter().for_each(|own| push(start + from + own, both));
+                push(start + from + spacing, [first + k + 1; 2]);
+            }
+            (first, start) = (first + gaps + 1, start + gaps as f64 * spacing);
+            if let (Some(joint), Some(cap), Some(of)) = (joints.get(i), out.cap.last_mut(), out.of.last_mut()) {
+                (*cap, *of) = (joint[0], [first - 1, first]);
+            }
+        }
+        // The joints' share of the jerk off the ramps' around them.
+        let mut start = 0.0;
+        for (&(gaps, spacing, _), &joint) in pieces.iter().zip(&joints) {
+            start += gaps as f64 * spacing;
+            let (reach, share) = (reach(joint), joint[1]);
+            if reach > 0.0 {
+                let from = gap_of(&out.at, start - reach * (1.0 - 1e-9));
+                let to = out.at.partition_point(|s| *s < start + reach * (1.0 - 1e-9));
+                out.jerk[from..to.min(out.at.len() - 1)].iter_mut().for_each(|j| *j *= 1.0 - share);
+            }
+        }
+        out
+    }
+}
+
+/// How fast a chain passes from the piece `a` into `b` (as `junction_speed`, but no ramp-free cycles around the place:
+/// what the steps of an axis's speed and acceleration there take of its jerk over one cycle, together up to half, the
+/// ramps leave it, `Chain::new`), and the largest share of an axis's jerk those steps take at that speed.
+pub(super) fn junction_in_chain(a: &Geo, b: &Geo, axes: &[AxisInfo], cycle: f64) -> Joint {
+    let ([_, dir0, curve0], [_, dir1, curve1]) = (a.at(a.length()), b.at(0.0));
+    // Per axis v |step of direction| / cycle^2 + v^2 |step of curvature| / cycle.
+    let steps = |i: usize| ((dir1[i] - dir0[i]).abs() / (cycle * cycle), (curve1[i] - curve0[i]).abs() / cycle);
+    let speed = axes.iter().enumerate().map(|(i, axis)| {
+        let ((d, c), half) = (steps(i), 0.5 * axis.max_jerk);
+        2.0 * half / (d + (d * d + 4.0 * c * half).sqrt())
+    });
+    let speed = speed.fold(f64::INFINITY, f64::min);
+    let share = |v: f64| {
+        let taken = |(i, axis): (usize, &AxisInfo)| (steps(i).0 * v + steps(i).1 * v * v) / axis.max_jerk;
+        axes.iter().enumerate().map(taken).fold(0.0, f64::max)
+    };
+    [speed, if speed.is_finite() { share(speed) } else { 0.0 }]
+}
+
+/// `chain_knots` under the limits that `of` makes of a share of the jerk for the speed curve: where no run holds on to the
+/// curve, a gentler one.
+pub(super) fn chain_timed(
+    of: impl Fn(f64) -> Result<PieceLimits, CommandError>,
+    length: f64,
+    cycle: f64,
+) -> Option<Vec<[f64; 4]>> {
+    [1.0, 0.5, 0.2].iter().find_map(|gentler| chain_knots(&of(gentler * CURVE_JERK).ok()?, length, cycle))
+}
+
+/// The most steps along a chain's speed curve: 42 minutes without a stop at a cycle of 1 ms, 80 MB of knots per run.
+///
+/// shortcut: a longer stretch is timed piece by piece, each ramping from no acceleration to none. Steps that grow where
+/// the speed is constant if programs run longer without a stop.
+const CHAIN_STEPS_MOST: f64 = 2.5e6;
+
+/// The quickest timing of a chain from rest to rest under its `limits`: the runs from its two ends follow the speed curve
+/// through every piece and meet on it (`joined`) or, where they meet below it at a peak, each brakes for the highest speed
+/// `top` at which both have room to come to no acceleration, and the chain cruises between them. Knots as
+/// `piece_timing`'s; `None` where neither works.
+fn chain_knots(limits: &PieceLimits, length: f64, cycle: f64) -> Option<Vec<[f64; 4]>> {
+    // A long chain at a step per cycle: its ramps are resolved well enough, and its knots fit into memory.
+    let step = if limits.along < 60.0 { cycle / STEPS_PER_CYCLE } else { cycle };
+    if !(limits.along / step <= CHAIN_STEPS_MOST) {
+        return None;
+    }
+    let rise = follow(limits, 0.0, f64::INFINITY, [0.0, length], false, step)?;
+    let fall = follow(limits, 0.0, f64::INFINITY, [0.0, length], true, step)?;
+    if let Some(knots) = joined(limits, length, [0.0; 2], 0.0, step, [&rise, &fall]) {
+        return Some(knots);
+    }
+    // Where they meet: the rise's first knot as fast as the fall at the same place, and the fall's first beyond it.
+    let fall_speed = |s: f64| {
+        let k = fall.partition_point(|knot| knot[1] <= length - s).clamp(1, fall.len() - 1);
+        let ([_, s0, v0, _], [_, s1, v1, _]) = (fall[k - 1], fall[k]);
+        v0 + (v1 - v0) * ((length - s - s0) / (s1 - s0).max(1e-300)).clamp(0.0, 1.0)
+    };
+    let reach = length - fall[fall.len() - 1][1];
+    let meet = rise.iter().position(|&[_, s, v, _]| s >= reach && v >= fall_speed(s))?;
+    let (s_meet, v_meet) = (rise[meet][1], rise[meet][2]);
+    let back = fall.partition_point(|knot| knot[1] < length - s_meet).min(fall.len() - 1);
+    // A run up to `top`: itself as far as its last knot that is as fast before it comes up to the meeting (from its start
+    // where none is), and from there braking for the top.
+    let up_to = |run: &[[f64; 4]], meet: usize, top: f64, backward: bool| {
+        let rising = run[..=meet].iter().rposition(|knot| knot[2] < top)?;
+        let from = run[..rising].iter().rposition(|knot| knot[2] >= top).map_or(0, |k| k + 1);
+        Some((from, follow_from(limits, run[from], top, length, backward, step)?))
+    };
+    let timing = |top: f64| {
+        let (up, down) = (up_to(&rise, meet, top, false)?, up_to(&fall, back, top, true)?);
+        let ([t, reached, ..], [took, back, ..]) = (up.1[up.1.len() - 1], down.1[down.1.len() - 1]);
+        let braking = length - back;
+        if braking < reached - 1e-9 * length || !limits.cruises(top, reached, braking) {
+            return None;
+        }
+        Some((up, down, t + (braking - reached).max(0.0) / top + took))
+    };
+    let top = highest_fitting_scan(0.0, v_meet, |top| top > 0.0 && timing(top).is_some());
+    let ((from, up), (to, down), end) = if top > 0.0 { timing(top)? } else { return None };
+    let mut knots = [&rise[..from], &up[..]].concat();
+    let back = down.iter().rev().chain(fall[..to].iter().rev());
+    knots.extend(back.map(|[t, s, v, a]| [end - t, length - s, *v, -a]));
+    Some(knots)
+}
+
+/// The path from one stop to the next: its first piece, how many, and its knots (time, distance, speed, acceleration, the
+/// jerk constant between two of them) from its start.
+pub(super) struct Stretch {
+    pub(super) first: usize,
+    pub(super) pieces: usize,
+    pub(super) knots: Vec<[f64; 4]>,
+}
+
+/// The poses of the pieces `geo`, one per cycle, timed by the stretches they make up.
+pub(super) fn poses(axes: &[AxisInfo], geo: &[Geo], stretches: &[Stretch], cycle: f64) -> Vec<(f64, Vec<f64>)> {
+    let last = |s: &Stretch| s.knots[s.knots.len() - 1][0];
+    let durations: Vec<f64> = stretches.iter().map(last).collect();
+    let total: f64 = durations.iter().sum();
+    let mut points = Vec::new();
+    let (mut i, mut start, mut next) = (0, 0.0, 0);
+    // The piece the distance falls into and where it starts, both from the stretch's start.
+    let (mut piece, mut before) = (0, 0.0);
+    for k in 0..=(total / cycle - 1e-9).ceil() as usize {
+        let was = i;
+        let t = piece_at(&durations, k as f64 * cycle, &mut i, &mut start);
+        if i != was {
+            (next, piece, before) = (0, 0, 0.0);
+        }
+        let Stretch { first, pieces, knots } = &stretches[i];
+        while next < knots.len() && knots[next][0] <= t {
+            next += 1;
+        }
+        let s = if next >= knots.len() {
+            knots[knots.len() - 1][1]
+        } else {
+            let ([t0, s, v, a], [t1, .., a1]) = (knots[next - 1], knots[next]);
+            let (h, tau) = (t1 - t0, t - t0);
+            let jerk = if h > 0.0 { (a1 - a) / h } else { 0.0 };
+            s + v * tau + a * tau * tau / 2.0 + jerk * tau.powi(3) / 6.0
+        };
+        while piece + 1 < *pieces && s - before >= geo[first + piece].length() {
+            before += geo[first + piece].length();
+            piece += 1;
+            #[cfg(test)]
+            testkit::WALKED.with(|w| w.set(w.get() + 1));
+        }
+        let on = &geo[first + piece];
+        points.push((k as f64 * cycle, within(axes, on.at((s - before).clamp(0.0, on.length()))[0].clone())));
+    }
+    points
+}
+
+/// How many pieces each stretch of the path `geo` has, from one stop to the next.
+pub(super) fn stretch_sizes(geo: &[Geo]) -> Vec<usize> {
+    let mut sizes = Vec::new();
+    let mut first = 0;
+    while first < geo.len() {
+        let more = geo[first..].windows(2).take_while(|w| !corner(&w[0], &w[1])).count();
+        sizes.push(more + 1);
+        first += more + 1;
+    }
+    sizes
+}
+
+/// Up to this many pieces a stretch is timed both ways (`stretches`): the speed curve a chain follows bends with half the
+/// jerk (`CURVE_JERK`), and from one rounded corner to the next with a short line between the pieces one by one, which
+/// ramp at all of it, are up to a fifth quicker.
+///
+/// shortcut: a longer stretch is a chain only, for the time the planning takes. Split chains at their slowest places if
+/// long programs of rounded corners need it.
+const TIMED_BOTH_WAYS: usize = 100;
+
+/// The stretches of the path `geo`: the pieces between two stops as one by `chain` (with the joints between them), or
+/// each by its knots of `single` where that is quicker (`TIMED_BOTH_WAYS`) or no chain is found.
+pub(super) fn stretches(
+    axes: &[AxisInfo],
+    geo: &[Geo],
+    cycle: f64,
+    single: impl Fn(std::ops::Range<usize>) -> Result<Vec<Vec<[f64; 4]>>, CommandError>,
+    chain: impl Fn(std::ops::Range<usize>, &[Joint]) -> Option<Vec<[f64; 4]>>,
+) -> Result<Vec<Stretch>, CommandError> {
+    let took = |knots: &Vec<[f64; 4]>| knots[knots.len() - 1][0];
+    let mut out: Vec<Stretch> = Vec::new();
+    let mut first = 0;
+    for pieces in stretch_sizes(geo) {
+        let of = first..first + pieces;
+        let joints: Vec<Joint> =
+            geo[of.clone()].windows(2).map(|w| junction_in_chain(&w[0], &w[1], axes, cycle)).collect();
+        let whole = (pieces > 1).then(|| chain(of.clone(), &joints)).flatten();
+        let alone = if whole.is_none() || pieces <= TIMED_BOTH_WAYS { Some(single(of)?) } else { None };
+        match (whole, alone) {
+            (Some(knots), alone) if alone.as_ref().is_none_or(|a| took(&knots) < a.iter().map(took).sum()) => {
+                out.push(Stretch { first, pieces, knots });
+            }
+            (_, alone) => out.extend(alone.into_iter().flatten().enumerate().map(|(i, knots)| Stretch {
+                first: first + i,
+                pieces: 1,
+                knots,
+            })),
+        }
+        first += pieces;
+    }
+    Ok(out)
+}
+
 /// The timing of `plan_time_optimal`: the look-ahead of `timed` over the junction speeds (`junction_speeds`), with each
 /// piece timed point by point under its `PieceLimits`: by `piece_timing` at the highest top that fits, or by
-/// `curve_join`, whichever is the quicker.
+/// `curve_join`, whichever is the quicker; and pieces with no corner between them as one `chain` where that is quicker.
 pub(super) fn timed_by_motors(
     axes: &[AxisInfo],
     geo: &[Geo],
-    limits: &[PieceLimits],
+    limits: impl Fn(usize) -> Result<PieceLimits, CommandError>,
     cycle: f64,
+    chain: impl Fn(std::ops::Range<usize>, &[Joint]) -> Option<Vec<[f64; 4]>>,
 ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-    let n = geo.len();
-    let speed = junction_speeds(axes, geo, limits, cycle, true);
-    let mut knots = Vec::new();
-    for i in 0..n {
-        knots.push(piece_knots(&limits[i], geo[i].length(), [speed[i], speed[i + 1]], cycle, true)?);
-    }
-
-    let durations: Vec<f64> = knots.iter().map(|k| k[k.len() - 1][0]).collect();
-    let total: f64 = durations.iter().sum();
+    let single = |of: std::ops::Range<usize>| {
+        let limits = of.clone().map(&limits).collect::<Result<Vec<_>, _>>()?;
+        let geo = &geo[of];
+        let speed = junction_speeds(axes, geo, &limits, cycle, true);
+        (0..geo.len())
+            .map(|i| piece_knots(&limits[i], geo[i].length(), [speed[i], speed[i + 1]], cycle, true))
+            .collect()
+    };
+    let stretches = stretches(axes, geo, cycle, single, chain)?;
+    let total: f64 = stretches.iter().map(|s| s.knots[s.knots.len() - 1][0]).sum();
     // A crawl near a singularity, or where the motors' limits slow the path to one, would ask for a pose per cycle
     // without bound and fill the memory: refused beyond `PLAN_LONGEST`, and beyond `PLAN_POINTS_MOST` poses where a
     // cycle below 0.1 ms makes that the tighter bound.
     if !(total <= PLAN_LONGEST && total / cycle <= PLAN_POINTS_MOST) {
         return Err(CommandError { key: "error-path-singular" });
     }
-    let mut points = Vec::new();
-    let (mut i, mut start) = (0, 0.0);
-    for k in 0..=(total / cycle - 1e-9).ceil() as usize {
-        let t = piece_at(&durations, k as f64 * cycle, &mut i, &mut start);
-        let piece = &knots[i];
-        let next = piece.partition_point(|knot| knot[0] <= t);
-        let s = if next >= piece.len() {
-            piece[piece.len() - 1][1]
-        } else {
-            let ([t0, s, v, a], [t1, .., a1]) = (piece[next - 1], piece[next]);
-            let (h, tau) = (t1 - t0, t - t0);
-            let jerk = if h > 0.0 { (a1 - a) / h } else { 0.0 };
-            s + v * tau + a * tau * tau / 2.0 + jerk * tau.powi(3) / 6.0
-        };
-        points.push((k as f64 * cycle, within(axes, geo[i].at(s.clamp(0.0, geo[i].length()))[0].clone())));
-    }
-    Ok(points)
+    Ok(poses(axes, geo, &stretches, cycle))
+}
+
+/// The limits of the pieces read (`piece_places`) as one chain.
+pub(super) fn chain_limits(
+    read: &[(Vec<Place>, f64, f64)],
+    joints: &[Joint],
+    cycle: f64,
+    share: f64,
+) -> Result<PieceLimits, CommandError> {
+    let pieces: Vec<(usize, f64, f64)> = read.iter().map(|(p, spacing, jerk)| (p.len() - 1, *spacing, *jerk)).collect();
+    let places: Vec<&Place> = read.iter().flat_map(|(p, ..)| p).collect();
+    // (A last place's top and a first one's.)
+    let beside: Vec<f64> = read.windows(2).map(|w| w[0].0[w[0].0.len() - 1].top.min(w[1].0[0].top)).collect();
+    let Chain { at, of, cap, jerk } = Chain::new(&pieces, joints, &beside, cycle);
+    let tops = of.iter().zip(&cap).map(|([a, b], cap)| places[*a].top.min(places[*b].top).min(*cap)).collect();
+    let most = |k: usize, v: f64| {
+        let [a, b] = of[k];
+        let one = places[a].most_each_way(v);
+        if a == b {
+            return one;
+        }
+        let other = places[b].most_each_way(v);
+        [one[0].min(other[0]), one[1].min(other[1])]
+    };
+    limits_over(at, tops, &most, &jerk, LEVELS, share)
 }
 
 #[cfg(test)]
@@ -1167,7 +1591,8 @@ mod tests {
                 peak: f64::INFINITY,
             })
             .collect();
-        let x = smoothed(&places, 0.01, jerk, 1.0);
+        let (at, tops): (Vec<f64>, Vec<f64>) = places.iter().enumerate().map(|(k, p)| (0.01 * k as f64, p.top)).unzip();
+        let x = smoothed(&at, &tops, &|k, v| places[k].most_each_way(v), &[CURVE_JERK * jerk; 40], 1.0);
         (places, x)
     }
 
@@ -1335,6 +1760,46 @@ mod tests {
             }
         }
         assert!(joined > 10 && worst <= 1.0, "{joined} joined, worst {worst} of the rounding");
+    }
+
+    /// A short piece whose top speed rises evenly along it, 25 mm from 0.1 to 2 m/s, with 195 m/s^2 and 2500 m/s^3. The
+    /// jerk alone allows 4 (d / 2 j)^(1/3) = 4 (0.025 / 5000)^(1/3) = 0.0684 s; the slow start costs some of it: at 1 mm
+    /// from rest that run is at (9 j / 2)^(1/3) s^(2/3) = 0.224 m/s, where the piece allows 0.176. Before, the run from the
+    /// end looked at the slow start it never gets to, and the piece took 0.263 s. The same for the piece turned round.
+    #[test]
+    fn a_short_piece_whose_speed_curve_rises_is_not_held_to_its_slowest_place() {
+        let (length, count, jerk) = (0.025, 32, 2500.0);
+        for turned in [false, true] {
+            let at = (0..=count).map(|k| length * k as f64 / count as f64).collect();
+            let share = |k: usize| if turned { count - k } else { k } as f64 / count as f64;
+            let tops: Vec<f64> = (0..=count).map(|k| 0.1 + 1.9 * share(k)).collect();
+            let limits = limits_over(at, tops, &|_, _| [195.0; 2], &vec![jerk; count], 1, CURVE_JERK).unwrap();
+            let knots = piece_knots(&limits, length, [0.0; 2], 1e-3, true).unwrap();
+            let took = knots[knots.len() - 1][0];
+            assert!(took > 4.0 * (length / (2.0 * jerk)).cbrt() && took < 0.078, "{took} s, turned {turned}");
+            for [_, s, v, _] in &knots {
+                // Between two places the bound is straight in v^2.
+                let place = (s / length * count as f64).min(count as f64 - 1e-9);
+                let (k, on) = (place as usize, place.fract());
+                let top = |k: usize| (0.1 + 1.9 * share(k)).powi(2);
+                let bound = (top(k) + on * (top(k + 1) - top(k))).sqrt();
+                assert!(*v <= bound * 1.001, "{v} m/s over {bound} at {s} m, turned {turned}");
+            }
+        }
+    }
+
+    /// The speed curve leaves a slow stretch on a bend whose acceleration goes to nothing at its top speed. Places 1 mm
+    /// apart hold 0.3 m/s over the first 10 mm and 0.9 m/s after it, with a (1 - (v / top)^2) of 20 m/s^2 left at v. From
+    /// 0.09 m^2/s^2 to 0.81 at up to 2 * 0.9 * 20 m/s^2 takes 20 mm and more where the room shrinks; 0.1 m on the curve is
+    /// near its top. Before, the acceleration at a place's top (none) held for the rise to it and the curve stayed at 0.3.
+    #[test]
+    fn the_speed_curve_rises_from_a_place_run_at_its_top() {
+        let at: Vec<f64> = (0..=120).map(|k| k as f64 * 1e-3).collect();
+        let top = |k: usize| if k <= 10 { 0.3 } else { 0.9 };
+        let tops: Vec<f64> = (0..=120).map(top).collect();
+        let most = |k: usize, v: f64| [20.0 * (1.0 - (v / top(k)).powi(2)).max(0.0); 2];
+        let x = smoothed(&at, &tops, &most, &[500.0; 120], 0.9);
+        assert!(x[..=10].iter().all(|x| (x.sqrt() - 0.3).abs() < 1e-3) && x[110].sqrt() > 0.88, "{x:?}");
     }
 
     /// The lowest of a range of values from the table of lowest values over powers of two, against looking at each.

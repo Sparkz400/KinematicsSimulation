@@ -860,10 +860,14 @@ program-error-word = Dieses Wort oder diese Zeile des Programms wird nicht geles
 program-error-axis = Das Programm nennt eine Achse, die diese Maschine nicht hat: { $arg }
 program-error-feed = Eine Bewegung G1, G2 oder G3 ohne Vorschub: F davor angeben. { $arg }
 program-error-motion = Eine Achse wird vor jeder Bewegungsart (G0, G1, G2, G3) genannt: { $arg }
-program-error-helix = Ein Kreisbogen verändert eine Achse außerhalb seiner Ebene (eine Helix), die die Bahn nicht kennt: { $arg }
+program-error-helix = Ein Kreisbogen dreht unterwegs eine andere Achse als die dritte seiner Ebene, was die Bahn nicht kennt: { $arg }
 program-error-arc = Ein Kreisbogen lässt sich nicht auslegen: Anfang und Ende liegen verschieden weit vom Mittelpunkt, sein Radius ist zu klein für seine Enden, seine drei Punkte liegen auf einer Geraden, oder seine Zahlen sind zu groß, um seinen Mittelpunkt zu berechnen. { $arg }
 program-error-named = Eine Bewegung zu einer benannten Position, die das Programm nicht vereinbart, oder eine Bewegung ohne Ziel: { $arg }
 program-error-p = G4 braucht P (eine Verweilzeit in Sekunden, 0 bis 3600) allein in seinem Satz, und G64 nimmt P als Toleranz, die nicht negativ ist: { $arg }
+program-error-cycle = Ein Bohrzyklus braucht eine Achse in seinem Satz, R, eine Tiefe darunter, eine Zustellung Q über 0 (G73, G83) und ganze Wiederholungen L und dreht keine Achse: { $arg }
+program-error-flow = Was hier folgt oder wie lange es dauert, entscheidet sich erst im Lauf (eine Verzweigung, eine Schleife ohne feste ganzzahlige Grenzen, ein Sprung, ein Aufruf, ein Warten auf ein Signal oder den Bediener) und lässt sich nicht planen: { $arg }
+program-error-routine = Die Datei hat mehrere Routinen, und keine heißt main; welche läuft, sagt sie nicht: { $arg }
+program-error-size = Das Programm wächst mit ausgeschriebenen Schleifen über die Zahl der Stücke hinaus, die gelesen werden: { $arg }
 program-error-frame = Der Werkstückrahmen führt die Bahn aus den Richtungen heraus, in die diese Maschine fährt, oder ihre ersten Achsen sind nicht x, y, z in Metern. Ihre Achsen: { $arg }
 program-error-dxf = Die Zeichnung lässt sich hier nicht lesen (nötig ist eine DXF-Textdatei mit einem Abschnitt ENTITIES und vollständigen Elementen): { $arg }
 program-error-dxf-unit = Die Zeichnung nennt ihre Einheit nicht ({ $arg }): program.dxf_unit_m setzen, 0.001 für Millimeter.
@@ -874,6 +878,7 @@ program-note-frame = Das Programm nennt einen Werkstückrahmen, dessen Lage nich
 program-note-contours = Konturen in der Zeichnung: { $arg }
 program-note-open = Konturen, die sich nicht schließen, mit ihren beiden Enden [mm]: { $arg }
 program-note-skipped = In der Zeichnung nicht gelesen: { $arg }
+program-note-settings = Das Programm setzt Beschleunigungen, Achsgeschwindigkeiten oder Überschleifen; an ihrer Stelle gelten die Werte der Konfiguration: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
 quantity-d-current = d-Strom (Feldschwächung)

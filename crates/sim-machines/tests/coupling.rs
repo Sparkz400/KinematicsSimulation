@@ -319,6 +319,32 @@ fn a_grip_comes_back_in_every_pass() {
     }
 }
 
+/// A program with a feed begins a pass as the cycle does: its grip closes 0.02 s after it began and opens at 0.2 s. (The
+/// command that carries the times of the feed moves was none of those that begin one: nothing was gripped.)
+#[test]
+fn a_program_with_a_feed_grips_as_the_cycle_does() {
+    let entry = sim_machines::find("single-axis").unwrap();
+    let grip = "grip = { enabled=true, mass_kg=0.05, normal_n=100.0, friction=0.5, stiffness_n_m=4000.0, close_s=0.02, \
+         release_s=0.2, ramp_s=0.01, external_n=0.0 }";
+    let mut sim = Sim::new(entry, &attached(0.3, 2e4, grip)).unwrap();
+    let rate = sim.signal_index("coupling.0.object_rate").unwrap();
+    let from = sim.control.planned_pos().to_vec();
+    let runs = sim_components::program::gcode("G1 X500 F24000", sim.machine.axes(), &from).unwrap();
+    let points = sim.plan_program(&runs, false).unwrap();
+    let command = sim.planned_command(points);
+    assert!(matches!(command, Command::FedTrajectory(..)));
+    sim.command(command).unwrap();
+    let (mut sample, mut held, began) = (vec![], [f64::INFINITY, 0.0], sim.time());
+    while sim.control.busy() {
+        sim.step();
+        sim.sample(&mut sample);
+        if sample[rate] != 0.0 {
+            held = [held[0].min(sim.time() - began), sim.time() - began];
+        }
+    }
+    assert!((held[0] - 0.02).abs() < 1e-3 && (held[1] - 0.2).abs() < 1e-3, "{held:?}");
+}
+
 /// The measured pass wears and damages as every pass will: its share over the required life against the limits. The same
 /// ratio of hours to pass by hand. A limit left out is said not to be judged.
 #[test]

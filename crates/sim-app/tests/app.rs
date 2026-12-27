@@ -161,7 +161,9 @@ fn window_sources() -> String {
 fn window_code_holds_no_text_for_the_user() {
     let literals = string_literals(&window_sources());
     assert!(literals.len() > 30, "the scan found only {} strings", literals.len());
-    for literal in literals {
+    // The names of file formats and languages read the same in every language too.
+    let formats = ["3MF", "ABB RAPID", "G-code", "JointTrajectory", "KUKA KRL", "MuJoCo", "ROS 2"];
+    for literal in literals.into_iter().filter(|l| !formats.contains(&l.as_str())) {
         // Drop {placeholders}; what is left may be a key fragment or an environment variable name.
         let mut rest = String::new();
         let mut depth = 0;
@@ -677,14 +679,15 @@ fn the_session_runs_in_real_time_and_can_pause_and_slow_down() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let mut last = first_after(f64::NEG_INFINITY);
     let mut mark = Instant::now();
+    let mut last = first_after(f64::NEG_INFINITY);
     // Over a wall interval the simulation goes at most `speed` times as far.
     let ahead_check = |speed: f64, wall: Duration, last: &mut f64, mark: &mut Instant| {
         std::thread::sleep(wall);
+        // The next interval counts from before the samples are taken: held up in between, the simulation goes on.
+        let taken = Instant::now();
         let got = times();
-        let elapsed = mark.elapsed().as_secs_f64();
-        *mark = Instant::now();
+        let elapsed = std::mem::replace(mark, taken).elapsed().as_secs_f64();
         if let Some(&now) = got.last() {
             assert!(
                 now - *last <= speed * elapsed + 0.05,
@@ -698,10 +701,10 @@ fn the_session_runs_in_real_time_and_can_pause_and_slow_down() {
 
     session.send(Request::Speed(0.1));
     std::thread::sleep(Duration::from_millis(100));
+    mark = Instant::now();
     if let Some(&t) = times().last() {
         last = t;
     }
-    mark = Instant::now();
     ahead_check(0.1, Duration::from_millis(400), &mut last, &mut mark);
 
     session.send(Request::Pause(true));

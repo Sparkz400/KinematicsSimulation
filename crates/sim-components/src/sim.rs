@@ -323,6 +323,10 @@ pub struct Sim {
     /// The path the config's `[path]` gives in place of the cycle (`with_path`): what the analysis of the cycle runs
     /// instead (`analysis::analyse_cycle_with`), and so the verdicts, the search and the optimiser. `None`: the cycle.
     pub path: Option<PathRun>,
+    /// The process force in the path's directions, with effects.process_force.
+    path_force: Option<crate::process::PathForce>,
+    /// The last program planned: its last pose at its time, how many poses it has, and the times of its feed moves.
+    fed: std::sync::Mutex<Option<Fed>>,
     /// With `profile.time_optimal_cycle_limits` the config whose limits over the cycle a time-optimal path keeps too
     /// (`Controller::within_cycle_limits`); `None` without.
     cycle_limits: Option<Config>,
@@ -477,6 +481,9 @@ pub struct PathRun {
     /// How the program is read: the config's `[program]`.
     pub reading: crate::program::Reading,
 }
+
+/// See `Sim::fed`.
+type Fed = ((f64, Vec<f64>), usize, Vec<[f64; 2]>);
 
 /// Why `Sim::plan_run` refused a path: its text does not read, or the controller cannot plan it.
 #[derive(Debug)]
@@ -949,6 +956,7 @@ impl Sim {
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
+        let path_force = crate::process::PathForce::of(cfg, machine.axes())?;
         let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, &torque, dt / f64::from(substeps))?;
         let mut sim = Self {
             guide_law: crate::analysis::guide_life_law(cfg),
@@ -1004,6 +1012,8 @@ impl Sim {
             crash: cfg.bool("effects.crash")?,
             min_clearance,
             path: path_run(cfg)?,
+            path_force,
+            fed: Default::default(),
             cycle_limits: cycle_limits(cfg)?,
             clearance: f64::INFINITY,
             least_clearance: f64::INFINITY,
@@ -1441,19 +1451,39 @@ impl Sim {
         self.machine.set_memory(&s.memory);
         self.hand_plant_payload();
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
+        let fed = self.feed_force();
+        self.machine.set_feed_force(fed.as_deref());
         self.machine.set_brake_engaged(self.plant_brake());
         self.feed_temperatures_back();
         if let Some(model) = &mut self.model {
             model.set_memory(&s.memory);
             hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_feed_force(fed.as_deref());
             model.set_brake_engaged(self.control.brake_engaged());
         }
         Ok(())
     }
 
+    /// The command that runs the poses `points` of `plan_path` or `plan_program`: with the times of its feed moves where
+    /// they are those of the last plan. `command` does the same to a `Command::Trajectory`; another simulation has to be
+    /// given this one.
+    pub fn planned_command(&self, points: Vec<(f64, Vec<f64>)>) -> Command {
+        let fed = self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*fed {
+            Some((end, length, feeds)) if *length == points.len() && points.last() == Some(end) => {
+                Command::FedTrajectory(points, feeds.clone())
+            }
+            _ => Command::Trajectory(points),
+        }
+    }
+
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
-        if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
+        let command = match command {
+            Command::Trajectory(points) => self.planned_command(points),
+            other => other,
+        };
+        if let (Some(l), Command::Trajectory(_) | Command::FedTrajectory(..)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
         }
         if matches!(command, Command::StartCycle) && self.outside().is_none() {
@@ -1461,7 +1491,8 @@ impl Sim {
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
         // (A cycle's pass begins as the controller counts it, in `step`.)
-        let path = matches!(command, Command::Trajectory(_) | Command::RatedTrajectory(..));
+        let path =
+            matches!(command, Command::Trajectory(_) | Command::FedTrajectory(..) | Command::RatedTrajectory(..));
         let stops = matches!(command, Command::Stop | Command::Disable | Command::Halt(_));
         self.control.command(command, planner)?;
         if path {
@@ -1542,6 +1573,17 @@ impl Sim {
         }))
     }
 
+    /// The process force in the path's directions while a path moves at a feed, per axis (`process::PathForce`), with a
+    /// force spike's values where one is injected.
+    fn feed_force(&self) -> Option<Vec<f64>> {
+        let (force, speed) = (self.path_force?, self.control.feeding()?);
+        let edits = self.rebuild.as_ref().map_or(&[][..], |r| &r.last);
+        let now = |key: &str, own: f64| edits.iter().find(|e| e.0 == key).map_or(own, |e| e.1[0]);
+        let [t, n, a] = crate::process::KEYS;
+        let force = [now(t, force.tangential), now(n, force.normal), now(a, force.axial)];
+        Some(crate::process::PathForce::from_values(force).on(self.machine.axes(), speed))
+    }
+
     /// How long the config's path takes without the limits over the cycle, where they slowed it to `points`, s.
     pub(crate) fn unslowed_path(&mut self, points: &[(f64, Vec<f64>)]) -> Option<f64> {
         let limits = self.cycle_limits.take()?;
@@ -1576,6 +1618,7 @@ impl Sim {
         let plan = |budgets: &_| self.control.plan_path(self.planner(), pieces, time_optimal, budgets);
         let points = self.within_cycle_limits(time_optimal, plan)?;
         self.refuse_near(&points, time_optimal)?;
+        *self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         Ok(points)
     }
 
@@ -1586,11 +1629,20 @@ impl Sim {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let plan = |budgets: &_| self.control.plan_program(self.planner(), runs, time_optimal, budgets);
+        // The limits over the cycle may take another plan than the last one tried.
+        let mut tried: Vec<Fed> = Vec::new();
+        let plan = |budgets: &_| {
+            let mut feeds = Vec::new();
+            let points = self.control.plan_program(self.planner(), runs, time_optimal, budgets, &mut feeds)?;
+            tried.extend(points.last().filter(|_| !feeds.is_empty()).map(|end| (end.clone(), points.len(), feeds)));
+            Ok(points)
+        };
         // With a feed of its own on every move no budget changes the plan.
         let timed = runs.iter().any(|run| run.feed.is_none() && !run.pieces.is_empty());
         let points = self.within_cycle_limits(time_optimal && timed, plan)?;
         self.refuse_near(&points, time_optimal)?;
+        *self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            tried.into_iter().find(|(end, length, _)| *length == points.len() && points.last() == Some(end));
         Ok(points)
     }
 
@@ -1741,6 +1793,8 @@ impl Sim {
             }
         }
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
+        let fed = self.feed_force();
+        self.machine.set_feed_force(fed.as_deref());
         self.control.step_brake(self.dt);
         self.machine.set_brake_engaged(self.plant_brake());
         for (k, &command) in self.control.valves.iter().enumerate() {
@@ -1748,6 +1802,7 @@ impl Sim {
         }
         if let Some(model) = &mut self.model {
             model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_feed_force(fed.as_deref());
             model.set_brake_engaged(self.control.brake_engaged());
             for (k, &command) in self.control.valves.iter().enumerate() {
                 model.set_valve(k, command);
@@ -2376,6 +2431,7 @@ impl Sim {
         let (attached, share) = self.plant_payload();
         hand_payload(machine.as_mut(), attached, share);
         machine.set_dwelling(self.control.dwell_progress().is_some());
+        machine.set_feed_force(self.feed_force().as_deref());
         machine.set_brake_engaged(self.plant_brake());
         self.machine = machine;
         if geared {

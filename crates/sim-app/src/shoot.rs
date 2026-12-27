@@ -483,7 +483,7 @@ impl Studio {
         state.trail_points.clear();
         state.model.perform();
         if let Some(ghost) = &mut state.ghost {
-            let command = state.model.path_run.as_ref().map(|run| Command::Trajectory(run.points.clone()));
+            let command = state.model.path_run.as_ref().map(|run| run.command.clone());
             ghost.command(command.unwrap_or(Command::StartCycle));
         }
         let mut time = 0.0;

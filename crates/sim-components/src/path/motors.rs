@@ -377,8 +377,13 @@ pub(crate) fn read_time_optimal(
         .enumerate()
         .map(|(m, drive)| MotorCurve::new(drive, limits.reserve, limits.braking(m), |w| limits.shaft_friction(m, w)))
         .collect();
-    let read =
-        geo.iter().map(|piece| piece_places(machine, &curves, limits, piece, cycle)).collect::<Result<Vec<_>, _>>()?;
+    // A short piece among many that pass into one another needs few places of its own.
+    let least = stretch_sizes(&geo).into_iter().flat_map(|n| vec![PLACES_LEAST.div_ceil(n).max(4); n]);
+    let read = geo
+        .iter()
+        .zip(least)
+        .map(|(piece, least)| piece_places(machine, &curves, limits, piece, least, cycle))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(TimeOptimalPath { geo, read })
 }
 
@@ -413,11 +418,14 @@ impl TimeOptimalPath {
             let fastest = tops.fold(0.0, f64::max);
             read.iter_mut().flat_map(|(places, ..)| places).for_each(|p| p.peak = p.peak.min(fastest));
         }
-        let limits = read
-            .into_iter()
-            .map(|(places, spacing, jerk)| piece_limits_of(places, spacing, jerk))
-            .collect::<Result<Vec<_>, _>>()?;
-        timed_by_motors(axes, &self.geo, &limits, cycle)
+        let limits = |i: usize| {
+            let (places, spacing, jerk) = &read[i];
+            piece_limits_of(places.clone(), *spacing, *jerk)
+        };
+        timed_by_motors(axes, &self.geo, limits, cycle, |of, joints| {
+            let length = self.geo[of.clone()].iter().map(Geo::length).sum();
+            chain_timed(|share| chain_limits(&read[of.clone()], joints, cycle, share), length, cycle)
+        })
     }
 }
 
@@ -434,15 +442,23 @@ fn time_optimal_geometry(
     slack: f64,
 ) -> Result<((Vec<Geo>, f64), Vec<[f64; 3]>), CommandError> {
     let (plan, piece_limits) = (limits, motor_limits(machine, drives, limits, limits.tension));
-    let path = geometry(machine.axes(), start, pieces, tolerance, &|piece| piece_limits(piece)[0], slack)?;
+    // A rounded corner is run by its places, quicker than at its tightest one with the axes' limits shared out (`curved`):
+    // sqrt(1 / 0.8) on the acceleration, cbrt(0.6 / 0.4) on the jerk.
+    let shaping = |piece: &Geo, cap: f64| {
+        let [v, a, j] = piece_limits(piece, cap);
+        [if matches!(piece, Geo::Spline { .. }) { 1.12 * v } else { v }, a, j]
+    };
+    let path = geometry(machine.axes(), start, pieces, tolerance, &shaping, slack)?;
     let mut limited = Vec::new();
     let usable = |limits: &[f64; 3]| limits.iter().all(|l| l.is_finite() && *l > 0.0);
     for piece in &path.0 {
-        let limits = piece_limits(piece);
+        let limits = piece_limits(piece, f64::INFINITY);
         if !usable(&limits) {
             // Said by what is short: the torque, or the belt alone.
-            let torque_alone =
-                usable(&motor_limits(machine, drives, plan, [f64::NEG_INFINITY, f64::INFINITY, 1.0])(piece));
+            let torque_alone = usable(&motor_limits(machine, drives, plan, [f64::NEG_INFINITY, f64::INFINITY, 1.0])(
+                piece,
+                f64::INFINITY,
+            ));
             return Err(CommandError { key: if torque_alone { "error-path-tension" } else { "error-path-torque" } });
         }
         limited.push(limits);
@@ -467,13 +483,14 @@ pub fn deviation_time_optimal(
 }
 
 /// The speed, acceleration and jerk limits along a piece that `plan_time_optimal` uses: speed and acceleration
-/// from the motors and the belt's tension limits, jerk from the axes.
+/// from the motors and the belt's tension limits, jerk from the axes; at speeds up to a cap, at which the motors give more
+/// torque than at a higher one.
 fn motor_limits<'a>(
     machine: &'a dyn Machine,
     drives: &'a [&'a DriveParams],
     plan: &'a PlanLimits,
     [lowest, highest, share]: [f64; 3],
-) -> impl Fn(&Geo) -> [f64; 3] + 'a {
+) -> impl Fn(&Geo, f64) -> [f64; 3] + 'a {
     let reserve = plan.reserve;
     let axes = machine.axes();
     let [_, _, jerk] = axis_bounds(axes);
@@ -484,7 +501,7 @@ fn motor_limits<'a>(
         let speed = speed.max(drives[m].rated_speed);
         reserve * motor_torque(drives[m], speed) - plan.shaft_friction(m, speed)
     };
-    move |piece| {
+    move |piece, cap| {
         let per_motor = |f: &dyn Fn(&mut [f64])| {
             let mut out = vec![0.0; machine.motors().len()];
             f(&mut out);
@@ -561,10 +578,12 @@ fn motor_limits<'a>(
         // The speed the piece is run at is the one its own limit allows at that speed (the torque falls with the speed, so
         // the limit does not rise): between 0, where the torque is the most, and that limit, the fixed point by halving.
         let top = at_speed(0.0);
-        if !top[0].is_finite() || top[0] <= 0.0 || at_speed(top[0])[0] >= top[0] * (1.0 - 1e-12) {
-            return top;
+        let most = top[0].min(cap);
+        if !most.is_finite() || most <= 0.0 || at_speed(most)[0] >= most * (1.0 - 1e-12) {
+            let [_, a, j] = if cap < top[0] { at_speed(cap) } else { top };
+            return [most, a, j];
         }
-        let (mut low, mut high) = (0.0, top[0]);
+        let (mut low, mut high) = (0.0, most);
         for _ in 0..40 {
             let mid = 0.5 * (low + high);
             if at_speed(mid)[0] >= mid { low = mid } else { high = mid }
@@ -741,7 +760,7 @@ mod tests {
         let plan = PlanLimits::new(1.0, [0.0; 3]);
         let speed = |drive: &DriveParams| {
             let drives = [drive, drive];
-            motor_limits(&table, &drives, &plan, [f64::NEG_INFINITY, f64::INFINITY, 1.0])(&arc)[0]
+            motor_limits(&table, &drives, &plan, [f64::NEG_INFINITY, f64::INFINITY, 1.0])(&arc, f64::INFINITY)[0]
         };
         let falling = crate::drive::tests::params();
         let hand = (-1520.0 + (1520.0_f64.powi(2) + 4.0 * 106.0 * 6384.0).sqrt()) / 212.0;

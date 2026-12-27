@@ -1,0 +1,12 @@
+DEF loops()
+  DECL E6POS P1={X 100, Y 0, Z 500, A 0, B 90, C 0}
+  DECL INT I
+  BAS(#INITMOV,0)
+  BAS(#VEL_CP,0.2)
+  PTP P1
+  FOR I=1 TO 3 STEP 1
+    LIN {X 200}
+    WAIT SEC 0.5
+    LIN P1 C_DIS
+  ENDFOR
+END

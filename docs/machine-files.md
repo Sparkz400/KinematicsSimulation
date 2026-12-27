@@ -991,7 +991,8 @@ derivations):
   m_d s_d s_d^T to the axes' mass matrix (which is then full), and its bearing pulls the axes back with
   F_d tanh(s_d . v / (w r)) s_d, F_d its friction torque over its radius. They carry no weight.
 - A cable chain on an axis: its moving mass m(q) = mu (L0 + q / 2) takes m dv/dt + m' v² / 2, and it drags.
-- A process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells.
+- A process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells and along a program's feed
+  moves, there with the path's own forces ([config reference](config-reference.md#process)).
 - The frame (`machine.frame`, elastic model): it sways by u along a horizontal axis f; the bodies move at v + e_f du/dt
   over ground, and the frame takes back the forces its belt, guides, idlers, chain and stops put on them, but not the
   process force, which the workpiece on the floor takes. The tool moves with the frame.

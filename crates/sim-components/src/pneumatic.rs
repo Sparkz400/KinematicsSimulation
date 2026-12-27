@@ -1348,6 +1348,9 @@ impl Machine for Pneumatic {
     fn set_dwelling(&mut self, dwelling: bool) {
         self.inner.set_dwelling(dwelling)
     }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.inner.set_feed_force(force)
+    }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
     }

@@ -81,25 +81,28 @@ pub fn parse_trajectory(text: &str) -> Result<Vec<(f64, Vec<f64>)>, String> {
     Ok(points)
 }
 
+/// The speed, acceleration and jerk along a piece that a planner allows, run no faster than a cap.
+pub(super) type Limits<'a> = dyn Fn(&Geo, f64) -> [f64; 3] + 'a;
+
 /// The path the planners time: the pieces laid end to end from `start`, with transition curves where the
 /// tolerance allows them (`blend` between lines and arcs, `ease` where a spline meets a line or an arc), and how
-/// far that path is from the given one at most. `speed` is the highest speed along a piece that the planner will
-/// allow, which sets how long a transition has to be. On three axes the curves between lines and arcs are laid in the
+/// far that path is from the given one at most. `limits` are the highest speed along a piece that the planner will
+/// allow, which sets how long a transition has to be, and its acceleration and jerk there. On three axes the curves between lines and arcs are laid in the
 /// arcs' planes (`blend3`); paths on other numbers of axes have only lines and run as given. Corners are rounded first,
-/// within the corner tolerance (`round_corners`).
+/// within the corner tolerance (`round_corners`), and chains of short lines laid as curves (`smoothed_chords`).
 pub(super) fn geometry(
     axes: &[AxisInfo],
     start: &[f64],
     pieces: &[Piece],
     tolerance: impl Into<Tolerance>,
-    speed: &dyn Fn(&Geo) -> f64,
+    limits: &Limits,
     slack: f64,
 ) -> Result<(Vec<Geo>, f64), CommandError> {
-    geometry_fed(axes, start, pieces, &[], tolerance, speed, slack).map(|(geo, off, _)| (geo, off))
+    geometry_fed(axes, start, pieces, &[], tolerance, limits, slack).map(|(geo, off, _)| (geo, off))
 }
 
 /// `geometry` for pieces with a speed cap each (`feeds`, see `given_fed`): and per piece of the path its cap. Each stretch
-/// of pieces at one cap is shaped on its own, with the cap as a bound on its `speed`, so that no corner is rounded and no
+/// of pieces at one cap is shaped on its own, with the cap as a bound on its speed, so that no corner is rounded and no
 /// transition curve laid across a change of the cap (at the junction the path passes at the lower cap, as `timed` has it).
 pub(super) fn geometry_fed(
     axes: &[AxisInfo],
@@ -107,17 +110,20 @@ pub(super) fn geometry_fed(
     pieces: &[Piece],
     feeds: &[f64],
     tolerance: impl Into<Tolerance>,
-    speed: &dyn Fn(&Geo) -> f64,
+    limits: &Limits,
     slack: f64,
 ) -> Result<(Vec<Geo>, f64, Vec<f64>), CommandError> {
     let tolerance = tolerance.into();
     let (geo, off, caps) = given_fed(start, pieces, feeds, slack)?;
+    let turning = in_tool_space(axes).then(|| axes.len() - 3);
+    // A line or an arc cut into pieces is one: before the shaping, which goes by a piece's length.
+    let (geo, caps) = merged(geo, caps, turning);
     let (mut out, mut shaped, mut moved, mut at) = (Vec::new(), Vec::new(), 0.0f64, 0);
     while at < geo.len() {
         let cap = caps[at];
-        // One feed, a rounding apart per block (its length over its time), is one cap; the infinite one is equal to itself.
-        let end = at + caps[at..].iter().take_while(|c| **c == cap || (*c - cap).abs() <= 1e-9 * cap).count();
-        let (part, deviation) = shape(axes, start.len(), geo[at..end].to_vec(), tolerance, &|g| speed(g).min(cap));
+        let end = at + caps[at..].iter().take_while(|c| same_cap(cap, **c)).count();
+        let capped = |g: &Geo, most: f64| limits(g, most.min(cap));
+        let (part, deviation) = shape(axes, start.len(), geo[at..end].to_vec(), tolerance, &capped);
         shaped.extend(part.iter().map(|_| cap));
         out.extend(part);
         moved = moved.max(deviation);
@@ -126,17 +132,66 @@ pub(super) fn geometry_fed(
     Ok((out, off + moved, shaped))
 }
 
-/// The pieces as given, `geo`, shaped (see `geometry`) and how far that moves them at most.
-fn shape(
-    axes: &[AxisInfo],
-    dims: usize,
-    mut geo: Vec<Geo>,
-    tolerance: Tolerance,
-    speed: &dyn Fn(&Geo) -> f64,
-) -> (Vec<Geo>, f64) {
-    let Tolerance { path: tolerance, corner } = tolerance;
+/// Whether the axes are a tool's place and orientation: x, y, z, rx, ry, rz, or with an axis before them (an arm on a
+/// track).
+fn in_tool_space(axes: &[AxisInfo]) -> bool {
     let n = axes.len();
-    let tool_space = (6..=7).contains(&n) && axes[n - 3..].iter().map(|a| a.id).eq(["rx", "ry", "rz"]);
+    (6..=7).contains(&n) && axes[n - 3..].iter().map(|a| a.id).eq(["rx", "ry", "rz"])
+}
+
+/// How often the corner tolerance is halved for the tolerances `quickest_corners` tries below it, on a path of up to
+/// `CORNER_TRIES_PIECES` pieces.
+///
+/// shortcut: fewer on a longer one (in proportion, none above 800), for the time the planning takes; there a larger
+/// tolerance can be slightly slower. Try each stretch between two stops on its own if long programs need it.
+const CORNER_TRIES: usize = 8;
+const CORNER_TRIES_PIECES: usize = 100;
+
+/// The path `geo` with its corners passed within `corner` the quickest way, and how far that moves it at most. What is
+/// quickest for one corner (`round_corners`) or one chain (`smoothed_chords`) is an estimate and can lengthen the way of
+/// the next, so whole paths are timed (`time_within`): with and without curves laid along the chains, within `corner`
+/// and within the powers of two below it (fixed, so that a larger tolerance has nearly all a smaller one has: on random
+/// polylines it was slower in 3 of 768 steps, by 6 ms at most), and with a stop at each corner.
+fn quickest_corners(geo: Vec<Geo>, corner: f64, axes: &[AxisInfo], limits: &Limits) -> (Vec<Geo>, f64) {
+    if corner <= 0.0 || geo.len() < 2 {
+        return (geo, 0.0);
+    }
+    let power = corner.log2().ceil() as i32 - 1;
+    let tries = (CORNER_TRIES * CORNER_TRIES_PIECES / geo.len()).min(CORNER_TRIES) as i32;
+    let tolerances = std::iter::once(corner).chain((0..tries).map(|k| 2f64.powi(power - k)));
+    let mut best: (f64, Vec<Geo>, f64) = (time_within(axes, &geo, limits), geo.clone(), 0.0);
+    let none = vec![0.0; geo.len()];
+    let found = roundings(&geo, corner, &none, limits);
+    let mut last = [(0, 0.0); 2];
+    for tolerance in tolerances {
+        let mut ways = vec![round_corners(geo.clone(), tolerance, &none, &found)];
+        let (laid, by) = smoothed_chords(geo.clone(), tolerance, axes, limits);
+        let smoothed = by.iter().copied().fold(0.0, f64::max);
+        if smoothed > 0.0 {
+            let found = roundings(&laid, tolerance, &by, limits);
+            let (tried, rounded) = round_corners(laid, tolerance, &by, &found);
+            ways.push((tried, rounded.max(smoothed)));
+        }
+        for ((tried, off), last) in ways.into_iter().zip(&mut last) {
+            // The same path as within the tolerance before.
+            if off == 0.0 || *last == (tried.len(), off) {
+                continue;
+            }
+            *last = (tried.len(), off);
+            let time = time_within(axes, &tried, limits);
+            if time < best.0 {
+                best = (time, tried, off);
+            }
+        }
+    }
+    (best.1, best.2)
+}
+
+/// The pieces as given, `geo`, shaped (see `geometry`) and how far that moves them at most.
+fn shape(axes: &[AxisInfo], dims: usize, mut geo: Vec<Geo>, tolerance: Tolerance, limits: &Limits) -> (Vec<Geo>, f64) {
+    let Tolerance { path: tolerance, corner } = tolerance;
+    let (n, tool_space) = (axes.len(), in_tool_space(axes));
+    let speed = |g: &Geo| limits(g, f64::INFINITY)[0];
     // An arc's tail (the axes after x, y, z) ends in rx, ry, rz: its orientation turns by slerp (`arc_on`), also where a
     // corner next to it is rounded (`trimmed` cuts the slerp).
     if tool_space {
@@ -146,7 +201,7 @@ fn shape(
             }
         }
     }
-    let (mut geo, rounded) = round_corners(geo, corner);
+    let (mut geo, rounded) = quickest_corners(geo, corner, axes, limits);
     // An orientation as a rotation vector turns by slerp along a line (what is left of it after its corners are
     // rounded: the rounding curves pass the rotation vector as any other axis, within the corner tolerance).
     // x, y, z, rx, ry, rz, or with an axis before them (an arm on a track).
@@ -162,13 +217,13 @@ fn shape(
         return (geo, rounded);
     }
     // The speeds of the pieces as given, in space: `blend3` hands `blend` the pieces in a plane's coordinates.
-    let speeds: Vec<f64> = geo.iter().map(speed).collect();
+    let speeds: Vec<f64> = geo.iter().map(&speed).collect();
     let (geo, moved) = match dims {
         2 => blend(geo, &speeds, axes, tolerance),
         3 => blend3(geo, &speeds, axes, tolerance),
         _ => (geo, 0.0),
     };
-    let (geo, eased) = ease(geo, axes, tolerance, speed);
+    let (geo, eased) = ease(geo, axes, tolerance, &speed);
     // The three change different places of the path, so the largest of them counts.
     (geo, moved.max(eased).max(rounded))
 }
@@ -188,18 +243,18 @@ impl From<f64> for Tolerance {
     }
 }
 
-/// The highest speed along a piece within the axis limits, as `plan` times it.
-pub(super) fn axis_speed(axes: &[AxisInfo]) -> impl Fn(&Geo) -> f64 {
+/// The speed, acceleration and jerk along a piece within the axis limits, as `plan` times it.
+pub(super) fn axis_limits(axes: &[AxisInfo]) -> impl Fn(&Geo, f64) -> [f64; 3] {
     let bounds = axis_bounds(axes);
-    move |geo| limits(geo, &bounds)[0]
+    move |geo, cap| {
+        let [v, a, j] = limits(geo, &bounds);
+        [v.min(cap), a, j]
+    }
 }
 
 /// How far the path that is planned for these pieces is from the pieces as given, at most: the deviation
 /// the transition curves make, plus how far an arc ends off its stated end (`given`). Zero with a tolerance of
-/// zero and arcs that end on their circles. For the plan within the axis limits. A program's run with a feed per piece
-/// (`plan_feeds`) is shaped per stretch of one feed, with no curve across a change of feed and shorter curves at a lower
-/// feed: this reads it as without the feeds, so it may read higher than that run's own path, never lower, and never
-/// more than the larger of the two tolerances plus how far an arc ends off its stated end.
+/// zero and arcs that end on their circles. For the plan within the axis limits.
 pub fn deviation(
     axes: &[AxisInfo],
     start: &[f64],
@@ -207,7 +262,19 @@ pub fn deviation(
     tolerance: impl Into<Tolerance>,
     slack: f64,
 ) -> Result<f64, CommandError> {
-    Ok(geometry(axes, start, pieces, tolerance, &axis_speed(axes), slack)?.1)
+    deviation_fed(axes, start, pieces, &[], tolerance, slack)
+}
+
+/// `deviation` of the path of `plan_feeds`: a feed decides which corners are rounded (`round_corners`).
+pub fn deviation_fed(
+    axes: &[AxisInfo],
+    start: &[f64],
+    pieces: &[Piece],
+    feeds: &[f64],
+    tolerance: impl Into<Tolerance>,
+    slack: f64,
+) -> Result<f64, CommandError> {
+    Ok(geometry_fed(axes, start, pieces, feeds, tolerance, &axis_limits(axes), slack)?.1)
 }
 
 /// For an arc that is the first piece: how far its end may be off the circle through its start (the planners'
@@ -247,6 +314,11 @@ fn given_fed<'a>(
     slack: f64,
 ) -> Result<(Vec<Geo>, f64, Vec<f64>), CommandError> {
     let bad = Err(CommandError { key: "error-path" });
+    // Beyond every machine's travel, and so far that the squares and cubes of its lengths overflow.
+    let far = |p: &Vec<f64>| p.iter().any(|x| x.abs() > 1e9);
+    if pieces.iter().any(|p| far(piece_end(p)) || matches!(p, Piece::Arc { centre, .. } if far(centre))) {
+        return Err(CommandError { key: "error-path-range" });
+    }
     let (mut here, mut out): (Vec<f64>, Vec<Geo>) = (start.to_vec(), Vec::new());
     let mut caps: Vec<f64> = Vec::new();
     let feed = |from: usize, to: usize| {
@@ -347,6 +419,18 @@ fn given_fed<'a>(
                     length: sweep * radius,
                 }
             }
+            Piece::Arc { to, centre, clockwise, plane: Some(normal) }
+                if (3..=WIDEST).contains(&here.len())
+                    && to.len() == here.len()
+                    && centre.len() >= 3
+                    && rise(&here, to, *normal).abs() > 1e-9 =>
+            {
+                let Some(spans) = helix(&here, to, centre, *clockwise, *normal, slack) else { return bad };
+                caps.extend(spans.iter().map(|_| feed(index, index + 1)));
+                out.extend(spans);
+                (here, stated) = (to.clone(), Some(to));
+                continue;
+            }
             // The centre may carry the machine's other axes too (a program's), of which the arc takes the first three.
             Piece::Arc { to, centre, clockwise, plane }
                 if here.len() >= 3 && to.len() == here.len() && (centre.len() == 3 || centre.len() == here.len()) =>
@@ -378,6 +462,44 @@ fn given_fed<'a>(
     }
     // Below a nanometre it is rounding.
     if out.is_empty() { bad } else { Ok((out, if off > 1e-9 { off } else { 0.0 }, caps)) }
+}
+
+/// How far `to` lies from `from` along a plane's normal `n` (first three axes).
+fn rise(from: &[f64], to: &[f64], n: [f64; 3]) -> f64 {
+    dot3(std::array::from_fn(|i| to[i] - from[i]), n) / norm3(n).max(1e-300)
+}
+
+/// A helix: the arc around `centre` in the plane of the normal `n` while the path moves evenly along `n`, as a C2 spline
+/// through points on it. A cubic through points a turn of theta apart is off a circle by R theta^4 / 384, which is held to
+/// 10 nm (at 15 degrees at most); beside its ends, whose directions are given, it is off by 23 nm (R 1 mm to 1 m). `None` where the end is off the start's radius by `slack` or more.
+fn helix(from: &[f64], to: &[f64], centre: &[f64], clockwise: bool, n: [f64; 3], slack: f64) -> Option<Vec<Geo>> {
+    let n = n.map(|v| v / norm3(n));
+    let along = rise(from, to, n);
+    let shifted = |p: &[f64], by: f64| -> Vec<f64> { (0..3).map(|i| p[i] + by * n[i]).collect() };
+    // The arc of the start's plane.
+    let (centre, flat) = (shifted(centre, rise(centre, from, n)), shifted(to, -along));
+    if (distance(&flat, &centre) - distance(&from[..3], &centre)).abs() >= slack {
+        return None;
+    }
+    let arc = arc3(&from[..3], &flat, &centre, clockwise, Some(n))?;
+    let (length, radius) = (arc.length(), distance(&from[..3], &centre));
+    let step = (384.0 * 1e-8 / radius).powf(0.25).min(15f64.to_radians());
+    let parts = (length / radius / step).ceil().max(1.0) as usize;
+    let points: Vec<Vec<f64>> = (0..=parts)
+        .map(|k| {
+            let share = k as f64 / parts as f64;
+            let mut p = shifted(&arc.at(share * length)[0], share * along);
+            p.extend(from[3..].iter().zip(&to[3..]).map(|(a, b)| a + share * (b - a)));
+            if k == parts { to.to_vec() } else { p }
+        })
+        .collect();
+    let whole = length.hypot(along);
+    let direction = |s: f64| {
+        let mut d: Vec<f64> = (0..3).map(|i| (arc.at(s)[1][i] * length + along * n[i]) / whole).collect();
+        d.resize(from.len(), 0.0);
+        wide(&d)
+    };
+    spline(&points, direction(0.0), direction(length))
 }
 
 /// An arc in space from `from` around `centre` towards `to`, in the plane of the three points, turning clockwise or
@@ -665,24 +787,6 @@ arc,-0.1,0.0,-0.8,0.0,0.0,-0.8,ccw",
         assert!((quarter[0].length() - 0.1 * std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         let half = given(&start, &[arc([-0.1, 0.0, -0.8, 0.0])], ARC_SLACK).unwrap().0;
         assert!((half[0].length() - 0.1 * std::f64::consts::PI).abs() < 1e-12);
-    }
-
-    /// `deviation` reads a run with a feed per piece as without the feeds: a line into an arc (tangent), a line out of it
-    /// (tangent) and a right-angled corner, at 10, 20, 20 and 10 mm/s, with 1 mm for the transition curves and the corner.
-    /// Without the feeds the line-arc junction gets a curve, with them (a change of feed there) it does not, and the
-    /// curves at the lower feed are shorter: the feeds' path deviates less, the reading is never below it, and never
-    /// above the tolerance.
-    #[test]
-    fn the_deviation_without_the_feeds_bounds_that_of_a_run_with_them() {
-        let axes = axes();
-        let pieces = parse("line,0.1,0.0\narc,0.2,0.1,0.1,0.1,ccw\nline,0.2,0.2\nline,0.3,0.2").unwrap();
-        let tolerance = Tolerance { path: 1e-3, corner: 1e-3 };
-        let fed =
-            geometry_fed(&axes, &[0.0; 2], &pieces, &[0.01, 0.02, 0.02, 0.01], tolerance, &axis_speed(&axes), 0.0)
-                .unwrap()
-                .1;
-        let read = deviation(&axes, &[0.0; 2], &pieces, tolerance, 0.0).unwrap();
-        assert!(fed <= read && read <= 1e-3 * (1.0 + 1e-9) && read > 0.0, "with the feeds {fed} m, read {read} m");
     }
 
     #[test]

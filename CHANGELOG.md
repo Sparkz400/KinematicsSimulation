@@ -13,9 +13,48 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Gearbox peak loads, trigger conditions and brake timing in stop studies. Emergency ratings are checked where known.
 - Source-clock and replay analysis for the ISW measurements, including signed bias and recording identity.
 - Zoom to original scope samples, markers at the closest operating points, X-ray tool samples and adaptive quality.
+- `sim-cli export MACHINE --out FILE`, also in the app, Python and MCP: Excel, 3MF, MuJoCo (MJCF), URDF and a ROS 2
+  package, a JointTrajectory, KUKA KRL, ABB RAPID and G-code. `cad` writes 3MF; every table can be written as `.xlsx`.
+- G-code: helix, drilling cycles G73, G81, G82, G83 with G80, G98 and G99. KRL and RAPID: waits and loops with fixed
+  counts; KRL reads declared points.
+- Process forces along, across and beside the path during feed moves: `process.force_tangential_n`,
+  `process.force_normal_n`, `process.force_axial_n`.
+- Catalogue: electric cylinders (Festo), light curtains and laser scanners (SICK), safety relays and 1FW3 torque motors
+  (Siemens), timing belt pulleys (Optibelt), worm gearboxes (WITTENSTEIN); `--pulley`, `--safety-device`,
+  `--safety-relay`. `parts` sums the CO2 of your own price list.
+- The brake's friction work per stop: `stop` prints it, and the check `brake-work` judges it with
+  `ratings.brake_max_work_j`.
+- Attachments: their modes, verdicts on wear and damage, and `carry_over` for a part held into the next pass.
+- 3D view: robot arms as castings with covers, payloads as cartons, crates and pouches, racks and belts with meshing
+  teeth, a neutral studio with a concrete floor, surfaces that vary in roughness and wear.
+- 3D view: a compared run is drawn as the real machine, with the distance at the tool, and may be a variant, a file or
+  one other value. Zoom to the pointer, saved views, touch gestures, SpaceMouse on Windows (untested), depth of field
+  for stills, recordings at 30 or 60 pictures a second.
+- Browser page: floor, shadows, materials and detailed parts; forces and torques with values; keyboard control.
+- Packages and a Python wheel for Linux on ARM64, a Python wheel for macOS on Intel.
+
+### Changed
+
+- A trajectory's or cycle's `damage` needs `specific_sliding`, and grip times count from the start of each pass:
+  existing configs with attachments may need a change.
+- `analyze` says when the drives tripped and exits with 1. A run whose figures are no longer finite exits with 2.
+- Words that a command does not take are refused with a hint. Reports are written only as `.pdf`, `.html` or `.htm`.
+  `--option=value` works.
+- Flow control in KRL and RAPID that depends on the running program is refused with its line; it was left out silently.
+- Files over 1 GiB, and text over 256 MiB, are refused.
 
 ### Fixed
 
+- Stop and safety studies count the holding brake's engagement delay in every stop category, and say so.
+- `safety.hazard_height_m = 0` counts as not given.
+- Derating by air and altitude is judged on the continuous torque and the winding's rise, not on the peak torque.
+- `capability` and the workspace map keep the drive's current, the speed limit and the transmission's loss.
+- A line or an arc cut into pieces took longer than the whole one. A larger corner tolerance could take longer than a
+  smaller one.
+- Stiff attachments on a shaft no longer diverge.
+- Errors in configs and machine files name the file and the line. Trajectories with semicolons and decimal commas read.
+- The card's memory grew with every machine opened. The view changed its lamps while the machine moved.
+- The six-axis arm hung in a frame round its column.
 - A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
   time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.
 - Linear drives use force and linear displacement units in replay results and tolerances. Mixed machines expose

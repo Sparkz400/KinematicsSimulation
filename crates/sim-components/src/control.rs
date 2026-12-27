@@ -29,6 +29,9 @@ pub enum Command {
     /// A path given as poses at times (seconds from its start, the first at 0 and at the present
     /// setpoint, the last at rest). The controller runs a smooth curve through them.
     Trajectory(Vec<(f64, Vec<f64>)>),
+    /// `Trajectory` with the times, from its start, between which it moves at a feed: there the process force acts
+    /// (`process::PathForce`). `Sim::planned_command` has them for a program it planned.
+    FedTrajectory(Vec<(f64, Vec<f64>)>, Vec<[f64; 2]>),
     /// `Trajectory` with the speed and acceleration at every point given (`trace::replay` of a trace that carries the
     /// tool's setpoints): a quintic through them (Hermite interpolation of position, speed and acceleration), so that at
     /// the points the setpoints are exactly those given.
@@ -351,6 +354,9 @@ pub struct Controller {
     /// How far a planned path may leave its lines and arcs for transition curves (`path`) and to round a corner between
     /// two lines (`corner`).
     path_tolerance: path::Tolerance,
+    /// The times of the path under way between which it moves at a feed (`Command::FedTrajectory`).
+    #[serde(default)]
+    feeds: Vec<[f64; 2]>,
     /// `profile.feed_override`: the factor on the programmed feed of the moves of a program (`plan_program`); 1 where the
     /// config has none.
     #[serde(default = "no_override")]
@@ -641,6 +647,7 @@ impl Controller {
             dc_link_rooms: Vec::new(),
             friction_signals: Vec::new(),
             path_tolerance: path::Tolerance::default(),
+            feeds: Vec::new(),
             feed_override: 1.0,
             cycle_time_optimal: false,
             segments: Vec::new(),
@@ -1457,6 +1464,10 @@ impl Controller {
                 self.motion = Motion::Following { from: self.raw_pos.clone(), to: target, start_tick: u64::MAX };
             }
             Command::Trajectory(points) => self.command_trajectory(points, None, machine)?,
+            Command::FedTrajectory(points, feeds) => {
+                self.command_trajectory(points, None, machine)?;
+                self.feeds = feeds;
+            }
             Command::RatedTrajectory(points, speeds, accelerations) => {
                 let fits = |rates: &[Vec<f64>]| {
                     rates.len() == points.len() && rates.iter().all(|r| r.len() == self.set_pos.len())
@@ -1505,6 +1516,7 @@ impl Controller {
             }
             None => trajectory(points, self.spline_c2),
         };
+        self.feeds.clear();
         Ok(())
     }
 
@@ -1796,14 +1808,17 @@ impl Controller {
     /// G61 or G64. A run with a feed is planned within the axis limits with the speed along the path of each piece
     /// capped at its own feed times `profile.feed_override` (`path::plan_feeds`); one without as `plan_path` plans it, as
     /// fast as the motors allow with `time_optimal`. A dwell (G4) holds the last pose for its time, in whole profile
-    /// cycles, as a cycle segment's dwell does. A program without a move is refused (`error-path`).
+    /// cycles, as a cycle segment's dwell does. A program without a move is refused (`error-path`). `feeds` takes the times
+    /// between which it moves at a feed.
     pub(crate) fn plan_program(
         &self,
         machine: &dyn Machine,
         runs: &[crate::program::Run],
         time_optimal: bool,
         budgets: &cycle::Budgets,
+        feeds: &mut Vec<[f64; 2]>,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
+        feeds.clear();
         // The dwells alone are counted first, so that a program of dwells is refused before any of them is allocated.
         let dwelt: f64 = runs.iter().map(|r| (r.dwell_s / self.profile_cycle).round()).sum();
         if dwelt > crate::path::PLAN_POINTS_MOST {
@@ -1837,6 +1852,9 @@ impl Controller {
             }
             // Each plan starts at its start at 0 s, which the one before has as its end.
             points.extend(planned.into_iter().skip(1).map(|(t, pose)| (t0 + t, pose)));
+            if run.feed.is_some() {
+                feeds.push([t0, points[points.len() - 1].0]);
+            }
         }
         if !moves {
             return Err(CommandError { key: "error-path" });
@@ -1961,8 +1979,7 @@ impl Controller {
     }
 
     /// `path_deviation` per run of a program (`plan_program`: each run from where the one before ends, a run with a
-    /// feed within the axis limits). A run with a feed reads as without its feeds (`path::deviation`): never lower
-    /// than its own path's.
+    /// feed within the axis limits).
     pub fn program_deviations(
         &self,
         machine: &dyn Machine,
@@ -1987,13 +2004,22 @@ impl Controller {
                     machine.setpoint_slack(),
                 )?
             } else {
-                path::deviation(machine.axes(), &start, &run.pieces, tolerance, machine.setpoint_slack())?
+                let feeds = caps.as_deref().unwrap_or(&[]);
+                path::deviation_fed(machine.axes(), &start, &run.pieces, feeds, tolerance, machine.setpoint_slack())?
             });
             if let Some((_, end)) = planned.last() {
                 start.clone_from(end);
             }
         }
         Ok(out)
+    }
+
+    /// The planned speed of each axis while a path moves at a feed (`Command::FedTrajectory`).
+    pub fn feeding(&self) -> Option<&[f64]> {
+        let Motion::Trajectory { start_tick, .. } = &self.motion else { return None };
+        let t = self.tick.checked_sub(*start_tick)? as f64 * self.profile_cycle;
+        (self.cycle.is_none() && self.feeds.iter().any(|[from, to]| (*from..=*to).contains(&t)))
+            .then_some(&self.set_vel)
     }
 
     /// True while a move, a dwell or the cycle is under way.

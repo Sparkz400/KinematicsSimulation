@@ -1036,13 +1036,13 @@ fn start(
     } else if let Some(target) = args.option("--move") {
         Some(Command::MoveTo(axis_values("--move", target, sim.machine.axes())?))
     } else {
-        poses(args, &sim, &cfg, tr)?.map(Command::Trajectory)
+        poses(args, &sim, &cfg, tr)?.map(|points| sim.planned_command(points))
     };
     // Where the config has obstacles: what the motion keeps from them as planned, before it runs.
     let planned = match &command {
         Some(Command::StartCycle) => sim_components::collision::check_cycle(entry, &cfg)?,
         Some(Command::MoveTo(target)) => sim.check_plan(&[sim.control.planned_pos().to_vec(), target.clone()]),
-        Some(Command::Trajectory(points)) => {
+        Some(Command::Trajectory(points) | Command::FedTrajectory(points, _)) => {
             sim.check_plan(&points.iter().map(|(_, pose)| pose.clone()).collect::<Vec<_>>())
         }
         _ => None,

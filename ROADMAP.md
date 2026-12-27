@@ -44,7 +44,7 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   in the plan: settling, the wafer handler's wafer slip (an acceleration's length, no linear row), the crane's hoist
   brake, the parallel SCARA's stroke screw, what vibration alone puts on a lightly loaded wrist gear. A cycle on a cam or
   a conveyor is not judged as a whole. A short piece whose speed curve rises into its end faster than the jerk allows is
-  planned, but only at about the speed of its slowest place (0.263 s where the jerk alone allows 0.068 s).
+  planned a little slower than the jerk alone allows (0.074 s against 0.068 s).
 - Coupled link bending (`effects.link_bending_reaction`): Lagrange's terms of second order in the small bending
   (centrifugal stiffening, gyroscopic terms) are left out.
 - Stops: category 2 brakes along the direction of motion, not along a curved path, and without a jerk limit; one
