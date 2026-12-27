@@ -4182,3 +4182,33 @@ fn channel_contract_checks_every_column_before_opening_output() {
     std::fs::remove_file(map).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+/// A milling study may come from someone else: the tip's file it names is read beside the study, and a full path, a drive or
+/// a share is refused before anything opens it, also where such a file exists.
+#[test]
+fn a_milling_study_names_no_file_outside_its_folder() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/milling");
+    let dir = std::env::temp_dir().join(format!("ks-milling-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["tip-feed.csv", "tip-cross-feed.csv"] {
+        std::fs::copy(examples.join(name), dir.join(name)).unwrap();
+    }
+    let mut study: toml::Table = std::fs::read_to_string(examples.join("slot-7075.toml")).unwrap().parse().unwrap();
+    let file = dir.join("study.toml");
+    let mut run = |x: &str, y: &str| {
+        let tip = study["tip"].as_table_mut().unwrap();
+        tip.insert("x".into(), x.into());
+        tip.insert("y".into(), y.into());
+        std::fs::write(&file, study.to_string()).unwrap();
+        cli(&["milling", "--study", file.to_str().unwrap()])
+    };
+    assert_judged(&run("tip-feed.csv", "tip-cross-feed.csv"));
+    let there = dir.join("tip-feed.csv");
+    for name in [there.to_str().unwrap(), "/tip-feed.csv", r"\\localhost\none\tip.csv", "//localhost/none/tip.csv"] {
+        for out in [run(name, "tip-cross-feed.csv"), run("tip-feed.csv", name)] {
+            assert_eq!(out.status.code(), Some(2), "{name}");
+            assert!(text(&out.stderr).contains("must be a path relative"), "{name}: {}", text(&out.stderr));
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

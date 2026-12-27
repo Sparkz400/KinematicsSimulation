@@ -11,7 +11,7 @@ use std::path::Path;
 pub(super) fn milling(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let path = args.option("--study").ok_or(Failure("cli-error-missing-value", "--study".into()))?;
     let beside = |name: &str| {
-        let file = Path::new(path).parent().unwrap_or(Path::new("")).join(name);
+        let file = sim_machines::beside(Path::new(path).parent().unwrap_or(Path::new("")), name)?;
         read(&file.to_string_lossy()).map_err(|_| file.display().to_string())
     };
     let mut study = study(&read(path)?, beside).map_err(|why| Failure("cli-error-milling", why))?;
