@@ -6999,3 +6999,21 @@ the slower runs with other GPU work in progress.
 Three subsequent runs without concurrent builds or tests met the 16.67 ms target on all
 7,200 warmed frames of the T-gantry and hexapod. The maximum measured frame time was
 7.96 ms. GPU waits before warm-up still reached 1.64 s. The audit reports these separately.
+
+## 27 December 2026 — Ten points: measured evidence, milling, real arms, learning
+
+Branch `measured-evidence`. Each point has its tests in [validation](../validation.md); what is open stands at its end.
+
+- Rack and pinion with backlash; friction, oil temperature and transmission error of a cycloidal robot gearbox; the remaining ball screw
+  recordings: datasets `isw-*`, results in [datasets/RESULTS.md](../../datasets/RESULTS.md), written by `sim-cli/tests/results.rs`.
+- Fit with probabilities: `sim_components::posterior`, `sim-cli posterior`, `kinematics_sim.posterior`.
+- Friction calculated from the parts' data: `sim_components::part_friction`, `sim-cli component`. Harmonic Drive's no-load torques
+  read from the catalogue's diagrams.
+- Franka FR3 and KUKA iiwa 14: `machine-joint-kit/config/`, against MuJoCo in `tests/reference.rs`. The gains are chosen, not the makers'.
+- Milling: `sim_components::milling`, `sim-cli milling`; against hand calculations and Eynian's measured stability chart. The measured
+  chart is one machine; process damping, runout and tool wear are not modelled.
+- Labelled fault recordings: `sim_components::fault_data`, `sim-cli faults --dataset`, tests in `sim-machines/tests/fault_data.rs`. The
+  drives now keep what their current sensors read (`Drive::current_error`). The fault laws remain examples, and no recording of a
+  real fault has been compared.
+- Learning environment: `kinematics_sim.gym`, tests in `sim-py/tests/test_learning.py`. Tried on all 37 machines with
+  Gymnasium's checker and a controller by hand (reward 0.90 to 1.00). No policy has been tried on a real machine.

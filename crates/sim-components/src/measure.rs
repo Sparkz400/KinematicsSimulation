@@ -409,6 +409,7 @@ fn one_per_setpoint(trace: &Trace) -> Trace {
             })
             .collect(),
         tool_rates: trace.tool_rates.iter().map(|[v, a]| [of(v), of(a)]).collect(),
+        loads: trace.loads.iter().map(|v| of(v)).collect(),
     }
 }
 

@@ -160,7 +160,7 @@ fn record(entry: &MachineEntry, cfg: &Config) -> Result<(Run, Sim), ConfigError>
 }
 
 /// `cfg` with no faults: neither its own nor the maintenance slider's.
-fn healthy(cfg: &Config) -> Result<Config, ConfigError> {
+pub(crate) fn healthy(cfg: &Config) -> Result<Config, ConfigError> {
     let mut out = cfg.clone();
     if out.get("fault").is_ok() {
         out.set("fault", toml::Value::Array(Vec::new()))?;

@@ -99,6 +99,9 @@ pub struct Trace {
     /// a run: `axis.<id>.velocity_setpoint`, `.acceleration_setpoint`); empty for a drive's trace, whose rates `replay`
     /// derives from the rows.
     pub tool_rates: Vec<[Vec<f64>; 2]>,
+    /// Per motor the load's position as the motor angle it stands for without play, twist and transmission error (a
+    /// scale at the load, through the rigid kinematics); empty where the trace has none (`load_offsets`).
+    pub loads: Vec<Vec<f64>>,
 }
 
 /// A table with semicolons between its cells and a decimal comma in them, as a German Excel writes it, with commas and
@@ -200,7 +203,7 @@ impl Trace {
             Ok(found) if !axes.is_empty() => found.chunks(2).map(|c| [c[0].clone(), c[1].clone()]).collect(),
             _ => Vec::new(),
         };
-        Ok(Self { time, motors, tool_rates })
+        Ok(Self { time, motors, tool_rates, loads: Vec::new() })
     }
 
     /// Adds the present state of a simulation as one row, with the values a run writes to CSV.
@@ -209,6 +212,12 @@ impl Trace {
         let (mut angle, mut speed) = (vec![0.0; n], vec![0.0; n]);
         sim.machine.motor_state(&sim.state, &mut angle, &mut speed);
         self.motors.resize(n, MotorTrace::default());
+        self.loads.resize(n, Vec::new());
+        let axes = sim.machine.axes().len();
+        let (mut tool, mut rate, mut load) = (vec![0.0; axes], vec![0.0; axes], vec![0.0; n]);
+        sim.machine.scale_state(&sim.state, &mut tool, &mut rate);
+        sim.machine.inverse(&tool, &mut load);
+        self.loads.iter_mut().zip(load).for_each(|(column, at)| column.push(at));
         self.time.push(sim.time());
         for (k, motor) in self.motors.iter_mut().enumerate() {
             let drive = &sim.control.drives[k];
@@ -542,6 +551,55 @@ pub fn differences(measured: &Trace, simulated: &Trace) -> Vec<[f64; 4]> {
         .collect()
 }
 
+/// The differences at the measured timestamps the replay covers, a channel each: every motor's torque, and where both
+/// traces have a load position, how far it stands ahead of its motor, without its mean (`load_offsets`).
+pub(crate) fn residuals(measured: &Trace, simulated: &Trace) -> Vec<Vec<f64>> {
+    let apart = |a: &[f64], b: &[f64]| -> Vec<f64> {
+        time_matches(measured.time.iter().copied(), simulated.time.iter().copied())
+            .map(|m| sample(a, m.row) - m.value(|i| sample(b, i)))
+            .collect()
+    };
+    let motors = || measured.motors.iter().zip(&simulated.motors);
+    let mut out: Vec<Vec<f64>> = motors().map(|(m, s)| apart(&m.torque, &s.torque)).collect();
+    for (k, (m, s)) in motors().enumerate() {
+        let ahead = |t: &Trace, motor: &[f64]| -> Option<Vec<f64>> {
+            let load = t.loads.get(k).filter(|load| load.len() == motor.len())?;
+            Some(load.iter().zip(motor).map(|(l, m)| l - m).collect())
+        };
+        if let (Some(a), Some(b)) = (ahead(measured, &m.angle), ahead(simulated, &s.angle)) {
+            let mut r = apart(&a, &b);
+            let mean = r.iter().sum::<f64>() / r.len() as f64;
+            r.iter_mut().for_each(|v| *v -= mean);
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// Per motor with a load position in both traces, the load ahead of its motor (load less motor angle, rad: the play, the
+/// twist and the transmission error between them), measured against simulated at the measured timestamps: the RMS and the
+/// worst difference and the measured offset's span. The mean of each offset is taken off first: where the two scales
+/// have their zero is a matter of homing. None for a motor without.
+pub fn load_offsets(measured: &Trace, simulated: &Trace) -> Vec<Option<[f64; 3]>> {
+    let offset = |t: &Trace, k: usize| -> Option<Vec<f64>> {
+        let (load, motor) = (t.loads.get(k)?, &t.motors[k].angle);
+        (load.len() == motor.len()).then(|| load.iter().zip(motor).map(|(l, m)| l - m).collect())
+    };
+    (0..measured.motors.len().min(simulated.motors.len()))
+        .map(|k| {
+            let (m, s) = (offset(measured, k)?, offset(simulated, k)?);
+            let pairs: Vec<[f64; 2]> = time_matches(measured.time.iter().copied(), simulated.time.iter().copied())
+                .map(|at| [m[at.row], at.value(|i| s[i])])
+                .collect();
+            let mean = |c: usize| pairs.iter().map(|p| p[c]).sum::<f64>() / pairs.len() as f64;
+            let (a, b) = (mean(0), mean(1));
+            let (rms, worst) = residual_stats(pairs.iter().map(|p| (p[0] - a) - (p[1] - b)));
+            let (low, high) = pairs.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[0]), h.max(p[0])));
+            Some([rms, worst, high - low])
+        })
+        .collect()
+}
+
 /// Measured and simulated torque, speed and following error side by side over the common time range.
 pub fn overlay_csv(ids: &[&str], measured: &Trace, simulated: &Trace) -> String {
     let names = ["torque", "speed", "following_error"];
@@ -601,6 +659,22 @@ mod tests {
         }
     }
 
+    /// By hand: measured offsets 1, 3, 1, 3 (mean 2) against 5, 5, 5, 9 (mean 6) leave 0, 2, 0, -2 of difference:
+    /// (-1 + 1), (1 + 1), (-1 + 1), (1 - 3): RMS sqrt(8 / 4), worst 2, span 2. A trace without a load has none.
+    #[test]
+    fn the_load_offset_is_compared_without_its_mean() {
+        let trace = |loads: Vec<Vec<f64>>| Trace {
+            time: vec![0., 1., 2., 3.],
+            motors: vec![MotorTrace { angle: vec![10.; 4], ..MotorTrace::default() }],
+            loads,
+            ..Trace::default()
+        };
+        let (m, s) = (trace(vec![vec![11., 13., 11., 13.]]), trace(vec![vec![15., 15., 15., 19.]]));
+        let [rms, worst, span] = load_offsets(&m, &s)[0].unwrap();
+        assert!((rms - 2_f64.sqrt()).abs() < 1e-12 && worst == 2.0 && span == 2.0, "{rms} {worst} {span}");
+        assert_eq!(load_offsets(&trace(vec![]), &s), [None]);
+    }
+
     #[test]
     fn shifted_trace_and_export_share_only_the_two_interpolated_samples() {
         let trace = |time: Vec<f64>, values: Vec<f64>| Trace {
@@ -611,7 +685,7 @@ mod tests {
                 speed: values.clone(),
                 torque: values,
             }],
-            tool_rates: vec![],
+            ..Trace::default()
         };
         let a = trace(vec![0., 1., 2., 3.], vec![99., 5., 4., 99.]);
         let b = trace(vec![0.5, 2.5], vec![1., 5.]);

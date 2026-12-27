@@ -2149,7 +2149,7 @@ impl Machine for TGantry {
             [(a, self.r_mat * (m[0] - m[1])), (b, self.r_mat * (m[1] - m[2]))].into_iter().enumerate()
         {
             let gear = -belt_torque - r * self.mesh.force(r * theta);
-            let phi = ratio * (theta + self.gears[k].static_twist(gear));
+            let phi = ratio * (theta + self.gears[k].static_twist_at(theta, gear));
             state[A + k] = theta;
             state[PA + k] = phi;
             torque[k] = self.ripple.invert(gear / ratio, phi);

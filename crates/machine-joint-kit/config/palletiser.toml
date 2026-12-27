@@ -89,6 +89,9 @@ tool_axes = ["x", "y", "z", "rz"]
 # joints nearest home_joints, "joint_limits" nearest the middles of their ranges (each offset as a share of its
 # range), off their stops.
 redundancy = "home"
+# What the tool's turns rx, ry, rz are counted from, in tool space: "zero" the flange's orientation at zero joints, "home"
+# its orientation at home_joints (an arm whose work is half a turn from its zero, where the rotation vector jumps).
+orientation_from = "zero"
 # Read but not used: no SCARA.
 elbow = "right"
 
@@ -165,6 +168,11 @@ inertia_at_input_kgm2 = 0.00125 # [catalogue] CSG-50-160
 # The torque at which `efficiency` holds: the gear's rated torque, as Harmonic Drive gives its efficiency.
 efficiency_torque_nm = 688.0 # [catalogue] CSG-50-160
 hysteresis_rad = 0.00029 # [catalogue] CSG-50-160
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_lost_motion: no backlash and no band (the flexspline's teeth are in mesh preloaded);
 # [catalogue] the hysteresis loss of size 50, ratio 80 and up: 2.9e-4 rad (1 arcmin).
 lost_motion_band_rad = 0.0 # [catalogue] none: the teeth are in mesh preloaded

@@ -52,13 +52,15 @@ mod scene;
 mod tests;
 use failures::Failures;
 
-const BUILTIN: [(&str, &str); 6] = [
+const BUILTIN: [(&str, &str); 8] = [
     ("builtin:six-axis", include_str!("../urdf/six-axis.urdf")),
     ("builtin:scara", include_str!("../urdf/scara.urdf")),
     ("builtin:five-axis", include_str!("../urdf/five-axis.urdf")),
     ("builtin:seven-axis", include_str!("../urdf/seven-axis.urdf")),
     ("builtin:palletiser", include_str!("../urdf/palletiser.urdf")),
     ("builtin:arm-on-track", include_str!("../urdf/arm-on-track.urdf")),
+    ("builtin:franka-fr3", include_str!("../urdf/franka-fr3.urdf")),
+    ("builtin:kuka-iiwa14", include_str!("../urdf/kuka-iiwa14.urdf")),
 ];
 
 const AXIS_IDS: [&str; 8] = ["j1", "j2", "j3", "j4", "j5", "j6", "j7", "j8"];
@@ -1173,6 +1175,12 @@ pub fn assemble(cfg: &Config, mut chain: Chain, ratios: Vec<f64>, first: usize) 
                 let full = arm.full(&home);
                 let length = turn_length(arm.chain.tip(&full).1, arm.chain.frames(&full)[1.min(u - 1)].1);
                 let mut pose = Pose::new(&fk, home, picked.clone(), length, max_condition).ok_or_else(refuse)?;
+                // Absent in a config written before 27 December 2026.
+                match cfg.get("kinematics.orientation_from").map(|v| v.as_str()) {
+                    Ok(Some("home")) => pose = pose.turned_from_home(&fk),
+                    Ok(Some("zero")) | Err(_) => {}
+                    Ok(_) => return Err(ConfigError::Invalid("kinematics.orientation_from".into())),
+                }
                 match cfg.get("kinematics.redundancy")?.as_str() {
                     Some("home") => {}
                     Some("joint_limits") => {

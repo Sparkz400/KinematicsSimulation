@@ -102,7 +102,8 @@ aus `[slide]` (`RotaryJoint::linear_from_config`).
 Mit `effects.slide_presliding` (in `common.toml` des Gelenkbaukastens, im Auslieferungszustand aus; eine Konfiguration ohne
 den Schlüssel hat ihn aus) ist die Reibung der Führungen, mit dem Reibmoment der Vorspannung einer Spindelmutter und der
 Reibung aus der Anziehungskraft eines Linearmotors, ein Zustand des Vorgleitens (Modellreferenz, „Schlitten: Vorgleiten“) an
-Stelle der geglätteten Coulomb-Stufe. Seine Schlüssel in `[slide]`, in jeder Schlittenkonfiguration des Baukastens
+Stelle der geglätteten Coulomb-Stufe. Unabhängig davon lässt `effects.film_friction` (ebenfalls aus) ihre viskose Reibung
+mit der Geschwindigkeit hoch 2/3 wachsen, bezogen auf `slide.friction_film_speed_m_s` („Schlitten: Reibung des Schmierfilms“). Seine Schlüssel in `[slide]`, in jeder Schlittenkonfiguration des Baukastens
 (Spindel, Zahnstange, Linearmotor, die Pinole des SCARA):
 
 | Schlüssel | Einheit | Was | Mitgeliefert |
@@ -187,7 +188,7 @@ Schwerpunkt `arm.payload_inertia_kgm2` (xx, yy, zz, xy, xz, yz im Spitzenrahmen)
 Körper eingerechnet (`Inertial::merged`).
 
 Konfiguration `[arm]`: `urdf_file` ist ein Pfad oder `builtin:six-axis`, `builtin:scara`, `builtin:five-axis`,
-`builtin:seven-axis`, `builtin:palletiser` oder `builtin:arm-on-track` für die Beispiele in `crates/machine-joint-kit/urdf/`. `gear_ratios` hat
+`builtin:seven-axis`, `builtin:palletiser`, `builtin:arm-on-track`, `builtin:franka-fr3` oder `builtin:kuka-iiwa14` für die Dateien in `crates/machine-joint-kit/urdf/`. `gear_ratios` hat
 einen Eintrag je Motor; die Grenzen jedes Motorgelenks stehen in `[axis.j1]`, `[axis.j2]`, ... (`max_velocity_rad_s`,
 für ein Schiebegelenk `max_velocity_m_s`, und so weiter). Die Grenzen der URDF sind die Anschläge der Gelenke; ein
 Gelenk vom Typ continuous nimmt `min_angle_deg` und `max_angle_deg` aus `[joint]`. Ein Schiebegelenk läuft auf der
@@ -313,6 +314,9 @@ Speicher.
   [Ein Roboter auf einer Schiene](#ein-roboter-auf-einer-schiene)). Die Orientierung ist der
   Drehvektor (Achse mal Winkel, im Basissystem) der Drehung gegen die Orientierung des Flanschs bei Gelenken null: Eine
   URDF, deren Flansch bei null nach unten zeigt, steht dort bei 0, nicht eine halbe Drehung gegen das Basissystem. Mit
+  `kinematics.orientation_from = "home"` (`"zero"` in den Beispielen) ist es stattdessen die Drehung gegen die
+  Orientierung bei `home_joints`, für einen Arm, dessen Flansch bei null nach oben und über seiner Arbeit nach unten
+  zeigt, eine halbe Drehung weiter. Mit
   zwei der drei Drehungen (rx, ry des Fünfachsarms) sagen sie, wohin das Werkzeug zeigt: die kürzeste Drehung von der
   Richtung des Flanschs entlang der fehlenden Achse bei Gelenken null zu der, in die es jetzt zeigt, ihr fehlender Teil
   0, wie auch immer die Gelenke das Werkzeug um diese Richtung drehen; die Winkelprüfungen des Flanschs beurteilen nur
@@ -344,6 +348,29 @@ Fünfachsbeispiel (`urdf/five-axis.urdf`: der Sechsachsroboter ohne die Drehung 
 Achsen x, y, z, rx, ry, wohin das Werkzeug zeigt) und das Siebenachsbeispiel (`urdf/seven-axis.urdf`: ein Drehgelenk im
 Oberarm; Achsen x, y, z, rx, ry, rz), jedes mit einem Zyklus aus Geraden, für `--config` mit der Maschine `urdf-arm`.
 Ihre Proportionen sind allgemein, jeder Wert eine Schätzung.
+
+### Zwei echte Siebenachsarme
+
+`config/franka-fr3.toml` (Franka Research 3, 3 kg) und `config/kuka-iiwa14.toml` (KUKA LBR iiwa 14 R820, 14 kg) sind die
+Maschine `urdf-arm` mit den veröffentlichten Werten zweier Roboter, im Werkzeugraum, jeder mit einem Pick-and-place seiner
+Nennlast. Dieses Projekt ist mit keinem der Hersteller verbunden. Worauf jeder Wert beruht:
+
+| | FR3 | iiwa 14 |
+| --- | --- | --- |
+| Längen, Massen, Trägheiten, Grenzen | Frankas eigenes `franka_description` | `iiwa_description` von Drake (die Massen stammen aus der Community), KUKAs Datenblatt |
+| Rotorträgheit, Übersetzung | dasselbe: 0,42 und 0,32 kg cm², 120 und 80 | TU Wien 2024 (P. Ban): 4,23 bis 0,19 kg cm², 160 und 100 |
+| Gelenksteifigkeit | Schätzung, 14700 und 8400 N m/rad, Grenzen 7000 bis 31000 | mit dem Lasertracker gemessen (Ban): 44596 bis 17682 N m/rad |
+| Reibung hinter dem Momentensensor | identifiziert (MuJoCo Menagerie) | identifiziert (Ban) |
+| Reibung davor (Motor, Getriebe) | die von KUKAs LWR4+ (Jubien, Gautier, Janot, IFAC 2014), hier eine Schätzung | dasselbe: sein Vorgänger, hier eine Schätzung |
+| Übertragungsfehler | der des iiwa, hier eine Schätzung | am Grundgelenk gemessen (Chawda, Niemeyer, Disney Research 2017): 0,1 mrad, zwei Wellen je Motorumdrehung |
+| Motoren, Grenzwerte der Getriebe | Schätzung: TQ RoboDrive ILM und Harmonic Drive CSG für Moment und Drehzahl des Gelenks | die Typen, die Drakes Autoren annehmen, mit den Daten von TQ und Harmonic Drive |
+
+Die Momentensensoren beider Roboter sitzen hinter dem Getriebe. Was aus ihnen identifiziert wird, ist deshalb nur die
+Reibung des Gelenks, etwa 0,1 bis 1,1 N m; Motor und Getriebe davor verlieren das Zehnfache (LWR4+: 5 bis 12 N m und 1,6
+bis 15 N m s/rad am Gelenk). Ein Modell, das den identifizierten Wert für die ganze Reibung nimmt, findet Motoren, die
+fast frei laufen. Nicht im Modell: die Regler der Hersteller, die die Verdrehung der Getriebe über diese Sensoren
+zurücknehmen (der Flansch ruht hier unter seiner Last einige Millimeter tiefer, als die Geber sagen), und ihre Kollisions-
+und Geschwindigkeitsüberwachung.
 
 ## Teleskopwelle mit zwei Kardangelenken (delta-d4)
 

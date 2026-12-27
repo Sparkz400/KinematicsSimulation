@@ -125,6 +125,7 @@ impl Converter {
         g.knees = g.knees.map(|t| t / l);
         g.hysteresis *= g.stiffness * l / k1;
         g.band *= l;
+        g.error = g.error.behind(l);
         g.band_compliance = g.band_compliance * l * l + 1.0 / converter;
         // Two damped springs in series, the node between them massless: the gear's K_g = K1 / l^2 with its damper c_g
         // across it alone, and the converter's K_c with c_c = 2 zeta sqrt(K_c m) across it alone, zeta its

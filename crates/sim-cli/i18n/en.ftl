@@ -267,6 +267,11 @@ cli-help-linearise-5 = --out FILE  Where to write; .m for MATLAB, .py for Python
 cli-help-faults-1 = sim-cli faults MACHINE [OPTIONS]
 cli-help-faults-2 = Lists every part and kind of fault the machine takes (--fault PART:KIND[:SEVERITY[:START_S]]), tab-separated: `ok` where the config takes it, else why not (an effect to switch on, config values it lacks).
 cli-help-faults-3 = --campaign  Simulates full-severity single faults from startup and compares brakes, sensors and communications with the reference. --category N sets the stop category and --points N adds trigger times. observed records a measurement without approval.
+cli-help-faults-4 = --dataset DIR  Writes labelled recordings to train and test a fault detection on: machines drawn from the config's bounds run their cycle healthy and with each fault of --fault (without one, every fault the config takes). They hold what the drives read, not the true values. DIR/runs.csv names each recording's fault, severity and machine.
+cli-help-faults-5 = --samples N  The machines drawn (10), from --seed N (1).
+cli-help-faults-6 = --severities S1,S2,...  Runs each fault at these shares of its severity (1).
+cli-help-faults-7 = --onset  Each fault begins somewhere within its recording instead of being there from the start.
+cli-help-faults-8 = --time S  The length of each recording (two passes of the cycle); --sample-s S the distance of its samples (0.001).
 cli-help-diagnose-1 = sim-cli diagnose MACHINE --fault PART:KIND[:SEVERITY[:START_S]] [OPTIONS]
 cli-help-diagnose-2 = Runs two passes of the cycle with the faults and without them and compares the motors' torque, current, speed and following error and the axes' positions: the signal that differs most, where in it to look (an order per motor revolution with its frequency, or a stretch of the travel, or that it is not clear) and the figures that rests on.
 cli-help-diagnose-3 = --report FILE  Also as a report (.pdf or .html).
@@ -568,6 +573,11 @@ cli-help-measure-6 = --write FILE  The config with the matched values.
 cli-help-measure-7 = --report FILE  The report "how exact the model is" (.pdf or .html).
 cli-help-measure-8 = Exit code 1 where the match makes a check worse or the torque reserve does not cover the error.
 cli-measure-planned = The runs and the instructions are in { $arg }.
+cli-dataset-draw = Machines recorded: { $arg }
+cli-dataset-runs = Recordings: { $arg }
+cli-dataset-left-out = Kinds of fault this config does not take (the reasons are in dataset.toml): { $arg }
+cli-dataset-refused = Recordings a drawn machine refused (the reasons are in runs.csv): { $arg }
+cli-dataset-unseen = Recordings whose fault no reading shows (difference below 0.001 in runs.csv); no detection can learn them: { $arg }
 cli-help-brief-upgrade = Writes a file of an earlier version as this one has it.
 cli-help-upgrade-1 = sim-cli upgrade FILE [--out OTHER]
 cli-help-upgrade-2 = A machine's config, a machine file, a task, a project, a line or the app's settings; comments stay, what changed is listed.
@@ -599,10 +609,32 @@ cli-help-uncertainty-2 = --sigma KEY=SD  Standard deviation of a continuous inpu
 cli-help-uncertainty-3 = --correlation KEY1,KEY2=R  -1 ≤ R ≤ 1
 cli-help-uncertainty-4 = Local linear approximation. Unspecified correlations are zero. slope_change and curvature show changes in slope and midpoint. This calculation cannot establish compliance.
 cli-uncertainty-note = Local linear approximation. Unspecified correlations are zero. slope_change and curvature show changes in slope and midpoint. This calculation cannot establish compliance.
+cli-help-brief-posterior = Gives the probabilities of uncertain values from a recording, and of the verdicts with them.
+cli-help-posterior-1 = sim-cli posterior MACHINE --trace FILE [--map FILE] --parameter KEY[=LOW:HIGH] [OPTIONS]
+cli-help-posterior-2 = --parameter KEY[=LOW:HIGH]  A value to find. Repeat for each. Without a range the one in [bounds] holds; every value in it is equally likely before the recording.
+cli-help-posterior-3 = --walkers N, --steps N  Combinations carried along (4 per value, at least 16) and moves of each (200): together the number of replays.
+cli-help-posterior-4 = --predict N  Also runs the machine's cycle with N of the combinations kept: per verdict its margin and the share that holds the limit.
+cli-help-posterior-5 = --draws FILE  Writes every combination kept.
+cli-help-posterior-6 = --seed N  Another draw of the starting combinations and moves, 1 by default.
+cli-help-posterior-7 = learned is 0 where the recording says nothing about a value. The probabilities hold for the machine as the config models it.
+cli-posterior-no-range = No range for { $arg }: give one in [bounds] or as KEY=LOW:HIGH.
+cli-posterior-channel = Rows of channel { $arg } independent ones
+cli-posterior-together = The recording tells these two mostly together, correlation of { $arg }
+cli-posterior-draws = Independent draws, and moves taken: { $arg }
+cli-posterior-few = Too few independent draws for the ends of the ranges: raise --steps.
 cli-help-brief-component = Computes component results from cycle values and specified material data.
 cli-help-component-1 = sim-cli component MACHINE --study FILE [OPTIONS]
 cli-help-component-2 = --study FILE  TOML with one or more [[case]] tables. Each requires id, model, source and all model inputs.
 cli-help-component-3 = These calculations do not alter the cycle. Peaks may occur at different times. The output cannot establish compliance.
+cli-help-brief-milling = Milling: the cut's force, torque and power, and the depth from which it chatters.
+cli-help-milling-1 = sim-cli milling [MACHINE] --study FILE [--along AXIS] [--across AXIS] [--chart FILE] [OPTIONS]
+cli-help-milling-2 = --study FILE  TOML with the tool, the cut, the material's force coefficients and the tool tip's response (examples/milling/slot-7075.toml).
+cli-help-milling-3 = --along AXIS, --across AXIS  The machine's axis along the feed and the one across it. How the machine gives way there, its control loops closed, is added to the tool tip's response.
+cli-help-milling-4 = --chart FILE  Writes the depth from which the cut chatters for each speed of the study's [chart].
+cli-help-milling-5 = limit_in_time is the limit worked out in time, tooth by tooth. For a narrow cut it alone holds. It needs a response of modes alone.
+cli-milling-chatter = The cut chatters at { $arg }.
+cli-milling-narrow = Few teeth cut at once, and the averaged limit does not see every chatter then. Give the tip's response as modes and leave the machine out for limit_in_time.
+cli-error-milling = Check this entry of the milling study: { $arg }
 cli-error-component = Check the component input and its unit. { $arg }
 cli-help-brief-inventory = Lists each numerical input with its source and stated interval.
 cli-help-inventory-1 = sim-cli inventory MACHINE [--missing] [OPTIONS]

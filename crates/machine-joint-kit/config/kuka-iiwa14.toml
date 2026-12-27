@@ -1,0 +1,1118 @@
+# The KUKA LBR iiwa 14 R820 (seven joints, 14 kg payload) in tool space, for the urdf-arm machine. This project is not
+# affiliated with KUKA; the names say whose robot the published figures are of.
+# Run it with: sim-cli run urdf-arm --config crates/machine-joint-kit/config/kuka-iiwa14.toml --cycle
+#
+# Where the figures come from ([source] below; what no one publishes is an [estimate] with [bounds]):
+#   links       urdf/kuka-iiwa14.urdf (Drake's iiwa_description; the masses are the community's, not KUKA's)
+#   limits      KUKA's data sheet: joint torques, speeds and ranges; accelerations: Drake's README (averages of KUKA's)
+#   rotors, i   P. Ban, "Verbesserung der Absolut- und Regelgenauigkeit des KUKA LBR iiwa 14 R820", TU Wien 2024, Table A.4:
+#               the inertia at each motor (4.23, 1.91, 1.47 and 0.19 kg cm^2) and the ratios 160, joint 5 100. Checked by
+#               V. Chawda, G. Niemeyer (Disney Research, 2017): the base joint's error repeats every 0.01963 rad,
+#               2 pi / (2 x 160), two waves per turn of the wave generator.
+#   stiffness   Ban, Table 4.3, identified with a laser tracker (his nominal ones: 60000, 40000, 20000 N m/rad). Chawda and
+#               Niemeyer have 18500 N m/rad for the base joint, from its frequency response: hence the wide bounds.
+#   friction    after the torque sensor (bearings, seals of the joint, [joint]): Ban, Table 4.4. Before it (motor and gear):
+#               not published for the iiwa; the values of its predecessor LWR4+, measured by A. Jubien, M. Gautier, A.
+#               Janot (IFAC 2014, Table II, model C) at the joint, taken through the ratio here.
+#   motors      Drake's authors take TQ RoboDrive ILM motors and Harmonic Drive CSG gears for this arm, from its DLR
+#               relative: an assumption, not KUKA's word. Their data: TQ's data sheet, Harmonic Drive's catalogue.
+
+# What every machine of this crate shares (config/common.toml); the machine's own part follows [profile] below.
+format_version = 1
+# Obstacles the machine must not touch, as for every machine (see docs/config-reference.md): a list of
+# { name, centre_m, size_m } boxes, or [[obstacles]] tables. None by default.
+obstacles = []
+
+# Parts by name from the catalogue in catalog/, as for every machine (see docs/config-reference.md). "" names none:
+# the numbers in this file are used as written.
+[parts]
+motor = ""
+motor_supply = "400v"
+gearbox = ""
+drive = ""
+belt = ""
+axis = ""
+
+# One switch per effect.
+# Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
+# "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
+motor_brake = true
+motor_encoder = ""
+[effects]
+gravity = true
+payload = true
+# The arms' payload swings on a pivot at the flange (arm.payload_swing_*): two joints no motor drives. Off here; read
+# by the arms only.
+payload_swing = false
+# Gearbox, coupling, screw or rack twist and stretch under load: motor and load are two bodies per joint. Off, the
+# machine is the rigid reference model, in which the motor turns with the joint times the ratio.
+joint_elasticity = true
+# Friction in the joint: bearings, guides, the screw nut's preload.
+joint_friction = true
+motor_friction = true
+gearbox_backlash = true
+gearbox_efficiency = true
+# The ball screw's efficiency from its lead angle and its balls' friction (screw.friction_coefficient, THK's
+# formula) in place of screw.efficiency, a catalogue's figure that holds the nut's preload drag, which drags apart.
+# Off in the shipped configs: their sizing was done with screw.efficiency.
+screw_lead_efficiency = false
+# The screw's axial stiffness follows its nut: the shaft between the fixed bearing and the nut, E A / a (held at both
+# ends a (L - a) / (E A L)), with the nut a from the bearing at its travel (screw.fixed_bearing_at_m), in place of the
+# far end's for the whole stroke.
+screw_stiffness_with_position = true
+# The efficiency's loss as a friction in the gearbox's mesh: in proportion to the torque it passes, against the
+# motion at any speed, and sticking at rest inside its band (a gear holding a load stands for anything between the
+# torque that lowers it and the one that lifts it). Off: the loss fades in below 0.5 W, a gear at rest has none.
+gearbox_mesh_friction = true
+torque_ripple = true
+hard_stops = true
+holding_brake = true
+# The holding brakes engage brake.engage_delay_s after they are asked to hold (the torque off) and release
+# brake.release_delay_s after they are asked to let go; a hanging axis sags while its brake engages. Off by default, so
+# that earlier results stay as they were.
+brake_delay = false
+velocity_feedforward = true
+torque_feedforward = true
+encoder_resolution = true
+velocity_filter = true
+torque_filter = true
+notch_filter = false
+torque_limit = true
+# The drive gives no more than its maximum output current, ratings.drive_max_current_a: the torque setpoint is held to
+# the torque of that current where it is below the motor's limit. Without the rating nothing is held.
+drive_current_limit = true
+# Off here (14 November 2026): the drive's overload over time by its thermal image (ratings.drive_base_load_current_a,
+# drive_overload_time_constant_s, drive_max_current_time_s) and the motor's three thermal nodes
+# (motor.winding_resistance_share, winding_time_constant_s). On: field weakening of the d-q motor model
+# (motor.pole_pairs, d_inductance_h).
+field_weakening = true
+drive_overload = false
+motor_thermal_nodes = false
+corner_blending = false
+input_shaping = false
+back_emf = true
+voltage_limit = true
+winding_heating = true
+part_heating = false
+thermal_feedback = false
+# The cycle analysis measures its pass with the windings (winding_heating) and, with thermal_feedback, the parts at the
+# rises they settle at on the cycle, iterated from cold to a fixed point, not from cold. Nothing to do where nothing
+# warms back on the run.
+thermal_warm_start = true
+torque_saturation = true
+drive_delay = true
+dc_link = true
+# On: one supply for all seven drives, as in the robot's controller.
+shared_dc_link = true
+regenerative_supply = false
+fieldbus_delay = false
+fieldbus_jitter = false
+sensor_noise = false
+shaper_follows_pose = false
+# Obstacles are rigid: touching one stops the machine and takes the drives off. Without obstacles it changes nothing.
+crash = false
+
+# With effects.part_heating: each gearbox (with the screw or rack behind it) warms with its loss. [estimate] as for the
+# delta picker's planetary gearboxes.
+# The frame or stand under the machine gives way on springs ([base]): it sways under the motors' reactions and the
+# moving masses and takes the tool with it. Off in the shipped configs: the stiffnesses are [estimate]s.
+base_compliance = false
+# With base_compliance, two-way: the machine feels its base's sway (its motors see it and hold against it) and
+# the base's energy is in the budget. Off: one-way, the base sways under the machine.
+base_reaction = false
+braking_resistor_heating = true
+# The drive runs the position setpoint on between profile cycles from the last setpoints (pos + v t + a t^2 / 2),
+# as its speed feedforward runs on: a SINAMICS drive's fine interpolation, which a position loop at the speed loop's
+# cycle (DSC) needs once the profile cycle is longer than the position cycle. Changes nothing while they are equal.
+fine_interpolation = true
+# Friction feedforward (S120 p3820-p3839): with drive.friction_feedforward_model = "machine" the friction of the
+# machine's own model along the plan, else the characteristic drive.friction_feedforward_*. On: it cuts the
+# following error and holds the friction at the stop (docs/validation.md).
+friction_feedforward = true
+# Off here: the measured friction before the torque sensor (motor.friction_*) holds the gear's drag too.
+# The gearbox's no-load running torque at its input, over speed and its lubricant's temperature (gearbox.no_load_*):
+# gearbox.efficiency then holds at gearbox.efficiency_torque_nm and falls at part load.
+gearbox_drag = false
+# The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
+# hysteresis_rad).
+gearbox_lost_motion = true
+# A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*), as Harmonic Drive
+# gives it (Table 043-1, catalog/harmonicdrive/gearbox_csf.csv). On since 14 December 2026: with K1 alone a gear twisted
+# under its whole load at K1, though the size 32's K3 is 1.8 times its K1, and the arm on its track failed settling within
+# its bounds (config/arm-on-track.toml, [ratings]). A gear without a curve (a planetary gearbox, a screw's coupling, a
+# gear whose stiffness is an estimate of one figure) has K2 = K3 = K1 and changes nothing with it.
+gearbox_stiffness_curve = true
+# Motor electrical and thermal model (14 November 2026). On here: field weakening above (the d-q voltage limit), the
+# stator's iron loss heating the motor (motor.stall_current_a) and the braking resistor's temperature
+# (ratings.braking_resistor_time_constant_s, braking_resistor_rated_rise_k; with dc_link only). Off: the magnets' flux
+# over temperature (motor.magnet_temperature_coefficient_1_k).
+iron_loss = true
+# The URDF arms' links bend, each in its first Euler-Bernoulli mode in the plane its joint turns it in ([link_bending]):
+# the tool rings with them. Not on the slides and the table, which have no links. Off in the shipped configs: the
+# sections are [estimate]s.
+link_bending = false
+# The links' bending acts back on the joints (with link_bending): joints, gearboxes and links one coupled system, the
+# bending's energy in the machine's. Off in the shipped configs.
+link_bending_reaction = false
+# A parallelogram rod's axial stiffness in series with the gearbox of the joint it carries. Off as shipped.
+bar_elasticity = false
+# The forearm a parallelogram's rod turns rocks on the rod's spring as a joint of its own. Off as shipped.
+bar_rocking = false
+# The position loop closes on a load-side scale (S120 direct measuring system, drive.load_encoder_step) instead of
+# the motor encoder, which stays for the speed loop.
+load_encoder = false
+magnet_temperature = false
+# The motor shaft's seals and bearings break away above their sliding level along a Stribeck curve
+# (motor.friction_breakaway_nm, friction_stribeck_rad_s).
+motor_stiction = true
+# A slide's guides hold a load at rest within their breakaway force without creeping and turn over a presliding travel
+# at a reversal: a presliding friction state (slide.presliding_stiffness_n_m, friction_breakaway_n, friction_stribeck_m_s)
+# in place of the smoothed Coulomb step. Read by the slides only (screw, rack, linear motor, the SCARA's screw).
+slide_presliding = false
+# The drives watch their following error, their standstill and their torque limit ([drive] fault_reaction and the
+# keys after it); one that trips stops all, each by its fault reaction. Off by default, so that earlier results
+# stay as they were.
+drive_monitoring = false
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns (gearbox.transmission_error_*).
+transmission_error = false
+[thermal] # [estimate] see above
+gearbox_resistance_k_w = 1.5
+gearbox_time_constant_s = 1200.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
+
+# With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines; the belt's
+# coefficient is read but not used, as these machines have no belt.
+[thermal_feedback]
+ambient_c = 20.0
+reference_c = 20.0 # [chosen]
+viscosity_slope_k = 4000.0
+gearbox_viscous_loss_share = 0.5
+belt_stiffness_coefficient_1_k = 3.0e-4
+# With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
+# friction_breakaway_nm) follows the gearbox's lubricant, (nu / nu_ref) to this power: a lip seal on its oil film.
+seal_viscosity_exponent = 0.33
+
+[profile] # [chosen] how the path is planned
+cycle_s = 1.0e-3
+fieldbus_delay_cycles = 1
+fieldbus_jitter_cycles = 1
+setpoint_interval_s = 10.0e-3
+blend_time_s = 0.05
+shaper_frequency_hz = 25.0
+shaper_damping = 0.03
+shaper2_frequency_hz = 0.0
+shaper2_damping = 0.03
+torque_reserve = 0.8
+# Read but not used: no belt.
+tension_reserve = 0.8
+tension_margin_n = 0.0
+# The share of every limit the time-optimal plan may use, on top of the reserves above (1: all; 0.9 plans at 90 %).
+time_optimal_margin = 1.0
+# true: a time-optimal cycle or path keeps the limits judged over the whole cycle too (winding temperature, S1, RMS
+# current, gearbox torque and life, mean braking power), slower where it has to be; false: only those at each point.
+time_optimal_cycle_limits = true
+path_tolerance_m = 0.0
+min_clearance_m = 0.0
+
+# How far a planned path may leave a corner between two lines to round it instead of stopping there (as a CNC's
+# G642 or a robot's zone): the corner curve starts and ends 16/3 of it from a right-angled corner. 0: stop.
+corner_tolerance_m = 0.0 # [chosen]
+# How the cycle's segments are timed: "axis_limits" (the S-curves within the axis limits above) or "time_optimal"
+# (each segment as fast as the motors, the gearbox and belt ratings and the jerk limits allow, rest to rest).
+cycle_timing = "axis_limits"
+deceleration_ratio = 1.0
+# The shape of moves (see docs/config-reference.md): "s-curve" (seven segments), "sin2" (Bestehorn), "poly345" or
+# "poly4567" (VDI 2143); a [[cycle.segment]] may name its own with shape = "...". Braking within deceleration_ratio of
+# the acceleration limits (1: as fast as speeding up). vertical_axis: the axis that lifts against gravity ("z", "-z"
+# where up is its minus direction, "" for none), which has up_acceleration_ratio of its acceleration limit upwards.
+shape = "s-curve"
+shaper_axes = []
+shaper_ei_tolerance = 0.05
+shaper_modes = []
+# With effects.input_shaping: the shaper ("zv", "zvd", "zvdd", "ei", "ei2" the two-hump EI), the vibration the EI
+# shapers allow, the axes the first and the second shaper act on ([] for all), and further modes, each convolved:
+# { frequency_hz = 40.0, damping = 0.02, type = "ei", axes = ["z"] } (type and axes may be left out).
+shaper_type = "zvd"
+# The curve a trajectory runs through its poses: "c2" (a cubic spline, the acceleration continuous) or "hermite" (the
+# slopes of the neighbours, as before 14 November 2026).
+trajectory_spline = "c2"
+up_acceleration_ratio = 1.0
+vertical_axis = ""
+
+[sim] # [chosen] the time step
+dt_s = 62.5e-6
+# Two sub-steps of the integrator, not the belt machines' four: the stiffest mode, the wrist on its gear, is near
+# 530 Hz, which RK4 resolves at 31 us. Measured on the default cycle: no verdict differs from 8 sub-steps by more than
+# 0.05 % (motor peak), at half the computing time.
+substeps = 2
+step_tolerance = 3.0e-3
+
+[arm] # [chosen]
+# A path to a URDF file (no xacro), or one of the crate's own.
+urdf_file = "builtin:kuka-iiwa14"
+gear_ratios = [160.0, 160.0, 160.0, 160.0, 100.0, 160.0, 160.0]
+payload_kg = 14.0 # [source] the robot's rated payload
+# From the URDF's flange frame.
+payload_offset_m = [0.0, 0.0, 0.06] # [chosen]
+# About its centre in the flange frame: xx, yy, zz, xy, xz, yz. [chosen] a cube of 0.15 m: m a^2 / 6.
+payload_inertia_kgm2 = [0.0525, 0.0525, 0.0525, 0.0, 0.0, 0.0] # [derived] the solid's formula, above
+# The URDF's joints as sums of the motors' joints, one row per URDF joint (a parallelogram: see config/palletiser.toml);
+# [] for one motor per joint.
+joint_coupling = []
+# The parallelogram's bars (or any rigid piece the URDF leaves out) as bodies of their own: bar i pinned on the link of
+# the URDF joint bars_on[i] (1-based) at bars_pin_m[3i..3i+3] of its frame (empty: its origin), staying parallel to the
+# link of bars_turns_with[i] and so turning with it (empty: with the link it is pinned on, a rigid piece of that link),
+# mass bars_mass_kg[i], its centre bars_com_m[3i..3i+3] from the pin and its inertia about its centre
+# bars_inertia_kgm2[6i..6i+6] (xx, yy, zz, xy, xz, yz; the array may stay empty: 0), both in the frame of the link it
+# turns with. Empty: no bars (the URDF's links as they are).
+bars_on = []
+bars_turns_with = []
+bars_pin_m = []
+bars_mass_kg = []
+bars_com_m = []
+bars_inertia_kgm2 = []
+# With effects.bar_elasticity: each bar's axial stiffness (0: rigid) and the motor joint (1-based, 0: none) whose turn
+# it carries on the lever of its pin's distance from its link's joint. Empty: none.
+bars_axial_stiffness_n_m = []
+bars_carries = []
+# With effects.bar_rocking: each bar's axial damper (N s/m), on the rocking with the lever's square. Empty: none.
+bars_axial_damping_n_s_m = []
+# A planar four-bar the URDF leaves out (`four_bar_*`): the follower's pivot on the link of URDF joint four_bar_ground_on
+# (1-based; 0: none) at four_bar_ground_pin_m of its frame, the crank point on the link of four_bar_crank_on at
+# four_bar_crank_pin_m, in the plane square to four_bar_normal (the ground's frame); the coupler (crank point to the
+# loop's point) and the follower (pivot to it) four_bar_lengths_m long, four_bar_masses_kg heavy (uniform rods), the
+# loop's point on the side four_bar_branch (+1: normal x (crank - pivot)) of the line from the pivot to the crank.
+four_bar_ground_on = 0
+four_bar_ground_pin_m = [0.0, 0.0, 0.0]
+four_bar_crank_on = 0
+four_bar_crank_pin_m = [0.0, 0.0, 0.0]
+four_bar_normal = [0.0, 0.0, 1.0]
+four_bar_lengths_m = [0.0, 0.0]
+four_bar_masses_kg = [0.0, 0.0]
+four_bar_branch = 1.0
+# With effects.payload_swing: the payload hangs on a pivot at the flange, its centre payload_offset_m from it, about two
+# axes across that line, with this spring and damper per axis. [estimate] a carton in a soft gripper.
+payload_swing_stiffness_nm_rad = 20.0
+payload_swing_damping_nm_s_rad = 0.5
+
+# The axes are the flange's x, y, z (m) and its orientation rx, ry, rz (rad: axis times angle, base frame), [axis.x] to
+# [axis.rz]; off, the joints, [axis.j1] to [axis.j7]. The joints by damped least squares, followed from home_joints along
+# the line to the target. The home: the flange pointing down over the work, elbow up, the wrist bent.
+[kinematics]
+tool_space = true
+home_joints = [0.0, 0.6, 0.0, -1.5, 0.0, 1.041593, 0.0] # [chosen]
+# The tool's axes in tool space, of x, y, z, rx, ry, rz: one fewer than the joints, the arm is redundant.
+tool_axes = ["x", "y", "z", "rx", "ry", "rz"]
+# What a redundant arm (a joint more than tool axes) spends its spare joint on, in tool space: "home" keeps the
+# joints nearest home_joints, "joint_limits" nearest the middles of their ranges (each offset as a share of its
+# range), off their stops.
+redundancy = "home"
+# What the tool's turns are counted from: "home", the flange pointing down. This arm's flange points up at zero joints: down
+# is half a turn from there, where the rotation vector jumps.
+orientation_from = "home"
+
+# In tool space: the range of x, y, z (m) and rx, ry, rz (rad). Poses in it out of reach or beyond a joint's stop are
+# refused, and those where the Jacobian's condition number (its turns times the flange's distance from joint 2 at the
+# home) is above max_condition_number. [chosen]
+[workspace]
+tool_min = [0.4, -0.4, 0.15, -0.5, -0.5, -0.8] # [chosen]
+tool_max = [0.7, 0.4, 0.6, 0.5, 0.5, 0.8] # [chosen]
+max_condition_number = 30.0 # [chosen]
+
+# The tool's limits in tool space: [chosen] within the joints' speeds on the cycle below.
+[axis.x] # [chosen]
+max_velocity_m_s = 0.5
+max_acceleration_m_s2 = 2.0
+max_jerk_m_s3 = 40.0
+
+[axis.y] # [chosen]
+max_velocity_m_s = 0.5
+max_acceleration_m_s2 = 2.0
+max_jerk_m_s3 = 40.0
+
+[axis.z] # [chosen]
+max_velocity_m_s = 0.5
+max_acceleration_m_s2 = 2.0
+max_jerk_m_s3 = 40.0
+
+[axis.rx] # [chosen]
+max_velocity_rad_s = 1.0 # [chosen]
+max_acceleration_rad_s2 = 5.0 # [chosen]
+max_jerk_rad_s3 = 100.0 # [chosen]
+
+[axis.ry] # [chosen]
+max_velocity_rad_s = 1.0
+max_acceleration_rad_s2 = 5.0
+max_jerk_rad_s3 = 100.0
+
+[axis.rz] # [chosen]
+max_velocity_rad_s = 1.0
+max_acceleration_rad_s2 = 5.0
+max_jerk_rad_s3 = 100.0
+
+# The joints' speeds: KUKA's data sheet; accelerations: the averages in Drake's README; the jerks [estimate].
+[axis.j1]
+max_velocity_rad_s = 1.48353 # [source]
+max_acceleration_rad_s2 = 8.57 # [source]
+max_jerk_rad_s3 = 171.4 # [chosen] what the plan asks of the joint
+
+[axis.j2]
+max_velocity_rad_s = 1.48353 # [source]
+max_acceleration_rad_s2 = 8.57 # [source]
+max_jerk_rad_s3 = 171.4 # [chosen] what the plan asks of the joint
+
+[axis.j3]
+max_velocity_rad_s = 1.74533 # [source]
+max_acceleration_rad_s2 = 8.74 # [source]
+max_jerk_rad_s3 = 174.8 # [chosen] what the plan asks of the joint
+
+[axis.j4]
+max_velocity_rad_s = 1.309 # [source]
+max_acceleration_rad_s2 = 11.36 # [source]
+max_jerk_rad_s3 = 227.2 # [chosen] what the plan asks of the joint
+
+[axis.j5]
+max_velocity_rad_s = 2.26893 # [source]
+max_acceleration_rad_s2 = 12.23 # [source]
+max_jerk_rad_s3 = 244.6 # [chosen] what the plan asks of the joint
+
+[axis.j6]
+max_velocity_rad_s = 2.35619 # [source]
+max_acceleration_rad_s2 = 15.72 # [source]
+max_jerk_rad_s3 = 314.4 # [chosen] what the plan asks of the joint
+
+[axis.j7]
+max_velocity_rad_s = 2.35619 # [source]
+max_acceleration_rad_s2 = 15.72 # [source]
+max_jerk_rad_s3 = 314.4 # [chosen] what the plan asks of the joint
+
+# [source] Friction after the torque sensor: Ban, Table 4.4.
+[joint]
+friction_coulomb_nm = 0.2185
+friction_viscous_nm_s_rad = 0.1917
+friction_smoothing_rad_s = 0.01 # [chosen] numerical: friction and process forces fade in below it
+# Where the URDF gives no limits (a continuous joint), and for the table.
+min_angle_deg = -360.0 # [chosen] the axis's range
+max_angle_deg = 360.0 # [chosen] the axis's range
+stop_stiffness_nm_rad = 100000.0
+stop_damping_nm_s_rad = 50.0
+
+# Each joint's strain wave gear; joint 1's here, the others' in [gearbox.2] to [gearbox.7]. The efficiency is the mesh's
+# alone, [derived] from the catalogue's at the rated torque T_N less the no-load torque T_0 of the same row:
+# (T_N / i) / (T_N / (i eta) - T_0). The inertia at the input is the rotor's figure above less the motor's own.
+[gearbox] # Harmonic Drive CSG-32-160
+ratio = 160.0 # [source]
+efficiency = 0.94 # [derived]
+stiffness_nm_rad = 44596.0 # [source]
+stiffness_k2_nm_rad = 44596.0 # as K1 [source]
+stiffness_k3_nm_rad = 44596.0 # as K1 [source]
+damping_nm_s_rad = 20.1 # [estimate]
+inertia_at_input_kgm2 = 0.000325 # [source]
+backlash_rad = 0.0 # preloaded teeth
+efficiency_torque_nm = 178.0 # [catalogue]
+hysteresis_rad = 2.9e-4 # [catalogue]
+lost_motion_band_rad = 0.0 # [catalogue] none: the teeth are in mesh preloaded
+# With effects.gearbox_drag (off here): [catalogue] at 2000 r/min and 20 degC.
+no_load_speed_rpm = 2000.0
+no_load_torque_nm = 0.408
+# With effects.gearbox_stiffness_curve: one stiffness is known, so K2 = K3 = K1 and the curve changes nothing.
+stiffness_t1_nm = 29.0 # [catalogue]
+stiffness_t2_nm = 108.0 # [catalogue]
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle. [source] Chawda and Niemeyer, Fig. 6,
+# the base joint: 1.0e-4 rad at the joint (read off the plot to about 10 %), the same under 5, 10 and 15 N m and moving,
+# at order 2 x 160 per output turn; the phase is the zero's, unknown. The other joints are taken alike.
+transmission_error_orders = [320.0]
+transmission_error_amplitudes_rad = [1.0e-4]
+transmission_error_phases_deg = [0.0]
+
+[strain_wave] # [catalogue] CSG-32-160
+rated_torque_nm = 178.0
+rated_input_speed_rpm = 2000.0 # [catalogue] the speed the rated torque holds for
+rated_life_h = 10000.0
+
+# The motors. TQ's data sheet (ILM servo kits, Rev. 0414) gives currents as the phase's amplitude: its 28.7 W of copper
+# loss at 11.3 A and 300 mOhm terminal to terminal is 3/4 R I^2, and 229 mN m/A gives its no-load speed at 48 V only so.
+# Here, as for every motor of this project, RMS amperes and the one equivalent winding: kt = sqrt(2) kT, R = 1.5 R_TT,
+# L = 1.5 L_TT, I = I_r / sqrt(2). Of the windings on offer [chosen] the one that reaches the joint's top speed on 48 V.
+# The maximum current is the one of T_max, where the data sheet has the torque 20 % below the straight line.
+# Friction [estimate]: see the head of this file; breakaway 1.5 times the Coulomb level. The brake [estimate]: 1.5 times
+# the joint's torque limit.
+[motor] # [catalogue] TQ RoboDrive ILM85x23, delta-serial
+rotor_inertia_kgm2 = 9.8e-5
+torque_constant_nm_a = 0.18668
+resistance_ohm = 0.15
+inductance_h = 0.000465
+d_inductance_h = 0.000465
+rated_current_a = 13.86
+stall_current_a = 13.86
+max_current_a = 55.64
+torque_constant_at_max_current_nm_a = 0.14934
+friction_coulomb_nm = 0.0725 # [estimate]
+friction_viscous_nm_s_rad = 0.0005625 # [estimate]
+friction_breakaway_nm = 0.1087 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.01285 # [estimate]
+brake_torque_nm = 3.0 # [estimate]
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
+friction_stribeck_rad_s = 2.0 # [estimate]
+# The cogging's order: the least common multiple of the 20 poles and the stator's slots, which TQ does not publish.
+pole_pairs = 10.0 # [catalogue]
+ripple_order = 60.0 # [derived] six per electrical period, 10 pole pairs
+cogging_order = 60.0 # [estimate]
+winding_resistance_share = 0.3 # [estimate]
+winding_time_constant_s = 60.0 # [estimate]
+# [catalogue] the winding may reach 125 degC; the time constant of the motor in its joint [estimate].
+thermal_time_constant_s = 1800.0
+rated_temperature_rise_k = 100.0 # [derived] 125 degC less 25 degC around
+start_temperature_rise_k = 0.0 # [chosen] a cold machine
+# With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
+magnet_temperature_coefficient_1_k = -0.0012
+
+# The rated speed and the highest are the joint's top speed through the ratio; no-load speed sqrt(3/2) 48 V / kt; the
+# current controller L / 0.25 ms and L / R [derived]; the gains [chosen] with `sim-cli margins`.
+[drive]
+peak_torque_nm = 8.31
+rated_torque_nm = 2.57
+rated_speed_rad_s = 237.4
+max_speed_rad_s = 237.4
+no_load_speed_rad_s = 314.9
+current_kp_v_a = 1.86
+current_tn_s = 0.0031
+velocity_kp_nm_s_rad = 0.1
+velocity_tn_s = 0.05
+kv_1_s = 25.0
+current_cycle_s = 62.5e-6 # [chosen]
+velocity_cycle_s = 125.0e-6 # [chosen]
+position_cycle_s = 1.0e-3 # [chosen]
+current_delay_cycles = 1 # [chosen]
+velocity_delay_cycles = 1 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
+# The supply the motors are rated at.
+bus_voltage_v = 48.0 # [chosen]
+# 0: the torque constant's value, as for a sinusoidal motor.
+back_emf_constant_v_s_rad = 0.0
+# [derived] Chawda and Niemeyer: 327680 counts per 0.01963 rad of the joint, half a turn of the motor
+encoder_counts_per_rev = 655360.0
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
+encoder_noise_counts = 4.0
+current_noise_a = 0.01
+noise_seed = 1 # [chosen]
+# One braking resistor for all, on the common supply.
+braking_module = true
+
+# With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
+# the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
+# With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
+# friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
+friction_feedforward_model = "machine"
+# With effects.load_encoder: the step of the load-side scales, in the tool axes' units (m, rad). 1 um: a glass scale.
+load_encoder_step = 1.0e-6 # [chosen]
+# The position setpoint passes a first-order lag of this time constant before the position loop compares it, so that
+# it arrives with the motor the speed feedforward moves (S120 p2536 balancing). 0: off, as commissioned by default.
+precontrol_balance_s = 0.0 # [chosen]
+# The winding's voltage limit the six-step wave's fundamental, 2 sqrt 3 / pi (4 / pi for a stepper) of the
+# sinusoidal one (harmonics and their loss not modelled). Off, as a drive comes.
+overmodulation = false
+# Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
+# moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
+# speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
+torque_feedforward_model = "rigid"
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+# effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
+# from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
+# coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
+# go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
+fault_reaction = "off3"
+# What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
+# standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
+# blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
+# torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
+following_error_window_rad = 1.0 # [chosen]
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
+# A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
+# as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+torque_band = 0.0 # [chosen]
+# Joint 2.
+[joint.2] # [source] as [joint]
+friction_coulomb_nm = 0.3209
+friction_viscous_nm_s_rad = 0.1901
+
+[motor.2] # [catalogue] TQ RoboDrive ILM85x23, delta-serial
+rotor_inertia_kgm2 = 9.8e-5
+torque_constant_nm_a = 0.18668
+resistance_ohm = 0.15
+inductance_h = 0.000465
+d_inductance_h = 0.000465
+rated_current_a = 13.86
+stall_current_a = 13.86
+max_current_a = 55.64
+torque_constant_at_max_current_nm_a = 0.14934
+friction_coulomb_nm = 0.06937 # [estimate]
+friction_viscous_nm_s_rad = 0.0005898 # [estimate]
+friction_breakaway_nm = 0.1041 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.01285 # [estimate]
+brake_torque_nm = 3.0 # [estimate]
+
+[drive.2] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 8.31
+rated_torque_nm = 2.57
+rated_speed_rad_s = 237.4
+max_speed_rad_s = 237.4
+no_load_speed_rad_s = 314.9
+current_kp_v_a = 1.86
+current_tn_s = 0.0031
+velocity_kp_nm_s_rad = 0.1 # [chosen]
+velocity_tn_s = 0.05
+kv_1_s = 25.0
+
+[gearbox.2] # Harmonic Drive CSG-32-160
+ratio = 160.0 # [source]
+efficiency = 0.94 # [derived]
+stiffness_nm_rad = 44596.0 # [source]
+stiffness_k2_nm_rad = 44596.0 # as K1 [source]
+stiffness_k3_nm_rad = 44596.0 # as K1 [source]
+damping_nm_s_rad = 20.1 # [estimate]
+inertia_at_input_kgm2 = 0.000325 # [source]
+efficiency_torque_nm = 178.0 # [catalogue]
+no_load_torque_nm = 0.408 # [catalogue]
+
+[strain_wave.2] # [catalogue]
+rated_torque_nm = 178.0
+rated_life_h = 10000.0
+
+[ratings.2]
+gearbox_rated_torque_nm = 178.0 # [catalogue]
+gearbox_max_torque_nm = 320.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue]
+drive_rated_current_a = 13.86 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 55.64 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 11.78 # [estimate]
+
+# Joint 3.
+[joint.3] # [source] as [joint]
+friction_coulomb_nm = 0.1658
+friction_viscous_nm_s_rad = 0.1
+
+[motor.3] # [catalogue] TQ RoboDrive ILM70x18, delta-serial
+rotor_inertia_kgm2 = 3.21e-5
+torque_constant_nm_a = 0.15274
+resistance_ohm = 0.33
+inductance_h = 0.0007305
+d_inductance_h = 0.0007305
+rated_current_a = 8.202
+stall_current_a = 8.202
+max_current_a = 33.15
+torque_constant_at_max_current_nm_a = 0.12219
+friction_coulomb_nm = 0.05362 # [estimate]
+friction_viscous_nm_s_rad = 0.0002543 # [estimate]
+friction_breakaway_nm = 0.08044 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.00625 # [estimate]
+brake_torque_nm = 1.65 # [estimate]
+
+[drive.3] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 4.05
+rated_torque_nm = 1.25
+rated_speed_rad_s = 279.3
+max_speed_rad_s = 279.3
+no_load_speed_rad_s = 384.9
+current_kp_v_a = 2.922
+current_tn_s = 0.002214
+velocity_kp_nm_s_rad = 0.05 # [chosen]
+velocity_tn_s = 0.05
+kv_1_s = 25.0
+
+[gearbox.3] # Harmonic Drive CSG-32-160
+ratio = 160.0 # [source]
+efficiency = 0.94 # [derived]
+stiffness_nm_rad = 17682.0 # [source]
+stiffness_k2_nm_rad = 17682.0 # as K1 [source]
+stiffness_k3_nm_rad = 17682.0 # as K1 [source]
+damping_nm_s_rad = 7.96 # [estimate]
+inertia_at_input_kgm2 = 0.0001589 # [source]
+efficiency_torque_nm = 178.0 # [catalogue]
+no_load_torque_nm = 0.408 # [catalogue]
+
+[strain_wave.3] # [catalogue]
+rated_torque_nm = 178.0
+rated_life_h = 10000.0
+
+[ratings.3]
+gearbox_rated_torque_nm = 176.0 # [catalogue]
+gearbox_max_torque_nm = 176.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue]
+drive_rated_current_a = 8.202 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 33.15 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 6.972 # [estimate]
+
+# Joint 4.
+[joint.4] # [source] as [joint]
+friction_coulomb_nm = 0.3142
+friction_viscous_nm_s_rad = 0.2199
+
+[motor.4] # [catalogue] TQ RoboDrive ILM70x18, delta-serial
+rotor_inertia_kgm2 = 3.21e-5
+torque_constant_nm_a = 0.15274
+resistance_ohm = 0.33
+inductance_h = 0.0007305
+d_inductance_h = 0.0007305
+rated_current_a = 8.202
+stall_current_a = 8.202
+max_current_a = 33.15
+torque_constant_at_max_current_nm_a = 0.12219
+friction_coulomb_nm = 0.05025 # [estimate]
+friction_viscous_nm_s_rad = 0.0004297 # [estimate]
+friction_breakaway_nm = 0.07537 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.00625 # [estimate]
+brake_torque_nm = 1.65 # [estimate]
+
+[drive.4] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 4.05
+rated_torque_nm = 1.25
+rated_speed_rad_s = 209.4
+max_speed_rad_s = 209.4
+no_load_speed_rad_s = 384.9
+current_kp_v_a = 2.922
+current_tn_s = 0.002214
+velocity_kp_nm_s_rad = 0.05 # [chosen]
+velocity_tn_s = 0.05
+kv_1_s = 25.0
+
+[gearbox.4] # Harmonic Drive CSG-32-160
+ratio = 160.0 # [source]
+efficiency = 0.94 # [derived]
+stiffness_nm_rad = 17682.0 # [source]
+stiffness_k2_nm_rad = 17682.0 # as K1 [source]
+stiffness_k3_nm_rad = 17682.0 # as K1 [source]
+damping_nm_s_rad = 7.96 # [estimate]
+inertia_at_input_kgm2 = 0.0001589 # [source]
+efficiency_torque_nm = 178.0 # [catalogue]
+no_load_torque_nm = 0.408 # [catalogue]
+
+[strain_wave.4] # [catalogue]
+rated_torque_nm = 178.0
+rated_life_h = 10000.0
+
+[ratings.4]
+gearbox_rated_torque_nm = 176.0 # [catalogue]
+gearbox_max_torque_nm = 176.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue]
+drive_rated_current_a = 8.202 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 33.15 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 6.972 # [estimate]
+
+# Joint 5.
+[joint.5] # [source] as [joint]
+friction_coulomb_nm = 0.1878
+friction_viscous_nm_s_rad = 0.1
+
+[motor.5] # [catalogue] TQ RoboDrive ILM70x18, delta-serial
+rotor_inertia_kgm2 = 3.21e-5
+torque_constant_nm_a = 0.15274
+resistance_ohm = 0.33
+inductance_h = 0.0007305
+d_inductance_h = 0.0007305
+rated_current_a = 8.202
+stall_current_a = 8.202
+max_current_a = 33.15
+torque_constant_at_max_current_nm_a = 0.12219
+friction_coulomb_nm = 0.0737 # [estimate]
+friction_viscous_nm_s_rad = 0.000438 # [estimate]
+friction_breakaway_nm = 0.1106 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.00625 # [estimate]
+brake_torque_nm = 1.65 # [estimate]
+
+[drive.5] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 4.05
+rated_torque_nm = 1.25
+rated_speed_rad_s = 226.9
+max_speed_rad_s = 226.9
+no_load_speed_rad_s = 384.9
+current_kp_v_a = 2.922
+current_tn_s = 0.002214
+velocity_kp_nm_s_rad = 0.06 # [chosen]
+velocity_tn_s = 0.03
+kv_1_s = 40.0
+
+[gearbox.5] # Harmonic Drive CSG-32-100
+ratio = 100.0 # [source]
+efficiency = 0.936 # [derived]
+stiffness_nm_rad = 41048.0 # [source]
+stiffness_k2_nm_rad = 41048.0 # as K1 [source]
+stiffness_k3_nm_rad = 41048.0 # as K1 [source]
+damping_nm_s_rad = 18.5 # [estimate]
+inertia_at_input_kgm2 = 0.0001149 # [source]
+efficiency_torque_nm = 178.0 # [catalogue]
+no_load_torque_nm = 0.42 # [catalogue]
+transmission_error_orders = [200.0] # [source] two waves per turn of the generator
+
+[strain_wave.5] # [catalogue]
+rated_torque_nm = 178.0
+rated_life_h = 10000.0
+
+[ratings.5]
+gearbox_rated_torque_nm = 110.0 # [catalogue]
+gearbox_max_torque_nm = 110.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue]
+drive_rated_current_a = 8.202 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 33.15 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 6.972 # [estimate]
+
+# Joint 6.
+[joint.6] # [source] as [joint]
+friction_coulomb_nm = 0.0951
+friction_viscous_nm_s_rad = 0.1
+
+[motor.6] # [catalogue] TQ RoboDrive ILM50x08, star-serial
+rotor_inertia_kgm2 = 5.4e-6
+torque_constant_nm_a = 0.082024
+resistance_ohm = 0.81
+inductance_h = 0.000735
+d_inductance_h = 0.000735
+rated_current_a = 3.606
+stall_current_a = 3.606
+max_current_a = 14.63
+torque_constant_at_max_current_nm_a = 0.06562
+friction_coulomb_nm = 0.02919 # [estimate]
+friction_viscous_nm_s_rad = 8.789e-5 # [estimate]
+friction_breakaway_nm = 0.04378 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.0015 # [estimate]
+brake_torque_nm = 0.38 # [estimate]
+
+[drive.6] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 0.96
+rated_torque_nm = 0.3
+rated_speed_rad_s = 377.0
+max_speed_rad_s = 377.0
+no_load_speed_rad_s = 716.7
+current_kp_v_a = 2.94
+current_tn_s = 0.0009074
+velocity_kp_nm_s_rad = 0.015 # [chosen]
+velocity_tn_s = 0.03
+kv_1_s = 40.0
+
+[gearbox.6] # Harmonic Drive CSG-20-160
+ratio = 160.0 # [source]
+efficiency = 0.881 # [derived]
+stiffness_nm_rad = 21918.0 # [source]
+stiffness_k2_nm_rad = 21918.0 # as K1 [source]
+stiffness_k3_nm_rad = 21918.0 # as K1 [source]
+damping_nm_s_rad = 9.86 # [estimate]
+inertia_at_input_kgm2 = 1.36e-5 # [source]
+efficiency_torque_nm = 52.0 # [catalogue]
+no_load_torque_nm = 0.096 # [catalogue]
+
+[strain_wave.6] # [catalogue]
+rated_torque_nm = 52.0
+rated_life_h = 10000.0
+
+[ratings.6]
+gearbox_rated_torque_nm = 40.0 # [catalogue]
+gearbox_max_torque_nm = 40.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 6500.0 # [catalogue]
+drive_rated_current_a = 3.606 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 14.63 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 3.065 # [estimate]
+
+# Joint 7.
+[joint.7] # [source] as [joint]
+friction_coulomb_nm = 0.3472
+friction_viscous_nm_s_rad = 0.1
+
+[motor.7] # [catalogue] TQ RoboDrive ILM50x08, star-serial
+rotor_inertia_kgm2 = 5.4e-6
+torque_constant_nm_a = 0.082024
+resistance_ohm = 0.81
+inductance_h = 0.000735
+d_inductance_h = 0.000735
+rated_current_a = 3.606
+stall_current_a = 3.606
+max_current_a = 14.63
+torque_constant_at_max_current_nm_a = 0.06562
+friction_coulomb_nm = 0.03694 # [estimate]
+friction_viscous_nm_s_rad = 6.25e-5 # [estimate]
+friction_breakaway_nm = 0.05541 # [estimate]
+ripple_fraction = 0.01 # [estimate]
+cogging_nm = 0.0015 # [estimate]
+brake_torque_nm = 0.38 # [estimate]
+
+[drive.7] # [derived] from the motor; the gains [chosen]
+peak_torque_nm = 0.96
+rated_torque_nm = 0.3
+rated_speed_rad_s = 377.0
+max_speed_rad_s = 377.0
+no_load_speed_rad_s = 716.7
+current_kp_v_a = 2.94
+current_tn_s = 0.0009074
+velocity_kp_nm_s_rad = 0.015 # [chosen]
+velocity_tn_s = 0.03
+kv_1_s = 40.0
+
+[gearbox.7] # Harmonic Drive CSG-20-160
+ratio = 160.0 # [source]
+efficiency = 0.881 # [derived]
+stiffness_nm_rad = 21918.0 # [source]
+stiffness_k2_nm_rad = 21918.0 # as K1 [source]
+stiffness_k3_nm_rad = 21918.0 # as K1 [source]
+damping_nm_s_rad = 9.86 # [estimate]
+inertia_at_input_kgm2 = 1.36e-5 # [source]
+efficiency_torque_nm = 52.0 # [catalogue]
+no_load_torque_nm = 0.096 # [catalogue]
+
+[strain_wave.7] # [catalogue]
+rated_torque_nm = 52.0
+rated_life_h = 10000.0
+
+[ratings.7]
+gearbox_rated_torque_nm = 40.0 # [catalogue]
+gearbox_max_torque_nm = 40.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 6500.0 # [catalogue]
+drive_rated_current_a = 3.606 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 14.63 # [chosen] a drive for the motor's highest current
+drive_base_load_current_a = 3.065 # [estimate]
+
+[ratings]
+# In tool space, m and rad: the gears' twist under the arm's weight and the payload's change, which the motors' encoders
+# do not see, is part of it. The makers' controllers take that twist back by the joints' torque sensors, which this
+# simulator has not: hence 10 mrad. [chosen]
+settling_tolerance_m = 0.005 # [chosen]
+settling_tolerance_rad = 0.01 # [chosen]
+# The gears: the average torque against the catalogue's rated torque, the peak against the joint's own limit as its maker
+# gives it.
+gearbox_rated_torque_nm = 178.0 # [catalogue]
+gearbox_max_torque_nm = 320.0 # [source] the joint's limit
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue]
+# [estimate] the controller's supply: no maker publishes it.
+dc_link_capacitance_uf = 1000.0
+braking_threshold_v = 54.0
+braking_resistor_continuous_w = 50.0
+braking_resistor_peak_w = 1000.0
+dc_link_overvoltage_v = 60.0
+dc_link_discharge_time_constant_s = 10.0
+# [catalogue] S120 Active Line Module 6SL3130-7TE21-6AA4, for effects.regenerative_supply; its efficiency [estimate].
+line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
+line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
+# [requirement] The life the parts are to last and the share of them to reach it: a choice, no datum.
+required_life_h = 20000.0
+bearing_reliability_percent = 90.0
+# The drives give what their motors take.
+drive_rated_current_a = 13.86 # [chosen] a drive for the motor's rated current
+drive_max_current_a = 55.64 # [chosen] a drive for the motor's highest current
+# With effects.drive_overload [estimate]: the base load current the drive falls back to when its thermal image trips
+# (0.85 of the rated current, as the S120 Motor Modules up to 30 A have it; a drive by name sets it), the time constant
+# of the image, and how long the drive gives its maximum current from the rated load.
+drive_base_load_current_a = 11.78
+drive_overload_time_constant_s = 10.0
+drive_max_current_time_s = 0.25
+
+braking_resistor_rated_rise_k = 200.0 # [estimate]
+# With effects.braking_resistor_heating [estimate]: the braking resistor's time constant and its rise at its continuous
+# power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
+# [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
+braking_resistor_time_constant_s = 60.0
+# With effects.drive_overload [estimate]: the chips' share of the power unit's rise and their time constant, the fast
+# node of the two-node image (the slow one is the heat sink's above). Siemens publishes neither.
+# [bounds] share 0 ... 0.5, time constant 0.1 ... 5 s
+drive_chip_share = 0.3
+drive_chip_time_constant_s = 1.0
+[start]
+pose = [0.58, -0.25, 0.38, 0.0, 0.0, 0.0] # [chosen] where the cycle starts
+
+# A pick and place of straight lines with the flange pointing down: down 150 mm, up, 500 mm across, down, up, back.
+[[cycle.segment]] # [chosen] the task
+target = [0.58, -0.25, 0.23, 0.0, 0.0, 0.0]
+dwell_s = 0.1
+payload = false
+
+[[cycle.segment]]
+target = [0.58, -0.25, 0.38, 0.0, 0.0, 0.0]
+dwell_s = 0.0
+payload = true
+
+[[cycle.segment]]
+target = [0.58, 0.25, 0.38, 0.0, 0.0, 0.0]
+dwell_s = 0.0
+payload = true
+
+[[cycle.segment]]
+target = [0.58, 0.25, 0.23, 0.0, 0.0, 0.0]
+dwell_s = 0.1
+payload = true
+
+[[cycle.segment]]
+target = [0.58, 0.25, 0.38, 0.0, 0.0, 0.0]
+dwell_s = 0.0
+payload = false
+
+[[cycle.segment]]
+target = [0.58, -0.25, 0.38, 0.0, 0.0, 0.0]
+dwell_s = 0.0
+payload = false
+
+# effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
+# go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
+# some 10 to 60 ms and opens in some 30 to 150 ms.
+[brake]
+engage_delay_s = 0.03
+release_delay_s = 0.06
+
+# Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
+[bounds] # [estimate] the range each value may lie in; a line of its own says more
+brake.engage_delay_s = [0.01, 0.06]
+brake.release_delay_s = [0.03, 0.15]
+motor.winding_resistance_share = [0.2, 0.5]
+motor.winding_time_constant_s = [20.0, 120.0]
+ratings.drive_overload_time_constant_s = [2.0, 60.0]
+ratings.drive_max_current_time_s = [0.1, 1.0]
+thermal.gearbox_resistance_k_w = [0.8, 3.0]
+thermal.gearbox_time_constant_s = [600.0, 2400.0]
+ratings.line_module_efficiency = [0.95, 0.99]
+thermal_feedback.ambient_c = [10.0, 40.0]
+thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
+thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
+arm.payload_swing_stiffness_nm_rad = [10.0, 40.0]
+arm.payload_swing_damping_nm_s_rad = [0.2, 1.0]
+base.damping_ratio_rx = [0.01, 0.05]
+base.damping_ratio_ry = [0.01, 0.05]
+base.damping_ratio_rz = [0.01, 0.05]
+base.inertia_x_kgm2 = [90.0, 160.0]
+base.inertia_y_kgm2 = [90.0, 160.0]
+base.inertia_z_kgm2 = [17.0, 32.0]
+base.mass_kg = [150.0, 400.0]
+base.tilt_stiffness_x_nm_rad = [1.0e6, 6.25e6]
+base.tilt_stiffness_y_nm_rad = [1.0e6, 6.25e6]
+base.tilt_stiffness_z_nm_rad = [5.2e5, 3.2e6]
+link_bending.damping_ratio = [0.01, 0.05]
+link_bending.youngs_modulus_pa = [6.5e10, 7.2e10]
+link_bending.shear_modulus_pa = [2.4e10, 2.7e10]
+motor.friction_stribeck_rad_s = [0.5, 10.0]
+motor.magnet_temperature_coefficient_1_k = [-0.0013, -0.0009]
+ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
+ratings.braking_resistor_time_constant_s = [20.0, 300.0]
+ratings.drive_chip_share = [0.0, 0.5]
+ratings.drive_chip_time_constant_s = [0.1, 5.0]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+ratings.dc_link_discharge_time_constant_s = [2.0, 60.0]
+ratings.dc_link_capacitance_uf = [500.0, 4000.0]
+ratings.braking_threshold_v = [52.0, 58.0]
+motor.thermal_time_constant_s = [900.0, 3600.0]
+motor.ripple_fraction = [0.003, 0.03]
+motor.cogging_nm = [0.0, 0.0514]
+# Friction before the torque sensor: 0.5 to 2 times the other robot's; the stiffness between the published figures.
+motor.friction_coulomb_nm = [0.03625, 0.145]
+motor.friction_viscous_nm_s_rad = [0.0002812, 0.001125]
+gearbox.stiffness_nm_rad = [18500.0, 60000.0]
+motor.2.friction_coulomb_nm = [0.03469, 0.1387]
+motor.2.friction_viscous_nm_s_rad = [0.0002949, 0.00118]
+gearbox.2.stiffness_nm_rad = [18500.0, 60000.0]
+motor.3.friction_coulomb_nm = [0.02681, 0.1072]
+motor.3.friction_viscous_nm_s_rad = [0.0001271, 0.0005086]
+gearbox.3.stiffness_nm_rad = [8800.0, 40000.0]
+motor.4.friction_coulomb_nm = [0.02512, 0.1005]
+motor.4.friction_viscous_nm_s_rad = [0.0002148, 0.0008594]
+gearbox.4.stiffness_nm_rad = [8800.0, 40000.0]
+motor.5.friction_coulomb_nm = [0.03685, 0.1474]
+motor.5.friction_viscous_nm_s_rad = [0.000219, 0.000876]
+gearbox.5.stiffness_nm_rad = [20000.0, 60000.0]
+motor.6.friction_coulomb_nm = [0.01459, 0.05837]
+motor.6.friction_viscous_nm_s_rad = [4.395e-5, 0.0001758]
+gearbox.6.stiffness_nm_rad = [11000.0, 30000.0]
+motor.7.friction_coulomb_nm = [0.01847, 0.07387]
+motor.7.friction_viscous_nm_s_rad = [3.125e-5, 0.000125]
+gearbox.7.stiffness_nm_rad = [11000.0, 30000.0]
+gearbox.damping_nm_s_rad = [9.81, 40.1]
+# Brakes: from the joint's own limit to three times it. Cogging: none to four times. Breakaway: once to twice the Coulomb
+# level. Damping: half to twice. The drives' base load: 0.8 to 0.9 of the rated current. The supply trips above its threshold.
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+motor.friction_breakaway_nm = [0.07247, 0.1449]
+motor.brake_torque_nm = [2.0, 6.0]
+motor.cogging_order = [60.0, 180.0]
+motor.2.friction_breakaway_nm = [0.0694, 0.1388]
+motor.2.ripple_fraction = [0.003, 0.03]
+motor.2.cogging_nm = [0.0, 0.0514]
+motor.2.brake_torque_nm = [2.0, 6.0]
+gearbox.2.damping_nm_s_rad = [10.05, 40.2]
+ratings.2.drive_base_load_current_a = [11.09, 12.47]
+motor.3.friction_breakaway_nm = [0.05363, 0.1073]
+motor.3.ripple_fraction = [0.003, 0.03]
+motor.3.cogging_nm = [0.0, 0.025]
+motor.3.brake_torque_nm = [1.1, 3.3]
+gearbox.3.damping_nm_s_rad = [3.98, 15.92]
+ratings.3.drive_base_load_current_a = [6.562, 7.382]
+motor.4.friction_breakaway_nm = [0.05025, 0.1005]
+motor.4.ripple_fraction = [0.003, 0.03]
+motor.4.cogging_nm = [0.0, 0.025]
+motor.4.brake_torque_nm = [1.1, 3.3]
+gearbox.4.damping_nm_s_rad = [3.98, 15.92]
+ratings.4.drive_base_load_current_a = [6.562, 7.382]
+motor.5.friction_breakaway_nm = [0.07373, 0.1475]
+motor.5.ripple_fraction = [0.003, 0.03]
+motor.5.cogging_nm = [0.0, 0.025]
+motor.5.brake_torque_nm = [1.1, 3.3]
+gearbox.5.damping_nm_s_rad = [9.25, 37.0]
+ratings.5.drive_base_load_current_a = [6.562, 7.382]
+motor.6.friction_breakaway_nm = [0.02919, 0.05837]
+motor.6.ripple_fraction = [0.003, 0.03]
+motor.6.cogging_nm = [0.0, 0.006]
+motor.6.brake_torque_nm = [0.2533, 0.76]
+gearbox.6.damping_nm_s_rad = [4.93, 19.72]
+ratings.6.drive_base_load_current_a = [2.885, 3.245]
+motor.7.friction_breakaway_nm = [0.03694, 0.07388]
+motor.7.ripple_fraction = [0.003, 0.03]
+motor.7.cogging_nm = [0.0, 0.006]
+motor.7.brake_torque_nm = [0.2533, 0.76]
+gearbox.7.damping_nm_s_rad = [4.93, 19.72]
+ratings.7.drive_base_load_current_a = [2.885, 3.245]
+ratings.braking_resistor_continuous_w = [20.0, 200.0]
+ratings.braking_resistor_peak_w = [500.0, 4000.0]
+ratings.dc_link_overvoltage_v = [58.5, 75.0]
+ratings.drive_base_load_current_a = [11.09, 12.47]
+
+[base] # [estimate] a welded steel frame, no drawing behind it
+damping_ratio_rx = 0.02
+damping_ratio_ry = 0.02
+damping_ratio_rz = 0.02
+damping_ratio_x = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_y = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_z = 0.02 # [chosen] no effect: the frame is rigid in this direction
+inertia_x_kgm2 = 100.0
+inertia_y_kgm2 = 100.0
+inertia_z_kgm2 = 20.0
+# Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
+mass_kg = 250.0
+# Where it tilts about, in the tool pose's frame (x, y, z), m.
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
+# 0: rigid in that direction (no state).
+stiffness_x_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_y_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_z_n_m = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_x_nm_rad = 2.5e6
+tilt_stiffness_y_nm_rad = 2.5e6
+tilt_stiffness_z_nm_rad = 1.3e6
+
+[link_bending]
+damping_ratio = 0.02 # [estimate] cast aluminium
+outer_diameter_m = [0.0, 0.136, 0.136, 0.12, 0.12, 0.1, 0.0] # [chosen] one per joint of this URDF
+wall_m = [0.0, 0.005, 0.005, 0.005, 0.005, 0.005, 0.0] # [chosen]
+youngs_modulus_pa = 7.0e10 # [estimate] cast aluminium
+# [estimate] The directions each link deflects in: "in_plane" (the plane its joint turns it in), "out_of_plane"
+# (across it), "torsion" (twisted about its length, by shear_modulus_pa, cast aluminium).
+directions = ["in_plane"]
+shear_modulus_pa = 2.6e10

@@ -6,7 +6,7 @@
 > https://doi.org/10.18419/darus-3003. Institute for Control Engineering of Machine Tools and Manufacturing Units
 > (ISW), University of Stuttgart. Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-The data here are three of that dataset's recordings, converted (below) and cut to the motor's signals, and three
+The data here are six of that dataset's recordings, converted (below) and cut to the motor's signals, and three
 frequency responses computed from velocity sweeps of the same bench published with
 
 > C. Hinze et al.: *Replication Data for: Robust µ parameterization with low tuning complexity of cascaded control for
@@ -23,7 +23,7 @@ From the source's README and metadata:
 - Motor SIEMENS 1FT7085-7WF71 (water cooled) on a SINAMICS S120; encoder AM2048S/R on the motor, a Heidenhain
   LS 187C glass scale on the table.
 - A Rexroth linear direct drive under the table, used to push disturbance forces in the source's other recordings;
-  in these three it pushes no disturbance (`isLDDmoving` is 0), but its magnets' pull is compensated by a lookup table
+  in these six it pushes no disturbance (`isLDDmoving` is 0), but its magnets' pull is compensated by a lookup table
   (darus-2563): `F_des_LDD`, the force it is told to push for that, runs from −113 to +123 N and is a column of the CSV.
   On the sine it shows in the nut force one for one and in the motor torque (docs/validation.md).
 - Speed loop (PI) and position loop (P, 35 1/s) on a dSPACE DS1006; the drive gets a torque setpoint. The recordings
@@ -46,6 +46,8 @@ Not stated by the source, our estimates (machine.toml says the same where it use
 | `s-profile-v300.csv` | darus-3003 `Validation/SProfile/SPP_v300_xS10_xE700_a1000.mat` | cycle | 10 mm to 700 mm and back: 0.3 m/s, 1 m/s², 100 m/s³, 6.2 s. The recording the config is fitted on |
 | `sine-a100-v100.csv` | darus-3003 `Validation/SineTrajectory/Sine_xS250_t20_A100_v100_f0-1.mat` | friction-map | sine of ±100 mm about 250 mm at 0.1 Hz, 21 s. A check |
 | `constant-speed-v100.csv` | darus-3003 `const_v_100.mat` | friction-map | 0 to 700 mm and back at 0.1 m/s, 15 s. A check |
+| `constant-speed-v300.csv`, `-v750.csv` | darus-3003 `const_v_300.mat`, `const_v_750.mat` | friction-map | the same at 0.3 and 0.75 m/s. Checks |
+| `s-profile-v750-a5000.csv` | darus-3003 `Validation/SProfile/SPP_v750_xS10_xE700_a5000.mat` | cycle | 10 mm to 700 mm and back at 0.75 m/s and 5 m/s². A check |
 | `velocity-sweep-s0.csv`, `-s350.csv`, `-s700.csv` | darus-3252 `Identification/VelocitySweeps/vel_sweep_s_0_dir_pos.mat`, `_s_350_dir_pos`, `_s_700_dir_neg` | frequency-response | motor torque to motor speed at the table's 0, 350 and 700 mm, the speed loop closed, 15 to 250 Hz |
 | `map.toml` | | | the columns at the motor shaft, the setpoint on the simulator's clock |
 | `machine.toml` | | | the bench as the simulator's `screw-axis` machine, every value marked with its origin |
@@ -72,6 +74,9 @@ downloaded from DaRUS (no account needed):
 python -I tools/darus_ball_screw_to_csv.py SPP_v300_xS10_xE700_a1000.mat s-profile-v300.csv
 python -I tools/darus_ball_screw_to_csv.py Sine_xS250_t20_A100_v100_f0-1.mat sine-a100-v100.csv
 python -I tools/darus_ball_screw_to_csv.py const_v_100.mat constant-speed-v100.csv
+python -I tools/darus_ball_screw_to_csv.py const_v_300.mat constant-speed-v300.csv
+python -I tools/darus_ball_screw_to_csv.py const_v_750.mat constant-speed-v750.csv
+python -I tools/darus_ball_screw_to_csv.py SPP_v750_xS10_xE700_a5000.mat s-profile-v750-a5000.csv
 python -I tools/darus_ball_screw_to_csv.py --sweep vel_sweep_s_0_dir_pos.mat velocity-sweep-s0.csv
 python -I tools/darus_ball_screw_to_csv.py --sweep vel_sweep_s_350_dir_pos.mat velocity-sweep-s350.csv
 python -I tools/darus_ball_screw_to_csv.py --sweep vel_sweep_s_700_dir_neg.mat velocity-sweep-s700.csv

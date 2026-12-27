@@ -126,11 +126,13 @@ one's largest sway, the shipped rope 4.75e-3 off (its stretch hangs the load 5.1
 
 | What is compared | Against | Tolerance | Test |
 | --- | --- | --- | --- |
-| Per URDF (`six-axis`, `scara`, `five-axis`, `seven-axis`, `palletiser`, `arm-on-track`), at 60 random states (q, q̇, q̈) inside the joints' limits, seed 20261114: the joint torques of inverse dynamics with gravity, the gravity torques alone, the mass matrix, the flange's position and rotation | [MuJoCo](https://mujoco.org) 4.0.1 reading the same URDF files (`mj_inverse`, `mj_fullM`, the bias forces at rest, the flange body's pose), written by [`mujoco_reference.py`](../crates/machine-joint-kit/reference/mujoco_reference.py) into one committed CSV per URDF in [`reference/`](../crates/machine-joint-kit/reference/) | 1e-9 of the largest magnitude of each quantity in a state (the worst seen is 2e-14) | `*_matches_mujoco` in `machine-joint-kit/tests/reference.rs` |
+| Per URDF (`six-axis`, `scara`, `five-axis`, `seven-axis`, `palletiser`, `arm-on-track`, `franka-fr3`, `kuka-iiwa14`), at 60 random states (q, q̇, q̈) inside the joints' limits, seed 20261114: the joint torques of inverse dynamics with gravity, the gravity torques alone, the mass matrix, the flange's position and rotation | [MuJoCo](https://mujoco.org) 4.0.1 reading the same URDF files (`mj_inverse`, `mj_fullM`, the bias forces at rest, the flange body's pose), written by [`mujoco_reference.py`](../crates/machine-joint-kit/reference/mujoco_reference.py) into one committed CSV per URDF in [`reference/`](../crates/machine-joint-kit/reference/) | 1e-9 of the largest magnitude of each quantity in a state (the worst seen is 2e-14) | `*_matches_mujoco` in `machine-joint-kit/tests/reference.rs` |
 
 The crate's side is the machine as built from its config (the default configs; `arm5-tool.toml` and `arm7-tool.toml` with joint space for the five- and seven-axis arms): its loss-free rigid torques with the rotors held still (`Machine::rigid_split_torque` with no rotor acceleration), so the Newton-Euler chain of `rigid::Chain`, the mass matrix from the bodies' Jacobians, the motors' ratios and the arm's wiring are all in it; the flange from `rigid::Chain::tip`. MuJoCo is an independent implementation by other people: unlike the SciPy reference it can catch a wrong equation, not only a coding slip. Pinocchio, the first choice, has no wheel for Windows; MuJoCo has, and runs the same on Linux from the pinned [`requirements.txt`](../crates/machine-joint-kit/reference/requirements.txt). Run on 14 November 2026, the script reproduced the committed CSVs exactly. With one link's mass (six-axis, link 3) or one inertia (palletiser, forearm iyy) changed by 1 % the tests fail by 6e-3 and 6e-4.
 
 The arm on its track (`arm-on-track.csv`, added on 15 November 2026 at the end of the script's list, so that the random states of the files before it stay theirs: run again, the script left the five earlier CSVs unchanged to the byte) has the track's prismatic joint first in the chain: its force with the arm's reaction along the rails and every arm joint's torque with the track's acceleration, the whole coupling between them, are compared with MuJoCo's, through the rack's ratio (motor radians per metre). Its worst relative error is that of the other arms.
+
+The two real arms (`franka-fr3.csv`, `kuka-iiwa14.csv`, 27 December 2026, at the end of the list likewise) are compared the same way. Their URDFs, rewritten here from other projects' files, were also held against MuJoCo Menagerie's own models of the two robots at 50 random poses, once, by hand: mass matrix, gravity torques and the last link's place agree to 3e-15 for the iiwa 14 and to 8e-7 for the FR3, whose masses Menagerie rounds. Stretched out level with its 14 kg the iiwa's joint 2 carries 218.7 N m, worked out by hand from the masses and lengths, inside KUKA's 320 N m (`the_real_arms_hold_their_rated_payload_stretched_out`).
 
 The palletiser's parallelogram is the config's `arm.joint_coupling` (the URDF's five joints as sums of the four motors' joints, q_urdf = C q). MuJoCo works on the serial URDF chain at C q, C q̇, C q̈; the script takes its numbers to the motors' joints, M = Cᵀ M_urdf C and τ = Cᵀ τ_urdf, as a mimic joint would. That map is written twice (here and in `arm.rs`), so it is checked as the T-gantry's equations are: a slip, not a wrong idea.
 
@@ -243,6 +245,8 @@ What it does not cover: field weakening, iron loss, the drive's overload, the mo
 | Friction factor with guide load | (preload + load) / (preload + nominal) | 1e-12 | `friction_grows_with_payload_when_load_dependent`, axis; `guide_friction_grows_with_acceleration_and_overhang`, gantry |
 | Lost motion on reversal | The configured backlash, 8.7e-4 rad | 1 % | `lost_motion_on_reversal_equals_the_backlash`, axis |
 | Gearbox: dead zone, flanks that never pull, efficiency both ways | τη driving, τ/η driven | 1e-9 N m | `gearbox_transmits_nothing_inside_the_backlash`, `gearbox_flanks_in_contact_never_pull`, `gearbox_efficiency_loses_torque_in_the_direction_of_power_flow`, mech |
+| Gearbox with a transmission error e(s) = 1e-4 sin(20 s + 90°): at s = 0, and a quarter wave on where e′ = −2e-3 | 1 N m at the output, 0.2 N m at the rotor; there 0.998 / 5 = 0.1996 N m; no work of its own | 1e-9 N m | `a_transmission_error_moves_the_output_and_does_no_work` (`mech.rs`) |
+| Every machine started with a transmission error of 5e-4 rad (the winder and the planar motor have no elastic gear) | the rotor stands ahead by the error, the axes hold their start pose as without it | 1e-6 rad or m | `every_gearbox_takes_a_transmission_error_and_starts_at_rest_with_it` (`control.rs`) |
 | Friction feedforward from the machine's model (`drive.friction_feedforward_model = "machine"`), single axis in its cruise at 1 m/s | Guide 15 N · 1.082012 (load scale with the 2 kg payload) + 20 N s/m · 1 m/s through 0.02 m / (5 · 0.95), shaft 0.02 + 1e-4 · 250: 0.197548 N m; the velocity integrator's mean carries under 1 % of it (without the feedforward, all of it) | 1e-4 relative; 1 %; 2 % | `the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing`, axis |
 | The same on every other machine crate | Screw axis 0.529807 N m at 0.8 m/s; parallel SCARA tool turn 0.878065 N m at 30 rad/s; flying saw 1.440917 N m at 1.2 m/s (its shipped characteristic 1.440936); T-gantry 0.114638 / 0.107704 N m at 0.8 m/s in X (the gearboxes' loss on the Z axis's weight in it); linear delta −0.267867 N m; D3 0.233030, D2 0.223461, H4 0.225393 N m going down at 0.5 m/s; D4 arms 0.138255 (the gearbox loss on the weight in it, 0.114165 without), tool 0.025778 N m; hexapod 0.254378 N m rising at 0.1 m/s; planar cable robot −0.0960803 / 0.0946509 N m hauling in and paying out; in the cruises the integrators carry under 1 to 3 % of it | 1e-4 relative (hand values), 1e-5 N m (hexapod), 1e-6 N m (cable); 1 to 3 % | `the_machine_friction_feedforward_is_the_steady_friction_and_the_integrator_carries_nothing` in each crate; `the_flying_saw_s_machine_friction_feedforward_is_its_characteristic_and_the_integrator_carries_nothing`; `the_steady_friction_of_a_rising_platform_is_the_hand_calculated_one`; `the_planar_winches_steady_friction_at_the_centre_is_the_hand_calculated_one`, `the_planar_machine_friction_feedforward_takes_the_friction_off_the_integrators` |
 | Friction feedforward against the model's own steady state: the torques under which the rigid model's derivatives give no acceleration at a steady speed (Newton, the Jacobian by differences) against the loss-free feedforward plus `steady_friction` | T-gantry at (0.5, 0.25) m, Z up and down at 0.5 m/s, η 0.95, no guide friction: ±0.147822 and ±0.133410 N m; D4 at z = −0.85 m down and up at 0.5 m/s with the tool turning, and sideways: arms −0.470195 and −0.753110 N m (the arms' gearbox loss on the weight in `steady_friction`, as on the planar linkage) | 1e-9 N m (T-gantry); 5e-4 of the torque (D4: the loss on the velocity terms, which the feedforward leaves loss-free) | `the_steady_friction_has_the_gearbox_loss_on_the_weight`, gantry; `the_friction_feedforward_takes_the_loss_on_the_weight`, D4 |
@@ -955,6 +959,10 @@ The faults of `[[fault]]` ([model reference](model-reference.md#fault-injection)
 | Guide friction at severity 0.5 with the law 5 | 1 + 0.5 (5 − 1) = 3 times the Coulomb, stiction and viscous friction; with a ramp of 0.1 s from 0.01 s, 2 times at 0.06 s | 1e-12 (ramp: 1e-9) | `a_guide_friction_fault_scales_the_friction_by_the_law`, `the_severity_follows_the_start_and_the_ramp` |
 | A fault at severity 0, with the controller's own planning model | the healthy run, bit for bit | 0 (bit for bit; the matrix of every machine and machine file too) | `a_fault_at_severity_zero_leaves_the_run_bit_for_bit_as_it_was`, `faults_matrix.rs` |
 | A motor that lost 0.2 of its flux, holding a vertical axis | the same torque at 1 / 0.8 = 1.25 times the current | 1 % | `a_motor_that_lost_flux_holds_the_same_torque_at_more_current` |
+| A recording of a motor that lost 0.2 of its flux against its healthy twin | the same torque at 1 / 0.8 = 1.25 times the current | 1 % | `a_recording_shows_the_current_weaker_magnets_take` (`fault_data.rs`, as the next three) |
+| The angle recorded with an encoder that has noise at severity 1 | white noise of 1 mrad (`encoder_noise_at_full_rad`), read from the second differences | 15 % | `a_recording_is_of_the_readings_and_not_of_the_truth` |
+| A recording whose fault begins within it, up to there | the healthy recording of the same machine | 0 (bit for bit) | `a_run_is_its_healthy_twin_until_the_fault_begins` |
+| The machines a dataset draws | the same for the same seed; with 3 draws one in each third of a bound | 0 | `a_seed_gives_its_machines_again` |
 | An encoder 0.2 rad off | the carriage rests 0.2 · 0.02 / 5 = 0.8 mm short | 2 % | `an_encoder_with_an_offset_leaves_the_carriage_short_by_the_offset_over_the_ratio` |
 | A payload of 0.5 more than believed | torque 7 / 6 of the healthy one | 1 % | `a_payload_heavier_than_believed_takes_that_much_more_torque_to_hold` |
 | A dropped payload of 2 kg at 0.1 m | the weight is 4 kg not 6, and 2 · 9.81 · 0.1 = 1.96 J is the budget's row `fault` | 1 % (torque), 0.05 J | `a_dropped_payload_makes_the_drive_hold_less_and_the_energy_goes_to_the_fault_row` |
@@ -1226,9 +1234,10 @@ These compare the simulator with itself. They prove repeatability and plumbing, 
 
 ## Against measured data
 
-One public test bench, not built or measured by this project: the ball screw axis of ISW, University of Stuttgart, in
+Three public test benches, none built or measured by this project, all of ISW, University of Stuttgart: a ball screw axis,
+a [rack and pinion axis](#a-rack-and-pinion-axis) and a [robot gearbox](#a-robot-gearbox). The ball screw axis is in
 three datasets on DaRUS, all CC BY 4.0 (licence checked on each dataset's page): C. Hinze, L. Zeh 2022,
-[doi:10.18419/darus-3003](https://doi.org/10.18419/darus-3003) (the three recordings below), C. Hinze et al. 2023,
+[doi:10.18419/darus-3003](https://doi.org/10.18419/darus-3003) (the recordings below), C. Hinze et al. 2023,
 [doi:10.18419/darus-3252](https://doi.org/10.18419/darus-3252) (velocity sweeps, the speed loop's gains), and
 [doi:10.18419/darus-2563](https://doi.org/10.18419/darus-2563) (the linear direct drive's force compensation; read, not
 brought in: its constant-speed runs carry nothing the three recordings and their nut force do not, its README explains
@@ -1252,6 +1261,11 @@ is `machine.toml` as committed:
 | Sine, 0.1 to 19.9 s | check | 3.52 N m | 0.502 N m, 14.3 % | 0.461 N m, 13.1 % | 1.88 N m, 53 % | 1.20 N m, 34 % |
 | Sine, whole file | check | 34.16 N m | 1.62 N m, 4.7 % | 0.709 N m, 2.1 % | 95 N m, 278 % | 24.5 N m, 72 % |
 | Constant speed 0.1 m/s | check | 14.63 N m | 0.746 N m, 5.1 % | 0.896 N m, 6.1 % | 6.17 N m, 42 % | 3.65 N m, 25 % |
+| Constant speed 0.3 m/s | check | 18.49 N m | - | 0.881 N m, 4.8 % | - | 3.79 N m, 21 % |
+| Constant speed 0.75 m/s | check | 18.57 N m | - | 0.925 N m, 5.0 % | - | 3.52 N m, 19 % |
+| S-profile, 0.75 m/s, 5 m/s² | check | 21.36 N m | - | 1.078 N m, 5.0 % | - | 3.10 N m, 15 % |
+
+The last three were added on 26 December 2026; nothing in `machine.toml` was changed for them.
 
 On the S-profile, step by step (RMS, peak): the setpoint on the simulator's clock (below) 0.842 N m, 7.23 N m; the
 torque feedforward off 0.711, 3.85; the speed loop's gains 0.686, 2.75; the guides' presliding friction 0.425, 2.24; the
@@ -1404,6 +1418,30 @@ checks the lead read from the article number without the torque fit.
   the lead's 0.04 / 2π = 0.00637: an efficiency of 0.77 to 0.81, or a torque reading, sensor or lead off by that factor.
   The config's 0.9 is the makers' figure; with `effects.screw_lead_efficiency` the config uses 0.990 (above).
 - The held force on the constant-speed run, and the second length scale of the turn at a reversal (above).
+- The friction's rise with speed. The mean motor torque of the source's 21 constant-speed runs (5 to 750 mm/s) against the
+  config's friction: +1 % at 5 mm/s (2.02 N m), −7 to −9 % from 0.1 to 0.25 m/s, −1 % at 0.4 m/s, +10 % at 0.6 m/s and
+  +15 % at 0.75 m/s (4.97 N m measured, 5.70 simulated). The measured curve flattens, the model's viscous friction is a
+  line: least squares over the 21 runs leave 0.21 N m with a line, 0.085 with a + b v^(2/3), the law of a bearing's drag in
+  its lubricant, and 0.060 with a + b v^(1/2). The runs were compared by hand; only those in the table are in the dataset.
+
+**What the S-profile says about the friction, as probabilities** (`sim-cli posterior`, on s-profile-v300, 16 walkers, 120
+steps). The middle 90 % are 144 to 205 N of Coulomb friction (config 97.7), 344 to 589 N s/m of viscous friction (723) and
+335 to 386 kg of carriage (400): the config's three values lie outside. The recording tells the two frictions only
+together (correlation −0.93). Putting in the medians shows what such a range is worth: they hold for the recording they
+come from and for the model's law. Torque RMS in N m, with both laws of the viscous friction (carriage 400 kg, the medians
+of a run over the two frictions alone: 182 N and 489 N s/m; with `effects.film_friction` at 0.3 m/s 179 N and 481 N s/m):
+
+| Recording | config | medians | medians, film |
+| --- | --- | --- | --- |
+| s-profile-v300 (fitted) | 0.368 | 0.345 | 0.362 |
+| sine-a100-v100 | 0.709 | 0.840 | 0.887 |
+| constant-speed-v100 | 0.896 | 0.706 | 0.719 |
+| constant-speed-v300 | 0.881 | 1.065 | 1.066 |
+| constant-speed-v750 | 0.925 | 0.974 | 1.039 |
+| s-profile-v750-a5000 | 1.08 | 0.892 | 0.762 |
+
+No column wins, so the dataset's config stays as it was, with the viscous friction a line. The film's law is the best on
+the fast S-profile only and the worst on two others.
 
 **Found in the tools** by this data: the replay forced a start from rest; it now runs up to the trace's own first
 position and speed (`a_replay_starts_from_the_traces_own_speed`, cli: the sine from 3 s on, measured within ±3.42 N m,
@@ -1413,16 +1451,66 @@ viscous and Coulomb friction cannot be told apart, and the fit reports both as o
 (`the_checker_takes_the_name_of_the_folder_it_runs_in`); the inertia `identify` reads off the S-profile lies between the
 bounds the source's masses give by hand (`the_measured_ball_screw_has_the_inertia_its_masses_give`).
 
-**What this does not show.**
+### A rack and pinion axis
 
-- One machine, a horizontal ball screw axis. Nothing about belts, gearboxes, deltas, arms or gravity loads.
+[datasets/isw-rack-pinion-axis](../datasets/isw-rack-pinion-axis/): a table of 342 kg on a rack, a planetary gearbox of ratio
+16 and a pinion of 20 teeth, with a scale at the table; J. Lehner et al., [doi:10.18419/darus-6452](https://doi.org/10.18419/darus-6452)
+and [doi:10.18419/darus-6333](https://doi.org/10.18419/darus-6333), CC BY 4.0. The machine is the joint kit's `rack-axis`
+with the dataset's `machine.toml`. The friction is the authors' own curve; the play, the stiffness and the transmission
+error come from the slow run between the flanks, not from the three recordings compared here (0.3 m/s to and fro):
+
+| Recording | Peak torque | Torque, RMS | Worst | Table against motor, RMS | Without `transmission_error` | Without `rack.backlash_m` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 m/s² | 6.61 N m | 0.554 N m, 8.4 % | 3.07 N m, 46 % | 14.3 % | 22.0 % | 15.8 % |
+| 0.5 m/s² | 5.73 N m | 0.796 N m, 13.9 % | 3.07 N m, 54 % | 6.0 % | 18.1 % | 11.4 % |
+| 2 m/s² | 9.33 N m | 0.581 N m, 6.2 % | 3.76 N m, 40 % | 13.8 % | 21.0 % | 15.6 % |
+
+"Table against motor" is how far the table stands ahead of its motor, without its mean, as a share of its measured span.
+Both the transmission error and the play are needed to reach the measured course. The torque is the drive's setpoint, not a
+measurement, and the simulated 2.95 N m at 0.3 m/s is below the measured 3.15 to 3.69. The gearbox's own figures are those of
+the maker's nearest catalogued size. The dataset's README has the calculations and what is not known.
+
+### A robot gearbox
+
+A cycloidal gearbox Nabtesco RH380-N, ratio 185, on a bench of its own; C. Bauer et al., both CC BY 4.0. No machine is
+replayed: the simulator's laws for a gearbox are fitted on one recording and predict the others (`sim_components::gear_bench`).
+**One gearbox of one kind.** For another it is an indication, not a proof.
+
+**Warming up without a load** ([datasets/isw-cycloidal-warm-up](../datasets/isw-cycloidal-warm-up/),
+[doi:10.18419/darus-5015](https://doi.org/10.18419/darus-5015)). The simulator's no-load torque is a level and a drag that
+grows with the 2/3 power of speed times viscosity (the level with its 0.33 power); the oil's temperature follows from the friction's heat through two heat stores. Fitted on an
+hours-long run at 12 and 3 r/min of the output:
+
+| Value | Fitted |
+| --- | --- |
+| Drag at 3000 r/min and 20 °C | 5.05 ± 0.42 N m |
+| Level added to it, the same at every speed | 1.94 ± 0.22 N m |
+| Viscosity's slope over temperature | 4350 ± 540 K |
+| Heat stores: lubricant, housing | 39.6 kJ/K, 10.0 kJ/K |
+
+On the 11 other runs with a friction torque it is off by 0.8 to 10 % in RMS on nine, 18 % at 6 r/min and **35 % at 3 r/min**, both
+swinging to and fro from cold, where the model has too much friction. The oil's temperature, from the speed and
+the ambient alone, is within 0.4 to 1.6 K in RMS on all 12 checks, over rises of 3.7 to 31.5 K. The speeds are taken as the output's, which
+the source does not say; the dataset's README gives the reason.
+
+**Transmission error** ([datasets/isw-cycloidal-transmission-error](../datasets/isw-cycloidal-transmission-error/),
+[doi:10.18419/darus-4454](https://doi.org/10.18419/darus-4454)). Seven orders fitted on one turn without a load leave 36 %
+of the curve's RMS there. On the same gearbox turning back, warm and under ±1000 N m they leave 43 to 59 %, at four times
+the speed 74 %, where a disturbance of the bench at 0.125 Hz lies in the curve. The once-a-turn error of 34e-6 rad and the orders 45 and 46 keep
+their size and phase without a load. Under load 45, 46 and 90 change, which the model leaves out.
+
+A robot joint of the same institute ([doi:10.18419/darus-5760](https://doi.org/10.18419/darus-5760)) was read and not brought
+in: the slow part of its error differs threefold between its own series, so it is not the gearbox's.
+
+### What the measurements do not show
+
+- Two horizontal axes and one gearbox. Nothing about belts, deltas, arms or gravity loads.
 - Not the drive model: the bench's speed and position loops ran on a dSPACE board, not in the S120; the simulated S120
   loops have the bench's position gain and speed gains read off its signals, not its control law.
 - Not the current loop, the DC link, the motor's heating, the noise, or the screw's ratings and life.
-- Friction at the speeds of these recordings (0.5 mm/s to 0.3 m/s), its turn at slow reversals, and what it holds at rest
-  after a stop; not its dwell time, nor at the speeds of darus-3003's other constant-speed runs (1 to 750 mm/s, not
-  brought in).
-- A fit on one recording checked on two others and three sweeps, all from one bench, in 2022 and 2023.
+- Friction at the speeds of these recordings (0.5 mm/s to 0.75 m/s), its turn at slow reversals, and what it holds at rest
+  after a stop; not its dwell time.
+- On each bench a fit on one recording checked on others of the same bench, all from one institute.
 
 ## Hand calculations: positioning accuracy
 
@@ -1453,6 +1541,33 @@ checked on functions whose indices are known in closed form; on the machines onl
 | Single axis: slide friction against the lubricant's viscosity (which only the bearings' life reads) | RMS torque: both frictions μ* > 0 with μ = μ* (more friction, more torque in every step); the lubricant μ* = σ = 0 and Sobol' S_T = 0 with interval (0, 0) | exact | `friction_moves_the_rms_torque_and_the_lubricant_does_not`, global_sensitivity |
 | T-gantry, Morris 10 trajectories: the slackest belt section's margin against the pretension (200 to 400 N) | The section's tension rises one to one with the pretension: μ* = 200 N, σ ≈ 0 (found 200.0 N, σ 0.002 N) | as found, shown in the user guide | run by hand, not a test |
 | Python against the command line | The same rows and μ* | 1e-3 relative | `test_global_sensitivity_matches_the_cli`, sim-py |
+
+## Hand calculations: probabilities from a recording
+
+`sim-cli posterior`, `ks.posterior` (`sim_components::posterior`).
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| The ensemble sampler on a normal cloud of two values, deviations 0.01 and 0.1, correlation 0.8 | The cloud's own means, deviations and correlation | 1e-3 and 1e-2; 5 %; 0.02 | `the_ensemble_samples_a_known_cloud`, posterior |
+| The size of the differences integrated out: 20 rows with the sum of squares 19 about their mean | Student's t with 19 degrees of freedom: deviation √(1/20) · √(19/17) = 0.2364 | 3 % | `the_unknown_size_of_the_differences_is_integrated_out`, posterior |
+| Rows of a correlated series | The independent rows they are worth | as in the test | `a_correlated_series_is_worth_fewer_rows`, posterior |
+| Python against the command line | The same rows | 1e-3 relative | `test_posterior_matches_the_cli`, sim-py |
+
+## Hand calculations: friction of bearings, guides and teeth
+
+`sim-cli component` with the models `ball_bearing`, `guide` and `tooth_mesh` (`sim_components::part_friction`), and
+`effects.film_friction`.
+
+| What is compared | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Ohlendorf's loss factor of two helical FZG gear pairs | Fernandes et al., Mech. Sci. 6 (2015) 81, Table 2: 0.1639 and 0.0739 (contact ratios 1.45 and 0.93) | 0.1 %; 0.015 | `the_loss_factors_of_the_fzg_gears_are_the_published_ones`, part_friction |
+| A spur pinion of 20 teeth, module 2, on its rack, 2000 N at 1 m/s | By hand: contact ratio 1.76882, H_V 0.128493, μ 0.0673572, efficiency 0.991345; a wheel of a million teeth gives the rack's | 2e-5; 1e-6 | `a_pinion_on_its_rack_loses_the_hand_calculated_share`, part_friction |
+| The SKF model for a 6205 with and without axial load and for a 7205 B | By hand: 14.826 + 1.969, 34.724 + 4.557 and 33.835 + 18.157 N mm; at rest 0.15 G_sl | 1e-5 | `a_ball_bearings_friction_is_the_skf_models_by_hand`, part_friction |
+| Two RS1 contact seals on 31.8 mm | 0.023 · 31.8^2.25 + 2 = 57.23 N mm | 1e-6 N m | `the_contact_seals_take_what_the_table_says`, part_friction |
+| A slide's film friction | c v_f (v / v_f)^(2/3) by hand; the planned force at an eighth of v_f is twice the line's | as in the test | `the_film_drag_goes_with_the_speed_to_the_power_two_thirds`, mech; `the_film_friction_of_a_slide_reaches_the_plan`, joint kit |
+
+These check the arithmetic. No friction of a bearing, guide or tooth pair was measured for this project; SKF and the gear
+literature state their formulas for run-in parts at a steady temperature.
 
 ## Hand calculations: balancers, products, stands and laws of size
 
@@ -1599,6 +1714,27 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
 | Two loops that turn each other, each alone stable at any gain | unstable from a coupling of 1; at 0.9 all gains +1.830 dB | the same |
 | Belt axis, one motor | peak of S, phase and gain margin of its single loop, measured by `margins` | within 1 %, 0.5°, 0.2 dB |
 
+## Milling
+
+`sim-cli milling` (`sim_components::milling`).
+
+| What | Against | Tolerance | Test |
+| --- | --- | --- | --- |
+| Mean forces, torque, power and removal of a slot, with and without a helix | By hand: N b (c kr / 4 + kre / π) = 29.0986 N along, 65.4648 N across, 0.454648 N m, 285.664 W | 2e-3 | `the_mean_forces_of_a_slot_are_the_hand_calculated_ones` |
+| Peak torque of a slot | By hand, 0.482843 N m | 1e-4 | `the_peak_torque_of_a_slot_is_the_hand_calculated_one` |
+| Kienzle's force and its rise | By hand, 124.480 N and 933.597 N/mm² | 1e-3 | `kienzles_force_and_its_rise_are_the_hand_calculated_ones` |
+| Least depth and frequency with one mode | By hand, 8 ζ (1 + ζ) k / (N kr) = 4.08 mm at 1019.80 Hz | 1e-3 | `the_least_limit_of_one_mode_is_the_hand_calculated_one` |
+| The two ways to the limit, slot with four teeth, three modes, six speeds | Each other: the averaged coefficients are exact there | 2 % (seen: 0.45 %) | `the_integration_in_time_finds_the_slots_limits` |
+| Narrow cut (1 % of a turn) that doubles its period | By hand, the tooth as a blow: q = det(E + I) / (2 e12) | 3 % (seen: 1.4 %) | `a_narrow_cut_doubles_its_period_at_the_hand_calculated_depth` |
+| 42 measured limits of a slot in 7075-T651, four-flute 10 mm end mill | [Eynian, Mendeley Data](https://doi.org/10.17632/x9vvn84xgw.2) (CC BY 4.0), its impact test, force coefficients of [Olvera et al. 2018](https://doi.org/10.3390/app8081316); nothing fitted | least depth 0.38 mm against 0.30 mm measured; frequency 2.7 % rms | `a_measured_slot_chatters_near_the_calculated_depth_and_frequency` |
+| A machine's own compliance at its tool, loops closed | By hand: belt and gearbox in series when slow, the carriage's 4 kg when fast | 2e-3 | `a_machine_gives_way_as_its_springs_when_slow_and_as_its_mass_when_fast` |
+| The same for every machine and axis | Finite; the hexapod's symmetry | 1e-6 | `every_machine_gives_way_to_a_force_along_its_own_axes` |
+
+The measured limit is 21 % below the calculated one, on the unsafe side, and speed by speed the two differ by up to a
+factor of 2.6, where a lobe's peak has moved: the dataset's own point is that the running spindle's modes lie lower than
+those of the stationary one. The coefficients were measured with another tool on 7075-T6; the paper gives them without a
+unit, and N/mm² is what makes them agree with the usual values of the alloy.
+
 ## What is not validated
 
 - **Strength and margins of a real machine.** No part has been tested to failure and no loop's disk margin measured on a drive.
@@ -1618,12 +1754,12 @@ Tests in [`mimo.rs`](../crates/sim-components/src/mimo.rs) and [`full_physics.rs
   pendulum at the dwell, not what a sway sensor of a real crane reads; the input shaper is checked against the model's
   own pendulum only. The SciPy reference checks the integration, not the equations.
 
-**Against a real machine: one public measurement.**
+**Against real machines: public measurements of three benches.**
 
-- One measured machine has been compared with the simulation: a ball screw axis of ISW Stuttgart, three recordings and three velocity sweeps ([above](#against-measured-data)). The "Real traces" check of the project plan (stage D4) on the project's own axes does not exist.
+- Two measured machines have been compared with the simulation, a ball screw axis (six recordings and three velocity sweeps) and a rack and pinion axis (three recordings) of ISW Stuttgart, and one robot gearbox on a bench of its own ([above](#against-measured-data)). The "Real traces" check of the project plan (stage D4) on the project's own axes does not exist.
 - The test runs on a real axis (stage D2) have not been made.
-- Trace import, replay and fit have seen one real machine's recordings, converted to CSV by a script; a drive's own export (Startdrive, TwinCAT, CODESYS) with its column names, units and sampling is still untested.
-- The following error is compared on that one bench only, whose loops ran on a dSPACE board; drive vendors do not document their internal filters.
+- Trace import, replay and fit have seen two real machines' recordings, converted to CSV by scripts; a drive's own export (Startdrive, TwinCAT, CODESYS) with its column names, units and sampling is still untested.
+- The following error is compared on the ball screw bench only, whose loops ran on a dSPACE board; drive vendors do not document their internal filters.
 - The screw's efficiency from its lead angle (`effects.screw_lead_efficiency`): μ = 0.003 is THK's general value, not measured on any screw; the bench's fit prefers it to 0.9 through the moved mass and friction, which does not measure the efficiency by itself. Driven back the screw loses by its own efficiency, THK's back-drive formula (1 − μ / tan β) / (1 + μ tan β) with the same μ (0.98963 at the bench's lead against 0.98972 driving). The screw shaft's inertia is a solid cylinder at the nominal diameter over `screw.length_m`, journals and threads not told apart; the bench's fit leaves 54 kg of it unexplained.
 
 **Faults and wear.**

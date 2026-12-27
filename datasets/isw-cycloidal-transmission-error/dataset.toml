@@ -1,0 +1,54 @@
+# Measured on a gearbox test bench of ISW, University of Stuttgart, and published by them on DaRUS under CC BY 4.0:
+# C. Bauer et al., https://doi.org/10.18419/darus-4454, converted to CSV (README.md says how).
+
+[dataset]
+id = "isw-cycloidal-transmission-error"
+title = "Transmission error of a robot gearbox over one output turn (ISW Stuttgart, measured)"
+description = "The transmission error of a cycloidal gearbox of ratio 185 over one turn of its output: without a load, at two speeds, both ways and at two temperatures, and with 1000 N m either way. Means over 0.1 degree. Measured by ISW, University of Stuttgart (Bauer et al.), CC BY 4.0, doi:10.18419/darus-4454."
+license = "CC-BY-4.0"
+contributor = "ISW, University of Stuttgart (data published on DaRUS, doi:10.18419/darus-4454)"
+recorded = "2025-05" # [source] the month the data was published; the days of the recordings are not stated
+synthetic = false
+
+[machine]
+kind = "gearbox test bench with a load motor"
+transmission = "cycloidal gearbox Nabtesco RH380-N, ratio 185, grease RV GREASE LB00"
+mounting = "not stated"
+
+[drive]
+vendor = "Bosch Rexroth"
+family = "not stated"
+
+[motor]
+family = "MSK070D"
+rated_torque_nm = 17.5 # [source] arXiv 2610.23881, section II-A
+
+[[recording]]
+file = "unloaded-slow-cold.csv"
+test = "transmission-error"
+notes = "0 N m, -0.0436 rad/s, 26.7 degC. The one the orders are fitted on."
+
+[[recording]]
+file = "unloaded-slow-cold-back.csv"
+test = "transmission-error"
+notes = "0 N m, 0.0436 rad/s, 26.9 degC."
+
+[[recording]]
+file = "unloaded-slow-warm.csv"
+test = "transmission-error"
+notes = "0 N m, -0.0436 rad/s, 49.9 degC."
+
+[[recording]]
+file = "unloaded-fast-cold.csv"
+test = "transmission-error"
+notes = "0 N m, -0.1745 rad/s, 25.9 degC."
+
+[[recording]]
+file = "driving-1000-slow-cold.csv"
+test = "transmission-error"
+notes = "1000 N m, -0.0436 rad/s, 27.5 degC."
+
+[[recording]]
+file = "driving-minus-1000-slow-cold.csv"
+test = "transmission-error"
+notes = "-1000 N m, -0.0436 rad/s, 27.5 degC."

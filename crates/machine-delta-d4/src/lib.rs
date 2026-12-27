@@ -715,7 +715,10 @@ impl Machine for Delta4 {
     fn equilibrium(&self, tool: &[f64], state: &mut Vec<f64>, torque: &mut [f64]) {
         self.arms.equilibrium(&tool[..3], state, &mut torque[..3]);
         // Nothing holds the turn at rest: no weight turns it.
-        let rotor = self.tool.ratio() * tool[3];
+        let gear = &self.tool.gearbox;
+        // Ahead of the tool by the transmission error alone (0 without one).
+        let ahead = if self.elastic { gear.static_twist_at(tool[3], 0.0) - gear.static_twist(0.0) } else { 0.0 };
+        let rotor = self.tool.ratio() * (tool[3] + ahead);
         state.extend([tool[3], 0.0]);
         if self.elastic {
             state.extend([rotor, 0.0]);

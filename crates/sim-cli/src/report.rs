@@ -3,15 +3,18 @@
 //! command line's); the first is the one the free values are fitted on, the others are checks nothing was set from.
 //! Every frequency response's resonance is compared with the model's first mode. Written to OUT: `report.md`,
 //! `summary.csv` (torque and following error per recording and motor), `fit.csv` (the table of `fit`), `modes.csv`,
-//! `bounds.csv`, per recording `<file>-overlay.csv` and per motor `<file>-torque-<motor>.svg`.
+//! `bounds.csv`, per recording `<file>-overlay.csv` and per motor `<file>-torque-<motor>.svg`. A gearbox measured on a
+//! bench of its own (`sim_components::gear_bench`) has no machine: its laws are fitted on the first recording and predict
+//! the others, `report.md` and `gearbox.csv`.
 
 use super::{Args, Failure, fit_rows, io, machine_and_config, read};
-use sim_components::dataset::contents;
+use sim_components::dataset::{Contents, contents};
+use sim_components::gear_bench::{self, NoLoad, TwoStores};
 use sim_components::identify::parse_sweep;
 use sim_components::import::{Mapping, decode, import};
 use sim_components::motor_fit::two_mass;
 use sim_components::report::Plot;
-use sim_components::trace::{differences, overlay_csv, replay};
+use sim_components::trace::{differences, load_offsets, overlay_csv, replay};
 use sim_core::Translations;
 use std::path::Path;
 
@@ -21,6 +24,9 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     let (dir, out) = (Path::new(dir), Path::new(out));
     let data = contents(dir).map_err(|e| Failure("dataset-problem", e))?;
+    if data.recordings.first().is_some_and(|r| gear_bench::TESTS.contains(&r.test.as_str())) {
+        return bench(dir, out, &data, tr);
+    }
     // The machine and config of the command line, else the dataset's.
     let mut words = args.0.clone();
     if args.positional(1).is_none() && args.option("--machine-file").is_none() {
@@ -73,6 +79,8 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
            | Recording | Role | Motor | Rows | Peak torque | RMS difference | Worst difference | Following error, RMS difference |\n\
            | --- | --- | --- | --- | --- | --- | --- | --- |\n";
     let mut plots = String::new();
+    let mut loads = String::from("recording,role,motor,span_rad,offset_rms_rad,offset_worst_rad\n");
+    let mut load_rows = String::new();
     for (i, r) in traces.iter().enumerate() {
         let role = if i == 0 { "fit" } else { "check" };
         let text = decode(
@@ -123,10 +131,30 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
             write(&svg, &plot.svg())?;
             plots += &format!("![{}, motor {id}]({svg})\n\n", r.file);
         }
+        for (k, d) in load_offsets(&measured, &simulated).into_iter().enumerate() {
+            let (Some([rms, worst, span]), id) = (d, motors[k].id) else { continue };
+            loads += &format!("{},{role},{id},{span:.6e},{rms:.6e},{worst:.6e}\n", r.file);
+            load_rows += &format!(
+                "| {} | {role} | {id} | {span:.2e} rad | {rms:.2e} rad, {:.0} % | {worst:.2e} rad, {:.0} % |\n",
+                r.file,
+                100.0 * rms / span,
+                100.0 * worst / span
+            );
+        }
         let ids: Vec<&str> = motors.iter().map(|m| m.id).collect();
         write(&format!("{stem}-overlay.csv"), &overlay_csv(&ids, &measured, &simulated))?;
     }
     md += "\n";
+    if !load_rows.is_empty() {
+        md += "## Load against motor\n\nWhere a scale at the load was recorded: how far the load stands ahead of its \
+               motor, as a motor angle (the play, the twist and the transmission error between them), measured against \
+               the replay, each without its mean.\n\n\
+               | Recording | Role | Motor | Measured span | RMS difference | Worst difference |\n\
+               | --- | --- | --- | --- | --- | --- |\n";
+        md += &load_rows;
+        md += "\n";
+        write("loads.csv", &loads)?;
+    }
     md += &plots;
     write("summary.csv", &summary)?;
 
@@ -214,8 +242,108 @@ pub(super) fn run(args: &Args, tr: &Translations) -> Result<(), Failure> {
         md += "\n";
     }
     md += "## Files\n\n`summary.csv` the torque table, `fit.csv` the fit, `bounds.csv` the bounds, `modes.csv` the first \
-           mode (with frequency responses), per recording `*-overlay.csv` measured and simulated torque, speed and \
+           mode (with frequency responses), `loads.csv` load against motor (with a scale at the load), per recording `*-overlay.csv` measured and simulated torque, speed and \
            following error row by row, and `*-torque-*.svg` the torque plots.\n";
+    write("report.md", &md)?;
+    println!("{}", tr.tr_arg("fit-report-written", &out.join("report.md").to_string_lossy()));
+    Ok(())
+}
+
+/// The report of a gearbox's own bench: every recording of the first one's test, the first the fit, the others checks.
+fn bench(dir: &Path, out: &Path, data: &Contents, tr: &Translations) -> Result<(), Failure> {
+    sim_core::files::create_dir_all(out).map_err(io)?;
+    let write = |name: &str, text: &str| crate::write_file(&out.join(name).to_string_lossy(), text.as_bytes());
+    let test = data.recordings[0].test.as_str();
+    let mut texts = Vec::new();
+    for r in data.recordings.iter().filter(|r| r.test == test) {
+        texts.push((r.file.as_str(), read(&dir.join(&r.file).to_string_lossy())?));
+    }
+    let role = |i: usize| if i == 0 { "fit" } else { "check" };
+    let unfit = || Failure("dataset-problem", format!("{}: nothing to fit", texts[0].0));
+    let mut md = format!(
+        "# Gearbox report: {}\n\n{}\n\nDataset `{}`, {}, licence {}. Written by `sim-cli fit --dataset datasets/{} \
+         --report DIR` (sim-cli {}). The laws are the simulator's own; their values are fitted on the first recording, \
+         and the others are checks: nothing was set from them.\n\n",
+        data.id,
+        data.title,
+        data.id,
+        if data.synthetic { "synthetic (made by a simulator)" } else { "measured" },
+        data.license,
+        data.id,
+        env!("CARGO_PKG_VERSION"),
+    );
+    let mut csv;
+    if test == gear_bench::TESTS[0] {
+        let runs = texts.iter().map(|(_, t)| gear_bench::parse_warm_up(t)).collect::<Result<Vec<_>, _>>()?;
+        let law = NoLoad::fit(&runs[0]).ok_or_else(unfit)?;
+        let heat = TwoStores::fit(&runs[0]).ok_or_else(unfit)?;
+        md += &format!(
+            "## Fitted on {}\n\n| Value | Fitted | Standard error |\n| --- | --- | --- |\n\
+             | `gearbox.no_load_torque_nm`, at 3000 r/min and 20 °C | {:.3} N m | {:.3} |\n\
+             | the level that does not grow with speed, at 20 °C | {:.3} N m | {:.3} |\n\
+             | `thermal_feedback.viscosity_slope_k` | {:.0} K | {:.0} |\n\
+             | heat store of the lubricant | {:.0} J/K | |\n| heat store of the housing | {:.0} J/K | |\n\
+             | lubricant to housing | {:.1} W/K | |\n| housing to ambient | {:.1} W/K | |\n\n",
+            texts[0].0,
+            law.torque.value,
+            law.torque.error,
+            law.coulomb.value,
+            law.coulomb.error,
+            law.slope.value,
+            law.slope.error,
+            heat.lubricant,
+            heat.housing,
+            heat.inside,
+            heat.outside,
+        );
+        md += "## Prediction\n\nThe friction torque from the measured speed and lubricant temperature, on the rows that \
+               turn steadily; the lubricant's temperature from the speed and the ambient alone, over the whole \
+               recording.\n\n| Recording | Role | Mean torque | Torque, RMS difference | Worst | Lubricant's rise | \
+               Temperature, RMS difference | Worst |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+        csv = String::from(
+            "recording,role,mean_torque_nm,torque_rms_nm,torque_worst_nm,rise_k,temperature_rms_k,temperature_worst_k\n",
+        );
+        for (i, ((file, _), run)) in texts.iter().zip(&runs).enumerate() {
+            let [rms, worst, mean] = law.against(run);
+            let (t_rms, t_worst) = heat.against(&law, run);
+            let (low, high) =
+                run.lubricant.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(*t), b.max(*t)));
+            let rise = high - low;
+            csv +=
+                &format!("{file},{},{mean:.6e},{rms:.6e},{worst:.6e},{rise:.6e},{t_rms:.6e},{t_worst:.6e}\n", role(i));
+            let torque = if mean.is_finite() {
+                format!("{mean:.2} N m | {rms:.3} N m, {:.1} % | {worst:.2} N m", 100.0 * rms / mean)
+            } else {
+                "- | - | -".into()
+            };
+            md += &format!("| {file} | {} | {torque} | {rise:.1} K | {t_rms:.2} K | {t_worst:.2} K |\n", role(i));
+        }
+    } else {
+        let curves = texts.iter().map(|(_, t)| gear_bench::parse_error_curve(t)).collect::<Result<Vec<_>, _>>()?;
+        let orders = curves[0].fit().ok_or_else(unfit)?;
+        let model = sim_components::mech::TransmissionError::of(&orders);
+        md += &format!(
+            "## Fitted on {}\n\nThe orders of `gearbox.transmission_error_*`.\n\n\
+             | Order per output turn | Amplitude | Phase |\n| --- | --- | --- |\n",
+            texts[0].0
+        );
+        for [n, a, p] in &orders {
+            md += &format!("| {n:.2} | {a:.3e} rad ({:.2}″) | {:.1}° |\n", a.to_degrees() * 3600.0, p.to_degrees());
+        }
+        md += "\n## Prediction\n\nEach curve without its mean.\n\n| Recording | Role | Measured, RMS | Left by the \
+               model, RMS | Worst |\n| --- | --- | --- | --- | --- |\n";
+        csv = String::from("recording,role,measured_rms_rad,left_rms_rad,left_worst_rad\n");
+        for (i, ((file, _), curve)) in texts.iter().zip(&curves).enumerate() {
+            let [whole, rms, worst] = curve.against(&model);
+            csv += &format!("{file},{},{whole:.6e},{rms:.6e},{worst:.6e}\n", role(i));
+            md += &format!(
+                "| {file} | {} | {whole:.2e} rad | {rms:.2e} rad, {:.0} % | {worst:.2e} rad |\n",
+                role(i),
+                100.0 * rms / whole
+            );
+        }
+    }
+    write("gearbox.csv", &csv)?;
     write("report.md", &md)?;
     println!("{}", tr.tr_arg("fit-report-written", &out.join("report.md").to_string_lossy()));
     Ok(())

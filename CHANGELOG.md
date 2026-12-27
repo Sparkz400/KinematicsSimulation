@@ -13,6 +13,17 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Gearbox peak loads, trigger conditions and brake timing in stop studies. Emergency ratings are checked where known.
 - Source-clock and replay analysis for the ISW measurements, including signed bias and recording identity.
 - Zoom to original scope samples, markers at the closest operating points, X-ray tool samples and adaptive quality.
+- A rack and pinion axis and a robot gearbox as measured (ISW Stuttgart): backlash in the replay and the fit, gearbox friction by
+  load, speed and oil temperature, transmission error (`effects.transmission_error`, on every machine with an elastic gearbox), and the remaining ball screw recordings.
+- `sim-cli posterior`: what a recording says about uncertain values, as probabilities, and what that makes of the cycle's verdicts.
+- `sim-cli component`: bearing, guide and gearbox friction calculated from the parts' data.
+- `sim-cli milling`: cutting force, spindle power and the depth from which a cut chatters, on a machine or a measured tool tip.
+- Two real seven-axis arms, Franka FR3 and KUKA iiwa 14, checked against MuJoCo.
+- `sim-cli faults --dataset` and `kinematics_sim.fault_dataset`: labelled recordings of faults, of what the drives read, on machines
+  drawn from the config's bounds.
+- `kinematics_sim.gym`: every machine as a Gymnasium environment. New in Python for own controllers: `Sim.readings`, `Sim.axes`,
+  `Sim.motors`, `Sim.enabled` and `Config.drawn`.
+- [datasets/RESULTS.md](datasets/RESULTS.md): how far the simulation is from each measured machine, made by a test.
 - `sim-cli export MACHINE --out FILE`, also in the app, Python and MCP: Excel, 3MF, MuJoCo (MJCF), URDF and a ROS 2
   package, a JointTrajectory, KUKA KRL, ABB RAPID and G-code. `cad` writes 3MF; every table can be written as `.xlsx`.
 - G-code: helix, drilling cycles G73, G81, G82, G83 with G80, G98 and G99. KRL and RAPID: waits and loops with fixed
@@ -56,6 +67,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- OPC UA: a tick of the simulation could take up half of a client's write, so `command.run_path` written together with
+  `command.path` ran the path from before. A write is now taken up whole.
+- A motor whose table in a machine's default names a few values refused every other value the motors share.
 - Stop and safety studies count the holding brake's engagement delay in every stop category, and say so.
 - `safety.hazard_height_m = 0` counts as not given.
 - Derating by air and altitude is judged on the continuous torque and the winding's rise, not on the peak torque.

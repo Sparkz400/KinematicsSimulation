@@ -33,3 +33,15 @@ window_s = [0.1, 19.9]
 [[case]]
 file = "constant-speed-v100.csv"
 role = "check"
+
+[[case]]
+file = "constant-speed-v300.csv"
+role = "check"
+
+[[case]]
+file = "constant-speed-v750.csv"
+role = "check"
+
+[[case]]
+file = "s-profile-v750-a5000.csv"
+role = "check"

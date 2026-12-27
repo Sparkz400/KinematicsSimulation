@@ -78,6 +78,11 @@ stiffness_t1_nm = 110.0 # [catalogue] NRB080-05-5
 stiffness_t2_nm = 110.0 # [catalogue] NRB080-05-5
 stiffness_k2_nm_rad = 34377.5 # [catalogue] NRB080-05-5
 stiffness_k3_nm_rad = 34377.5 # [catalogue] NRB080-05-5
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 
 [motor]
 # [catalogue] 1FK2105-4AF, D 32: rotor with its brake 2.6 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])

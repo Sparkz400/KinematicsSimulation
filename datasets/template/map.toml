@@ -10,7 +10,8 @@
 #   wrap          the span at which a raw counter wraps (4294967296 for a 32-bit encoder count)
 #   time_offset_s added to this signal's times, where it was recorded on another clock
 # speed and torque_setpoint are optional: without speed it is the slope of the angle; without a torque
-# setpoint the current loop's lag is not fitted.
+# setpoint the current loop's lag is not fitted. load, optional, is a scale at the load (as motor travel, like angle): the
+# report then compares how far the load stands ahead of its motor (play, twist, transmission error).
 
 # --- SINAMICS S210 / S120 trace in Startdrive, exported as CSV ---------------------------------------
 # Siemens does not document the CSV layout; the importer finds the header line and reads units in [..].

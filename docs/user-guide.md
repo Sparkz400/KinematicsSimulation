@@ -2922,6 +2922,29 @@ sim-cli identify --trace trace.csv --map map.toml --out report.csv --overlay com
 
 fits one motor's drive train from its own trace: total inertia, viscous, Coulomb and (where the trace shows it) Stribeck friction, the LuGre presliding stiffness, a constant torque, and the lag and dead time from torque setpoint to torque and from position setpoint to position. With `--from HZ --to HZ` (a trace with a noise excitation), `--sweep FILE` or `--step-from S --step-to S --motor-inertia KGM2` (a torque step) also stiffness and damping between motor and load as a two-mass model. Every value with its standard error and 95 % interval, and how well each model reproduces the trace. Which test moves to record, at which sample rate, and how to read the result: [Measuring a drive train](measurement-procedure.md). Measured datasets are published in [datasets/](../datasets/README.md) and checked with `sim-cli check-dataset DIR`.
 
+### How sure are the fitted values?
+
+`fit` gives one best value with a standard error. `posterior` gives the range each value can have and which values the recording cannot tell apart. It replays the recording with many combinations from the ranges you name and keeps those that come close to it more often. In `datasets/isw-ball-screw-axis`:
+
+```text
+$ sim-cli posterior screw-axis --config machine.toml --trace s-profile-v300.csv --map map.toml --parameter slide.friction_coulomb_n=20:400 --parameter slide.friction_viscous_n_s_m=0:3000 --parameter mass.carriage_kg=300:600 --steps 120 --draws draws.csv
+kind,name,prior_low,prior_high,config,low_5,median,high_95,learned,holds
+parameter,slide.friction_coulomb_n,2e1,4e2,9.77e1,1.443542e2,1.783364e2,2.045803e2,0.829,
+parameter,slide.friction_viscous_n_s_m,0e0,3e3,7.23e2,3.440326e2,4.644761e2,5.885424e2,0.914,
+parameter,mass.carriage_kg,3e2,6e2,4e2,3.347838e2,3.582015e2,3.862674e2,0.805,
+Rows of channel 1: 6219 / 71 independent ones
+The recording tells these two mostly together, correlation of slide.friction_coulomb_n, slide.friction_viscous_n_s_m: -0.93
+Independent draws, and moves taken: 117 (61 %)
+```
+
+- `low_5` to `high_95` holds the middle 90 % of what is left. `learned` near 0: the recording says nothing about that value.
+- A strong correlation: only the combination is known. Do not take one median without the other, and record a motion that tells them apart, such as several speeds for Coulomb and viscous friction.
+- `--predict N` runs the machine's cycle with N of the combinations. Each verdict then has a range of margins and the share of combinations that hold the limit (`holds`). `--draws FILE` writes the combinations.
+- Few independent draws (far below 100) or few moves taken (far below 20 %): raise `--steps`.
+- It costs `--walkers` times `--steps` replays: here 1920, about ten minutes on eight cores.
+
+The ranges hold for the machine as the config models it. Where a law of the model does not fit, the values bend to make up for it: with medians from such a run three of this axis's recordings came out better and three worse (docs/validation.md). So check fitted values on a recording that took no part. Python: `ks.posterior`.
+
 ### How exact is my model?
 
 `sim-cli measure my-machine --plan runs` writes two runs and a page of instructions: `fit`, slow and fast moves of each axis on its own, and
@@ -3106,6 +3129,21 @@ Next: motor.m.torque (RMS: healthy 3.9958e-1 N m, faulty 4.6638e-1 N m, differen
 ```
 
 If neither a pattern nor a place stands out it says so: a change of level (more friction, a weaker motor) has none, a load that changes in some other way is called not clear, and one below what a drive reads its current to too small. A motor that turns only a revolution or two in the cycle (a delta's arms) seldom shows a pattern; a longer or steady move shows it better. Two axes that move together cannot be told apart by place, and a fault whose tooth comes round once in the whole travel looks like a place. It compares a simulation with itself; on a real machine the healthy run is a measurement taken when it was new.
+
+**Recordings to teach a detection.** `sim-cli faults MACHINE --dataset FOLDER` writes labelled recordings, to train and to test a program that recognises faults. `--samples N` machines (10) are drawn from the config's `[bounds]`; each runs its cycle healthy and again with each fault of `--fault`, or without one with every fault the config takes, at each share of its severity in `--severities 0.5,1`. `--onset` lets the fault begin somewhere within the recording, `--time` and `--sample-s` set its length (two passes of the cycle) and the distance of its samples (1 ms), `--seed` draws other machines.
+
+```text
+$ sim-cli faults single-axis --set effects.sensor_noise=true --set effects.drive_monitoring=true \
+      --samples 4 --severities 0.5,1 --dataset recordings
+Recordings: 852
+Kinds of fault this config does not take (the reasons are in dataset.toml): 81
+Recordings a drawn machine refused (the reasons are in runs.csv): 8
+Recordings whose fault no reading shows (difference below 0.001 in runs.csv); no detection can learn them: 175
+```
+
+The folder has `runs/00000.csv` and on, a recording each: the time, per motor what its drive reads (angle setpoint and the encoder's angle, speed setpoint and speed, torque setpoint, the current sensors' current, voltage, DC link voltage), and last the label, `fault.severity`, which is 0 until the fault begins. `runs.csv` has a line per recording: the machine it is of (`draw`), the fault's part, kind, severity and start, what tripped the drives and when, how far the readings are from the healthy run of the same machine (`difference`, over the healthy signal's range, and in which signal), and every value the machine was drawn with. `dataset.toml` says what it was made with, the columns, and the faults left out with the reason. That run takes 22 s and 260 MB. Python has it as `ks.fault_dataset`; the app and the MCP server do not have it.
+
+What to mind: the recordings of one `draw` are the same machine, so split into training and test by `draw`, never by recording, or a detector is praised for knowing the machine. Switch `effects.sensor_noise` on, without it a detector learns from digits no drive has. Look at `difference` first: a brake that no longer closes does not show in a cycle that never closes it. The laws that turn a severity into a change are examples as long as `[fault_law]` holds none of your own. `crates/sim-py/examples/fault_detection.py` is a worked example ([Python module](python.md#datasets-of-faults)).
 
 **Faults at one place.** A dent in the rail, dirt, a broken belt cord, a rack tooth: `--set 'fault=[{part="guide", kind="dent", position_m=0.3}]'` says where along the axis; without `position_m` it is the middle of the travel. `belt:bald_spot` (a stretch without teeth, which slips only on the pulley) and `belt:tracking_off` (a belt that runs off to its flange) take it too.
 
@@ -3651,10 +3689,41 @@ The app records its cycle plot during the same simulation that computes the load
 * `faults --campaign` runs each brake, selected encoder and sensor failures and bus faults separately, at full severity from startup. The intermittent PLC case alternates equal windows of slow and normal service. Frame jitter uses the configuration. The output retains refusals. `stop --gear-envelope` repeats all three stop categories at velocity and energy maxima and on the specified grid. Add `--bands` for individual bounds and `--corners` for simultaneous endpoints of two to six selected parameters. The largest observed torque and least reserve can occur in different runs. Missing emergency ratings remain undecided.
 * `margins --corners` includes the individual bounds, the named corners, all poses and payload states, with friction as configured and also off. `tune --bands` verifies and, if necessary, reduces gains after the nominal search. `tune --corners` adds the joint endpoints to that verification. The results only cover the evaluated states. For a reproducible archive use `bundle` and verify it with `rerun`. To limit automatic parallelism set `SIM_ANALYSIS_THREADS` to a positive integer before starting the process. The desktop app sets its own budget.
 
+### Milling: force, power and chatter
+
+`sim-cli milling --study examples/milling/slot-7075.toml --chart chart.csv`
+
+says what a cut takes from the spindle and from which depth it chatters. The study file names the tool, the cut, the
+material's force coefficients (as Ktc and Kte, or as Kienzle's kc1.1 and mc) and the response of the tool's tip along
+the feed (x) and across it (y): modes, or a CSV from an impact test with the columns
+`frequency_hz,real_m_n,imaginary_m_n`. No material's value is built in, and each needs its source.
+
+- `mean_force_along`, `mean_force_across`, `peak_force`, `mean_torque`, `peak_torque`, `power`, `removal`: the cut with a
+  tool that does not vibrate. `[spindle]` with `torque_nm` and `power_w` has the last torque and the power judged.
+- `depth` against its limit by the averaged coefficients (Altintas and Budak), and `depth_in_time` against the limit
+  worked out in time, tooth by tooth. For a slot the two agree. For a narrow cut trust the second: the first misses the
+  chatter that repeats every second tooth. A failing depth makes the exit code 1.
+- `best_speed` and `depth_limit_there`: the chart's speed that takes off the most without chatter.
+- `--chart` writes the limit for every speed of `[chart]`.
+
+With a machine and `--along` or `--across`, how that machine gives way at its tool, its control loops closed, is added
+to the tip's response:
+
+`sim-cli milling t-gantry --study cut.toml --along x`
+
+That matters where the machine's own modes lie near the teeth's frequency, so for a robot or a light gantry with a slow
+spindle; the 4 kHz modes of a small end mill do not see it. `depth_in_time` needs modes alone and is left out then. The
+machine's own cycle under the cutting force is another question: put the mean force into its `[process]` table.
+
+Measured against (nothing fitted): a slot in 7075-T651, least depth 0.38 mm worked out, 0.30 mm measured, chatter
+frequency within 2.6 % ([validation](validation.md#milling)). Leave a margin of that size. Not in the model: the spindle's
+modes changing with its speed (the lobes of that measurement stand 2 to 5 % lower in speed) and the flank's rubbing,
+which steadies slow cuts.
+
 ### Component studies from a cycle
 
 `sim-cli component single-axis --study examples/component-study.toml --out parts.csv`
-runs the configured cycle, then the 14 component cases in the [worked example](../examples/component-study.toml).
+runs the configured cycle, then the 17 component cases in the [worked example](../examples/component-study.toml).
 Copy the tables you need. Give each a distinct `id`, its `model`, a `source` naming the test, drawing or data sheet
 and all of that model's inputs in the indicated units. The example constants are chosen for hand calculation.
 The command rejects duplicate identifiers, missing fields, unknown fields, wrong signal units and non-finite results.
@@ -3675,12 +3744,17 @@ Each CSV row carries the resolved inputs, source, SI unit, equation and status `
 | friction, grip | Static threshold, Stribeck sliding force or slip following a step in load. Positive relative acceleration drives slip in the positive direction. Slip stops being tracked at the jaw edge. |
 | mesh | One harmonic of stiffness at a specified mesh phase, flank play, work rate from the change in stiffness and the loop area of a parallel spring-slider over a symmetric twist cycle. |
 | bearing, electric | Running loss terms at a specified operating point. Viscous drag uses a reference torque. Electrical loss uses equivalent resistances for the given current convention, fixed flux and energy per switching event. |
+| ball_bearing | Rolling, sliding and contact seal friction by the published SKF model, from the series, size, loads, speed and grease. Deep groove (`series` such as "60", "62", "63", "618") and single-row angular contact bearings ("72B", "73B", "72AC", "73AC", "angular"). `seals` is "none", "RSL", "RSH" or "RS1" (both sides). Grease or oil-air only, no oil bath drag. `radial_n` and `axial_n` act on this one bearing. |
+| guide | Drag of a profile rail guide, the makers' μW plus the seals of its carriages. The catalogue prints the seal drag (`seal_drag_n` in the guide tables). Below a tenth of the static rating the grease outweighs μW. |
+| tooth_mesh | Load-dependent loss of an involute pair (`mate = "wheel"`) or of a pinion on its rack (`mate = "rack"`): Ohlendorf's loss factor times Schlenk's coefficient of friction. Without bearings, seals and churning. |
 | thermal_pair | Two insulated bodies with constant capacities and conductance. Linear modulus and expansion over the supplied temperature interval only. |
 | gas, oil | Closed polytropic gas and local hydraulic chamber dynamics with entrained gas and leakage. Absolute pressures. No results below the specified vapour pressure. |
 | stop | Constant approach acceleration up to contact, then free compression against a spring and damper. Separation at zero force. Rebound is unavailable if the stroke runs out. |
 | fit, wear | Worst radial fit with symmetric dimensional limits and tilt. Uniform Archard wear and one constant-amplitude damage fraction on the supplied power-law curve. |
 
-These are separate component calculations. They do not feed a second load into the machine solver. Combining
+These are separate component calculations. They do not feed a second load into the machine solver.
+To use a computed friction in a machine, enter it in the config's own field, such as `slide.friction_coulomb_n` or
+`rack.efficiency`, and name the study as its source. Combining
 independent cycle peaks does not establish that they occur together. The reported stress range, wear parameters,
 material law range and component identification need independent evidence.
 

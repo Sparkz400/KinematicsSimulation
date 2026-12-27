@@ -65,6 +65,9 @@ motor_stiction = true
 # The gearbox's flanks take the load over a band beyond the backlash, with a hysteresis (gearbox.lost_motion_band_rad,
 # hysteresis_rad).
 gearbox_lost_motion = true
+# The unloaded output off the rotor's angle over the ratio, repeating with the gear's turns: pitch errors, eccentric
+# gears, tooth meshing (gearbox.transmission_error_*). Off: an axis's own error is known only once it is measured.
+transmission_error = false
 # A strain wave gear's three-segment stiffness, K1 to T1, K2 to T2, K3 beyond (gearbox.stiffness_*). Off in the shipped
 # configs.
 gearbox_stiffness_curve = false
@@ -292,6 +295,11 @@ no_load_speed_rpm = 3000.0 # [chosen]
 # stiffness). The gearbox makers publish neither for this series: half an arcmin each.
 lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
+# With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+transmission_error_orders = []
+transmission_error_amplitudes_rad = []
+transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
 stiffness_t1_nm = 110.0 # [derived] a planetary gearbox has one stiffness, stiffness_nm_rad

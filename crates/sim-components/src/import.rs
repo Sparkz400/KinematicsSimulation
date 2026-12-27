@@ -448,6 +448,8 @@ pub struct MotorMapping {
     pub speed: Option<Signal>,
     pub torque: Signal,
     pub torque_setpoint: Option<Signal>,
+    /// The load's position on a scale of its own, as the motor angle it stands for (`Trace::loads`).
+    pub load: Option<Signal>,
 }
 
 pub const FORMATS: [&str; 4] = ["csv", "sinamics", "twincat", "codesys"];
@@ -490,7 +492,7 @@ impl Mapping {
             .enumerate()
             .map(|(i, m)| {
                 let m = m.as_table().ok_or_else(|| bad("error-import-map", "[[motor]]"))?;
-                known(m, "motor.", &["id", "setpoint", "angle", "speed", "torque", "torque_setpoint"])?;
+                known(m, "motor.", &["id", "setpoint", "angle", "speed", "torque", "torque_setpoint", "load"])?;
                 let signal = |key: &str| -> Result<Option<Signal>, TraceError> {
                     m.get(key).map(|v| Signal::parse(v, key)).transpose()
                 };
@@ -502,6 +504,7 @@ impl Mapping {
                     speed: signal("speed")?,
                     torque: needed("torque")?,
                     torque_setpoint: signal("torque_setpoint")?,
+                    load: signal("load")?,
                 })
             })
             .collect::<Result<Vec<_>, TraceError>>()?;
@@ -687,6 +690,9 @@ pub fn channels(
     Ok(channels)
 }
 
+/// How many signals `import` reads per motor.
+const SIGNALS: usize = 6;
+
 /// Reads a file through a mapping: every signal converted to SI units, shifted by its time offset, and all
 /// resampled (linear) onto one grid that spans the time all of them cover, from 0.
 pub fn import(text: &str, mapping: &Mapping) -> Result<Imported, TraceError> {
@@ -699,6 +705,7 @@ pub fn import(text: &str, mapping: &Mapping) -> Result<Imported, TraceError> {
         signals.push(m.speed.as_ref().map(|s| s.convert(&channels, Quantity::Speed)).transpose()?);
         signals.push(Some(m.torque.convert(&channels, Quantity::Torque)?));
         signals.push(m.torque_setpoint.as_ref().map(|s| s.convert(&channels, Quantity::Torque)).transpose()?);
+        signals.push(m.load.as_ref().map(|s| s.convert(&channels, Quantity::Angle)).transpose()?);
     }
     let from = signals.iter().flatten().map(|(t, _)| t[0]).fold(f64::NEG_INFINITY, f64::max);
     let to = signals.iter().flatten().map(|(t, _)| t[t.len() - 1]).fold(f64::INFINITY, f64::min);
@@ -726,15 +733,16 @@ pub fn import(text: &str, mapping: &Mapping) -> Result<Imported, TraceError> {
     let mut trace = Trace { time: grid.iter().map(|t| t - from).collect(), ..Trace::default() };
     let mut torque_setpoints = Vec::new();
     for k in 0..mapping.motors.len() {
-        let angle = on_grid(&signals[5 * k + 1]).expect("angle");
-        let speed = on_grid(&signals[5 * k + 2]).unwrap_or_else(|| slope(&trace.time, &angle));
+        let angle = on_grid(&signals[SIGNALS * k + 1]).expect("angle");
+        let speed = on_grid(&signals[SIGNALS * k + 2]).unwrap_or_else(|| slope(&trace.time, &angle));
         trace.motors.push(MotorTrace {
-            setpoint: on_grid(&signals[5 * k]).expect("setpoint"),
+            setpoint: on_grid(&signals[SIGNALS * k]).expect("setpoint"),
             angle,
             speed,
-            torque: on_grid(&signals[5 * k + 3]).expect("torque"),
+            torque: on_grid(&signals[SIGNALS * k + 3]).expect("torque"),
         });
-        torque_setpoints.push(on_grid(&signals[5 * k + 4]));
+        torque_setpoints.push(on_grid(&signals[SIGNALS * k + 4]));
+        trace.loads.push(on_grid(&signals[SIGNALS * k + 5]).unwrap_or_default());
     }
     if trace.time.len() < 4 {
         return Err(bad("error-trace-short", String::new()));

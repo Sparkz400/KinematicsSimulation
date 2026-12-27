@@ -178,7 +178,7 @@ and velocity terms. The payload is a rigid body on the last link: its mass `arm.
 xy, xz, yz in the tip frame), merged into the last body by the parallel axis theorem (`Inertial::merged`).
 
 Config `[arm]`: `urdf_file` is a path, or `builtin:six-axis`, `builtin:scara`, `builtin:five-axis`,
-`builtin:seven-axis`, `builtin:palletiser` or `builtin:arm-on-track` for the examples in `crates/machine-joint-kit/urdf/`. `gear_ratios` has one
+`builtin:seven-axis`, `builtin:palletiser`, `builtin:arm-on-track`, `builtin:franka-fr3` or `builtin:kuka-iiwa14` for the files in `crates/machine-joint-kit/urdf/`. `gear_ratios` has one
 entry per motor; each motor joint's limits are in `[axis.j1]`, `[axis.j2]`, ... (`max_velocity_rad_s`, or
 `max_velocity_m_s` for a prismatic joint, and so on). The URDF's limits are the joints' stops; a continuous joint takes
 `[joint]` `min_angle_deg` and `max_angle_deg`. A prismatic joint slides on the `[screw]`, coupled to its motor (its
@@ -292,7 +292,9 @@ points (`error-path-torque`): where the motors allow only a crawl it would fill 
   names, as many as the motors or one fewer (a redundant arm); `"j1"` ahead of them makes the first joint's own position
   an axis (a track's: see [An arm on a track](#an-arm-on-a-track)). The orientation is the rotation vector (axis times angle,
   base frame) of the turn from the flange's orientation at zero joints: a URDF whose flange points down at zero is at
-  0 there, not half a turn from the base frame. With two of the three turns (the five-axis arm's rx, ry) they are where
+  0 there, not half a turn from the base frame. With `kinematics.orientation_from = "home"` (`"zero"` as shipped for the
+  examples) it is the turn from the orientation at `home_joints` instead, for an arm whose flange points up at zero and
+  down over its work, half a turn away. With two of the three turns (the five-axis arm's rx, ry) they are where
   the tool points: the shortest turn from the flange's direction along the missing axis at zero joints to where it
   points now, whose missing part is 0, whatever the joints turn the tool about that direction; the flange's angular
   checks judge that turn alone, and a move keeps them with the missing turn at 0. A pose within 0.01 rad of half a turn from that is refused
@@ -324,6 +326,28 @@ encoders' pose and turned 3.1 mrad). `config/arm5-tool.toml` and `config/arm7-to
 the six-axis arm without the flange's roll, pointing down at zero; axes x, y, z, rx, ry, where the tool points) and the
 seven-axis one (`urdf/seven-axis.urdf`: a roll joint in the upper arm; axes x, y, z, rx, ry, rz), each with a cycle of
 straight lines, for `--config` with the `urdf-arm` machine. Their proportions are generic, every value an estimate.
+
+### Two real seven-axis arms
+
+`config/franka-fr3.toml` (Franka Research 3, 3 kg) and `config/kuka-iiwa14.toml` (KUKA LBR iiwa 14 R820, 14 kg) are the
+`urdf-arm` machine with the published figures of two robots, in tool space, each with a pick and place of its rated
+payload. This project is affiliated with neither maker. What each figure rests on:
+
+| | FR3 | iiwa 14 |
+| --- | --- | --- |
+| Lengths, masses, inertias, limits | Franka's own `franka_description` | Drake's `iiwa_description` (masses are the community's), KUKA's data sheet |
+| Rotor inertia, gear ratio | the same: 0.42 and 0.32 kg cm², 120 and 80 | TU Wien 2024 (P. Ban): 4.23 to 0.19 kg cm², 160 and 100 |
+| Joint stiffness | estimate, 14700 and 8400 N m/rad, bounds 7000 to 31000 | measured by laser tracker (Ban): 44596 to 17682 N m/rad |
+| Friction after the torque sensor | identified (MuJoCo Menagerie) | identified (Ban) |
+| Friction before it (motor, gear) | that of KUKA's LWR4+ (Jubien, Gautier, Janot, IFAC 2014), an estimate here | the same: its predecessor, an estimate here |
+| Transmission error | the iiwa's, an estimate here | measured on the base joint (Chawda, Niemeyer, Disney Research 2017): 0.1 mrad, two waves per motor turn |
+| Motors, gears' ratings | estimate: TQ RoboDrive ILM and Harmonic Drive CSG of the joint's torque and speed | the types Drake's authors assume, with TQ's and Harmonic Drive's data |
+
+The torque sensors of both robots sit behind the gear. What is identified from them is therefore the joint's friction
+alone, some 0.1 to 1.1 N m; the motor and gear in front of it lose ten times that (LWR4+: 5 to 12 N m and 1.6 to
+15 N m s/rad at the joint). A model that takes the identified figure for the whole friction finds motors that run almost
+free. Not in the model: the makers' own controllers, which take the gears' twist back by those sensors (the flange here
+rests some millimetres lower under its load than the encoders say), and their collision and speed supervision.
 
 ## Telescopic shaft with two cardan joints (delta-d4)
 

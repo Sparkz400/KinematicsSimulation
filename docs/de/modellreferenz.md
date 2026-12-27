@@ -256,6 +256,20 @@ F_c ist der Coulomb-Wert aus `[slide]` mit dem Reibmoment der Muttervorspannung 
 
 Annahmen und Abkürzungen: Dahls Gesetz schließt keine kleine Schleife, ein Schlitten, der auf seiner Spindel schwingt, während eine Last an ihm zieht, rückt also mit jeder Schwingung ein wenig weiter, bis das Schwingen abgeklungen ist (12 µm an der um 5° geneigten Spindelachse mit abgeschaltetem Antrieb, `a_presliding_slide_holds_its_load_without_creeping`); keine Dämpfung der Borsten (σ₁ von LuGre), kein Anwachsen des Losbrechens mit der Haltezeit; der Wert wird bei der Geschwindigkeit innerhalb des Schritts ausgewertet; die eigene Reibung der Motorwelle bleibt geglättet. Ein Neuladen (`Sim::reconfigure`) beginnt den Zustand wieder bei 0.
 
+## Schlitten: Reibung des Schmierfilms
+
+Quelle: `ShaftFriction::viscous_at` in [`mech.rs`](../../crates/sim-components/src/mech.rs); gelesen von `RotaryJoint::linear_from_config` in [`joint.rs`](../../crates/sim-components/src/joint.rs).
+
+Wälzkörper in Öl oder Fett bremsen mit (ν n)^(2/3) (Palmgrens drehzahlabhängiges Moment; das heutige Modell von SKF hat den Exponenten 0,6). Die Kurve einer Führung, einer Mutter oder eines Lagers flacht also ab, wo eine viskose Reibung weiter steigt. Mit `effects.film_friction` folgen ihr die Schlitten des Gelenkbaukastens:
+
+```text
+F_v(v) = c v_f (|v| / v_f)^(2/3) sign(v)
+```
+
+c ist `slide.friction_viscous_n_s_m`, v_f `slide.friction_film_speed_m_s`: Bei v_f geben beide Gesetze dieselbe Kraft, darunter bremst der Film stärker, darüber schwächer. Ausgeschaltet gilt F_v = c v wie zuvor, aufs Bit.
+
+Annahmen: Der Exponent ist der des voll gefüllten Kontakts; ein Fett, das bei hoher Geschwindigkeit nicht mehr nachfließt, bremst weniger, ein warmes ebenso (auf die Reibung der Schlitten wirkt keine Temperatur). Zur Kontrolle des Exponenten aus Herstellerkurven abgelesen: Das Leerlaufmoment der Einbausätze von Harmonic Drive geht zwischen 500 und 3500 min⁻¹ mit der Drehzahl hoch 0,67 bis 0,70 bei −10 °C, 0,50 bis 0,60 bei 20 °C und 0,39 bis 0,51 bei 40 °C (`catalog/tools/harmonicdrive_no_load_readings.csv`). An der gemessenen Kugelgewindeachse bringt das Gesetz keinen klaren Gewinn (docs/de/validierung.md, „Gegen Messdaten“), ihre Konfiguration lässt es deshalb aus.
+
 ## Zahneingriff
 
 Quelle: `ToothMesh` in [`mech.rs`](../../crates/sim-components/src/mech.rs).
@@ -386,6 +400,15 @@ a              = |s − q_b|                    begrenzt auf [L/1000, L]
 ```
 
 mit A, dem Kernquerschnitt, E = 2,06e11 Pa, q dem Weg des Gelenks und q_b `screw.fixed_bearing_at_m`, dem Weg, bei dem das Festlager steht. Ohne `effects.screw_stiffness_with_position` (aus, wo es fehlt; an in den mitgelieferten Konfigurationen mit Spindel und den Maschinendateien, aus im Datensatz der vermessenen Spindel, deren Anpassung mit dem Wert des fernen Endes gemacht wurde) bekommt das Getriebe für den ganzen Hub K_screw an der weichsten Stelle (`BallScrew::softest_position`: a = L, oder L/2 bei fest-fest). Mit ihm wird das Getriebe weiterhin dort gebaut, und mit der Mutter bei s liegen seine Federn K1, K2, K3 je in Reihe mit dc = c_shaft(a) − c_shaft(softest), und die Reihenfeder des Bands ist c + dc (`Gearbox::at`; das eigene k_f der Flanken bleibt).
+
+**Der Übertragungsfehler** (`effects.transmission_error`, aus; `mech::TransmissionError`). Teilungsfehler, exzentrische Räder und der Eingriff der Zähne bringen den unbelasteten Abtrieb vom Rotorwinkel geteilt durch die Übersetzung ab, jedes Mal um denselben Betrag, wenn die Räder an derselben Stelle stehen:
+
+```text
+φ_out = s + e(s)        s = θ / i
+e(s)  = Σ A_k sin(n_k s + p_k)
+```
+
+mit n_k `gearbox.transmission_error_orders` (je Umdrehung des Abtriebs), A_k `transmission_error_amplitudes_rad` und p_k `transmission_error_phases_deg`; Σ n_k A_k muss unter 1 bleiben, sonst drehte der Abtrieb zurück. Feder, Spiel und Hysterese des Getriebes wirken auf φ_out minus Gelenk, und das Flankenmoment T kommt als T (1 + e′(s)) / i auf den Rotor zurück: die Übersetzung des Augenblicks, so dass T φ̇_out am Abtrieb die Leistung des Rotors ist und der Fehler selbst keine Arbeit leistet. Eine Zahnstange, Spindel oder Trommel hinter dem Getriebe nimmt den Fehler als Weg mit, A_k r über n_k / r. Der Fehler hängt allein vom Ort ab. An einem Zahnstangenantrieb gemessen, sagt die langsame Fahrt zwischen den Flanken die Fahrten mit 0,3 m/s auf 1,3 µm Effektivwert voraus; an einem Zykloidgetriebe bleiben Größe und Phase über Richtung, Geschwindigkeit und Temperatur gleich, nicht aber unter Last ([gegen Messdaten](validierung.md#gegen-messdaten)), was das Modell weglässt.
 
 **Die Hysterese über den Hub.** Die Hysterese (`gearbox.hysteresis_rad`, ihre Dahl-Steifigkeit `gearbox.hysteresis_stiffness_factor` mal K1) ist eine Reibung über die eigenen Flanken des Getriebes, sie wirkt also auf die eigene Verdrehung des Getriebes, die die Kraft der Feder angibt (F / K_g), nicht auf die Verdrehung x durch Getriebe und Spindel, die bei gleicher Kraft mit der Welle wächst. `Converter::apply_back` rechnet sie an der weichsten Stelle auf x um: eine Reibung T_h K1 l / K_g am Gelenk, eine Schleife, die in x 2 T_h / K1 breit ist, σ′ = series(K1 + σ) − K1. Mit der Mutter bei s lebt ihr Zustand auf y = r x, r = K1(s) / K1 (K1 x an der weichsten Stelle und K1(s) x sind dieselbe Kraft), mit T_h und σ der weichsten Stelle; in x sind das r T_h, r² σ und der Anker (y₀ / r, r z₀) (`Gearbox::at`, `commit`). Die Verdrehung des Ankers bleibt y₀ mit r daneben (`Gearbox::twist_scale`): Die Verzweigung vergleicht x r mit y₀, dem Produkt, das `commit` gespeichert hat, so dass sie am Anker nicht an der Rundung hängt, und dort richtet sie sich nach der Rate der eigenen Verdrehung des Getriebes y′ / r = x′ + x (r′ / r) s′, die eine Mutter, die bei stehender Verdrehung fährt, allein umkehrt. Die Reibung folgt K1, wie der Aufbau es hat, die Schleife behält ihre Breite in x, und eine längs des Hubs getragene Last lässt den Zustand, wo er war: Auf der Verdrehung x mit den Werten des fernen Endes zog eine konstante Kraft ihn auf, denn die Verdrehung änderte sich um F dc (1 − e^{-2} = 0,865 der Reibung am fernen Ende rutschten an einer 4/3 so steifen Stelle auf 0,131 zurück, gegen die 1,153, die sie dort jetzt hält). Die Umkehrsteifigkeit r² σ′ ist der Reihenwert der weichsten Stelle, anderswo in zweiter Ordnung von σ / K1 neben series(K1 + σ) − K1(s) (beides eigene Schätzungen des Getriebes: kein Hersteller veröffentlicht die Form der Schleife bei einer Umkehr). Der Speicher z² / (2σ′) ist der der weichsten Stelle in y; die Lage verschiebt y um x r′(s) gegen die Reibung z / r, Arbeit, die der Rotor leistet: Der Rotor spürt z x r′ / r je Einheit von s (r′ / r = −K1(s) c′(s)), und `loss_power` bucht die Änderung des Speichers längs y als gespeichert (`Gearbox::hysteresis_place`), verloren geht also z (z / T_h) y′ / r und nichts unter 0. Keine mitgelieferte Konfiguration hat eine Hysterese hinter einer Spindel, deren Steifigkeit der Mutter folgt (dort ist `effects.gearbox_lost_motion` aus oder `hysteresis_rad` 0), es verschiebt sich also keine mitgelieferte Zahl.
 

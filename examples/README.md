@@ -427,6 +427,20 @@ sim-cli project offer examples/project "Belt axis" --out offer.html
 sim-cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
 ```
 
+## A slot in aluminium: does it chatter?
+
+[`milling/slot-7075.toml`](milling/slot-7075.toml): the cut, the material and the tool tip's modes of a slot whose limit was
+measured. Beside it the tip's measured response (`tip-feed.csv`, `tip-cross-feed.csv`, to be named in place of the modes)
+and the measured limits (`stability-measured.csv`), all from Mahdi Eynian's dataset
+[10.17632/x9vvn84xgw.2](https://doi.org/10.17632/x9vvn84xgw.2), CC BY 4.0, changed as each file's head says.
+
+```bash
+sim-cli milling --study examples/milling/slot-7075.toml
+```
+
+`depth` and `depth_in_time` hold the cut's depth against the depth from which it chatters, by two methods; `best_speed`
+is the speed of the chart that takes off the most.
+
 ## Two robots in one space
 
 [`cell.toml`](cell.toml): two SCARA robots that face each other and take turns at the tray between them.

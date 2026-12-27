@@ -158,7 +158,7 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 49] = [
+const PATH_EFFECTS: [(&str, &[&str]); 51] = [
     ("gripper.jaw_", &["gripper_dynamics"]),
     ("gripper.finger_", &["gripper_dynamics"]),
     ("gripper.valve_", &["gripper_dynamics"]),
@@ -197,11 +197,13 @@ const PATH_EFFECTS: [(&str, &[&str]); 49] = [
     ("slide.friction_breakaway_n", &["slide_presliding"]),
     ("slide.friction_stribeck_m_s", &["slide_presliding"]),
     ("slide.presliding_stiffness_n_m", &["slide_presliding"]),
+    ("slide.friction_film_speed_m_s", &["film_friction"]),
     ("screw.friction_coefficient", &["screw_lead_efficiency"]),
     ("screw.fixed_bearing_at_m", &["screw_stiffness_with_position"]),
     ("gearbox.no_load_", &["gearbox_drag"]),
     ("gearbox.lost_motion_band_rad", &["gearbox_lost_motion"]),
     ("gearbox.hysteresis_rad", &["gearbox_lost_motion"]),
+    ("gearbox.transmission_error_", &["transmission_error"]),
     // The knees and the upper stiffnesses; not stiffness_nm_rad, which every model uses.
     ("gearbox.stiffness_t", &["gearbox_stiffness_curve"]),
     ("gearbox.stiffness_k", &["gearbox_stiffness_curve"]),

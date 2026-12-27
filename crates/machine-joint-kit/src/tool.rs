@@ -188,7 +188,8 @@ pub struct Pose {
     /// its range)^2 (`"joint_limits"`, `away_from_limits`).
     goal: Vec<f64>,
     weight: Vec<f64>,
-    /// The flange's orientation at zero joints, which the tool's orientation is the turn from.
+    /// The flange's orientation at zero joints, which the tool's orientation is the turn from; at the home with
+    /// `kinematics.orientation_from = "home"` (`turned_from_home`).
     zero_rot: M3,
     /// The length that weighs turns against travels (m per rad): the flange's distance from joint 2 at the home pose.
     length: f64,
@@ -233,6 +234,12 @@ impl Pose {
             max_condition,
             last: Mutex::new(None),
         })
+    }
+
+    /// The tool's turns counted from the flange's orientation at the home instead of at zero joints.
+    pub fn turned_from_home(mut self, fk: Forward) -> Self {
+        self.zero_rot = fk(&self.home).0;
+        self
     }
 
     /// A redundant arm's spare joint kept away from the joints' stops (`kinematics.redundancy = "joint_limits"`): the

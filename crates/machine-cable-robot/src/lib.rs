@@ -2027,7 +2027,7 @@ impl Machine for CableRobot {
             // At rest the gearbox holds the drum against its cable and the stops.
             let (drum_l, drum) = (self.on_drum(k, l), drum * self.paid_per(k));
             let out = -drum - j.output_torque(drum_l, 0.0);
-            let rotor = j.ratio() * (drum_l + if self.elastic { j.gearbox.static_twist(out) } else { 0.0 });
+            let rotor = j.ratio() * (drum_l + if self.elastic { j.gearbox.static_twist_at(drum_l, out) } else { 0.0 });
             free[k] = drum_l;
             rotors[k] = rotor;
             torque[k] = j.ripple.invert(out / j.ratio(), rotor);
