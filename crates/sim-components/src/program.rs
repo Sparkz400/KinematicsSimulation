@@ -143,18 +143,35 @@ pub struct Reading {
     /// Where the workpiece lies; `None`: programs are written in the machine's coordinates.
     pub frame: Option<Frame>,
     pub drawing: Drawing,
+    /// The config has a process force that is on: it acts along moves at a feed (`process`), so `notes` names a path of none.
+    pub process_force: bool,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Self { orientation_speed: ORIENTATION_SPEED, frame: None, drawing: Drawing::default() }
+        Self { orientation_speed: ORIENTATION_SPEED, frame: None, drawing: Drawing::default(), process_force: false }
     }
 }
 
 impl Reading {
     pub fn of(cfg: &sim_core::Config) -> std::result::Result<Self, sim_core::ConfigError> {
-        Ok(Self { orientation_speed: orientation_speed_of(cfg)?, frame: Frame::of(cfg)?, drawing: Drawing::of(cfg)? })
+        let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
+        let forces = cfg.get("process").ok().and_then(|p| p.as_table());
+        let acts = forces.is_some_and(|t| {
+            t.iter().any(|(k, v)| k.starts_with("force_") && k.ends_with("_n") && number(v).is_some_and(|f| f != 0.0))
+        });
+        Ok(Self {
+            orientation_speed: orientation_speed_of(cfg)?,
+            frame: Frame::of(cfg)?,
+            drawing: Drawing::of(cfg)?,
+            process_force: acts && cfg.bool("effects.process_force").unwrap_or(false),
+        })
     }
+}
+
+/// Whether a file of no known extension has robot moves, each with its speed, and not a path's pieces, which have none.
+fn robot_moves(text: &str) -> bool {
+    text.lines().any(|l| l.trim().to_ascii_lowercase().starts_with("move"))
 }
 
 fn extension(file_name: &str) -> String {
@@ -164,8 +181,8 @@ fn extension(file_name: &str) -> String {
 /// What to say beside a program's path: a translation key and its detail.
 pub type Note = (&'static str, String);
 
-/// What is worth knowing about a program that reads: a frame it names that nothing gives the values of, and what a drawing
-/// has beside its closed contours.
+/// What is worth knowing about a program that reads: a frame it names that nothing gives the values of, a process force that
+/// acts nowhere as no move of a path file has a feed, and what a drawing has beside its closed contours.
 pub fn notes(file_name: &str, text: &str, reading: &Reading) -> Vec<Note> {
     let named = |line: &str| -> Option<&'static str> {
         let line = line.to_ascii_uppercase();
@@ -215,6 +232,14 @@ pub fn notes(file_name: &str, text: &str, reading: &Reading) -> Vec<Note> {
         let more = if settings.len() > 5 { " ..." } else { "" };
         out.push(("program-note-settings", format!("{}{more}", settings[..settings.len().min(5)].join(", "))));
     }
+    let fed = match extension(file_name).as_str() {
+        "dxf" => reading.drawing.speed.is_some(),
+        "nc" | "ngc" | "gcode" | "g" | "cnc" | "tap" | "src" | "mod" | "prg" => true,
+        _ => robot_moves(text),
+    };
+    if reading.process_force && !fed {
+        out.push(("program-note-force", String::new()));
+    }
     if extension(file_name) == "dxf"
         && let Ok(found) = crate::dxf::found(text, &reading.drawing)
     {
@@ -254,7 +279,7 @@ fn read_from(file_name: &str, text: &str, axes: &[AxisInfo], start: &[f64], read
         "nc" | "ngc" | "gcode" | "g" | "cnc" | "tap" => gcode(text, axes, start),
         "src" => krl_with(text, axes, start, orientation_speed),
         "mod" | "prg" => rapid_with(text, axes, start, orientation_speed),
-        _ if text.lines().any(|l| l.trim().to_ascii_lowercase().starts_with("move")) => robot_csv(text, axes, start),
+        _ if robot_moves(text) => robot_csv(text, axes, start),
         _ => crate::path::parse(text)
             .map(|pieces| vec![Run { feed: None, caps: Vec::new(), pieces, corner: None, dwell_s: 0.0 }])
             // The first line that reads so is the one `parse` stopped at.
@@ -2191,6 +2216,18 @@ MoveC,0,0,0.5,0.5,0,0",
         let zones =
             "MoveL [[1,0,0]], v100, z10, tool0;\nMoveL [[2,0,0]], v100, z0, tool0;\nMoveL p1, v100, fine, tool0;";
         assert_eq!(notes("p.mod", zones, &Reading::default()), [("program-note-settings", "Z10 (1)".to_string())]);
+        // A process force acts along moves at a feed: a path file has none, a drawing one with its speed alone.
+        let config = |on: &str| -> sim_core::Config {
+            let text = format!("format_version = 1\neffects.process_force = {on}\nprocess.force_tangential_n = 200");
+            sim_core::Config::parse(&text).unwrap()
+        };
+        let named = |file: &str, text: &str, on: &str| {
+            let reading = Reading::of(&config(on)).unwrap();
+            notes(file, text, &reading).iter().any(|(key, _)| *key == "program-note-force")
+        };
+        assert!(named("p.path", "line,0.1,0.2", "true") && named("p.dxf", "", "true"));
+        assert!(!named("p.path", "line,0.1,0.2", "false") && !named("p.nc", "G1 X1 F600", "true"));
+        assert!(!named("p.csv", "MoveL,0.1,0.2,0.5", "true"));
     }
 
     /// Points a KRL file declares are moved to by their name, in small letters or capitals, from the program, a data list or

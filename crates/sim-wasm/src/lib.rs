@@ -1024,6 +1024,9 @@ fn size(r: &Request) -> Result<String, String> {
             if shown != "0.0000" {
                 warnings.push(tr.tr_arg("path-deviation", &shown));
             }
+            let reading = sim_components::program::Reading::of(&cfg).map_err(refused)?;
+            let notes = sim_components::program::notes("", r.extra, &reading);
+            warnings.extend(notes.iter().map(|(key, detail)| tr.tr_arg(key, detail)));
             analyse_trajectory_with(&mut sim, points, false)
         }
         None => analyse_cycle_telling(&mut sim, false, &mut first),

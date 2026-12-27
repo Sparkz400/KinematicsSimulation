@@ -19,6 +19,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "merged into zbus 6; via AccessKit in Bevy 0.20, which needs zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "merged into zbus 6; via AccessKit in Bevy 0.20, which needs zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "merged into zbus 6; via AccessKit in Bevy 0.20, which needs zbus 5" },
+    # A vulnerability, accepted on 27 December 2026: a local user can cut the app off from D-Bus, on Linux alone, and with it the
+    # screen reader; nothing is read or changed. Fixed in zbus 6.9, but AccessKit's newest release still needs zbus 5.
+    { id = "RUSTSEC-2026-0724", reason = "denial of service by a local user, Linux only; fixed in zbus 6.9, AccessKit in Bevy 0.20 needs zbus 5" },
 ]
 
 # Exactly the licences the dependency tree uses (where a crate offers a choice, the one it is used under).

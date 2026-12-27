@@ -9,6 +9,10 @@
 //! with F the least of the force the region may take and its pressure times the area that touches it. m_R is what the tool
 //! point weighs in the direction it moves, 1 / (u^T L^-1 u) with the machine's inertia L in tool space at the pose (its motors'
 //! rotors too, as they are geared to it), or M / 2 + m_L.
+//!
+//! The other parts hit too, an elbow or a turning tool faster than the tool point. Each part's places r (the ends and
+//! the middle of its capsule or box, a box's corners) move with the tool's pose x, dr/dt = J dx/dt, and weigh
+//! 1 / (w^T L^-1 w) along the unit vector n of that speed, w = J^T n. Judged by the force alone: how much of a link touches is not known.
 
 use crate::finding::{Finding, Findings};
 use crate::report::Plot;
@@ -94,9 +98,9 @@ pub fn regions(cfg: &Config) -> Result<Vec<Region>, ConfigError> {
     list.iter().enumerate().map(read).collect()
 }
 
-/// What the tool point of `machine` at `pose` weighs in the direction of `along` (per axis, zero on the turning ones), kg:
-/// 1 / (u^T L^-1 u), L from the energy the machine has at one unit of speed on each axis and on each two.
-pub fn effective_mass(machine: &dyn Machine, pose: &[f64], along: &[f64]) -> Option<f64> {
+/// The machine's inertia in tool space at `pose`, row by row, from the energy it has at one unit of speed on each axis and on
+/// each two.
+fn tool_inertia(machine: &dyn Machine, pose: &[f64]) -> Vec<f64> {
     let n = pose.len();
     let (mut rest, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
     machine.equilibrium(pose, &mut rest, &mut torque);
@@ -116,10 +120,94 @@ pub fn effective_mass(machine: &dyn Machine, pose: &[f64], along: &[f64]) -> Opt
             (inertia[i * n + j], inertia[j * n + i]) = (both, both);
         }
     }
-    let length = along.iter().map(|v| v * v).sum::<f64>().sqrt();
+    inertia
+}
+
+/// 1 / (w^T L^-1 w), kg.
+fn weight(inertia: &[f64], w: &[f64]) -> Option<f64> {
+    let gives = crate::chain::solve(inertia, w)?;
+    Some(1.0 / w.iter().zip(&gives).map(|(a, b)| a * b).sum::<f64>()).filter(|m| m.is_finite() && *m > 0.0)
+}
+
+fn norm(v: &[f64]) -> f64 {
+    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
+/// What the tool point of `machine` at `pose` weighs in the direction of `along` (per axis, zero on the turning ones), kg.
+pub fn effective_mass(machine: &dyn Machine, pose: &[f64], along: &[f64]) -> Option<f64> {
+    let length = norm(along);
     let u: Vec<f64> = along.iter().map(|v| v / length).collect();
-    let gives = crate::chain::solve(&inertia, &u)?;
-    Some(1.0 / u.iter().zip(&gives).map(|(a, b)| a * b).sum::<f64>()).filter(|m| m.is_finite() && *m > 0.0)
+    weight(&tool_inertia(machine, pose), &u)
+}
+
+/// The places at which the machine's parts are watched at `pose`, scene coordinates: the ends and the middle of
+/// the capsules' middle lines, the middle of each box and, where it can turn, its corners. A free part gives way to a hit
+/// at its corner by turning, so that its middle hits heavier.
+fn places(machine: &dyn Machine, pose: &[f64]) -> Vec<[f64; 3]> {
+    let (mut rest, mut torque) = (Vec::new(), vec![0.0; machine.motors().len()]);
+    machine.equilibrium(pose, &mut rest, &mut torque);
+    let parts = machine.own_parts(&rest);
+    let ends = parts.capsules.iter().flat_map(|c| {
+        let middle = std::array::from_fn(|i| 0.5 * (c.from[i] + c.to[i]));
+        [c.from, middle, c.to]
+    });
+    let mut out: Vec<[f64; 3]> = ends.collect();
+    for (k, part) in parts.boxes.iter().enumerate() {
+        out.push(part.centre);
+        let Some((size, turn)) = parts.turns.get(k) else { continue };
+        // A cylinder about its own y that spins grazes and does not hit: its middle line's ends.
+        let round = parts.round.get(k) == Some(&true);
+        for corner in 0..if round { 2 } else { 8 } {
+            let sign = |i: usize| if corner >> i & 1 == 1 { 0.5 } else { -0.5 };
+            let half = if round { [0.0, sign(0) * size[1], 0.0] } else { std::array::from_fn(|i| sign(i) * size[i]) };
+            out.push(std::array::from_fn(|i| part.centre[i] + (0..3).map(|j| turn[i][j] * half[j]).sum::<f64>()));
+        }
+    }
+    out
+}
+
+/// A place of the machine's parts as the tool moves: where, how fast (m/s), and what it weighs in that direction (kg).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Moving {
+    pub at: [f64; 3],
+    pub speed: f64,
+    pub mass: f64,
+}
+
+/// The places of the machine's parts that move by more than 1 mm/s while the tool is at `pose` with `rate`.
+pub fn moving_places(machine: &dyn Machine, pose: &[f64], rate: &[f64]) -> Vec<Moving> {
+    moving(machine, pose, rate, &|at| places(machine, at))
+}
+
+/// Those of the places `of` a pose that move by more than 1 mm/s.
+fn moving(machine: &dyn Machine, pose: &[f64], rate: &[f64], of: &dyn Fn(&[f64]) -> Vec<[f64; 3]>) -> Vec<Moving> {
+    /// The step of the difference quotients, m or rad.
+    const STEP: f64 = 1e-5;
+    let here = of(pose);
+    let beside: Vec<[Vec<[f64; 3]>; 2]> = (0..pose.len())
+        .map(|i| {
+            [STEP, -STEP].map(|by| {
+                let mut to = pose.to_vec();
+                to[i] += by;
+                of(&to)
+            })
+        })
+        .collect();
+    if beside.iter().flatten().any(|b| b.len() != here.len()) {
+        return Vec::new();
+    }
+    let inertia = tool_inertia(machine, pose);
+    let moves = |(k, at): (usize, &[f64; 3])| {
+        let by = |i: usize, axis: usize| (beside[i][0][k][axis] - beside[i][1][k][axis]) / (2.0 * STEP);
+        let v: [f64; 3] = std::array::from_fn(|a| (0..pose.len()).map(|i| by(i, a) * rate[i]).sum());
+        let speed = norm(&v);
+        if !speed.is_finite() || speed < 1e-3 {
+            return None;
+        }
+        let w: Vec<f64> = (0..pose.len()).map(|i| (0..3).map(|a| by(i, a) * v[a] / speed).sum()).collect();
+        Some(Moving { at: *at, speed, mass: weight(&inertia, &w)? })
+    };
+    here.iter().enumerate().filter_map(moves).collect()
 }
 
 /// One region over the pass.
@@ -131,9 +219,11 @@ struct Watched {
     over: f64,
     held: f64,
     stretches: Vec<[f64; 2]>,
+    /// As `worst`, of the machine's parts, with when and where.
+    part: Option<([f64; 2], f64, [f64; 3])>,
 }
 
-/// The config's cycle or path run once, its tool's speed judged every millisecond against each region.
+/// The config's cycle or path run once, the speed of its tool and of its parts judged every millisecond against each region.
 pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError> {
     let regions = regions(cfg)?;
     let area = practice::number(cfg, "body_contact.area_m2", 0.0)?;
@@ -147,7 +237,9 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
     let axes = sim.machine.axes().to_vec();
     let ways: Vec<usize> =
         (0..axes.len()).filter(|i| axes[*i].unit == "m" && ["x", "y", "z"].contains(&axes[*i].id)).collect();
-    if ways.is_empty() {
+    // An arm posed by its joints has its tool point in the scene alone.
+    let by_joints = ways.is_empty();
+    if by_joints && sim.machine.scene_point(sim.control.planned_pos()).is_none() {
         return Err(ConfigError::Part("contact-no-tool-point", entry.id.into()));
     }
     let every = (1e-3 / sim.dt).round().max(1.0) as u64;
@@ -161,6 +253,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
             over: 0.0,
             held: 0.0,
             stretches: Vec::new(),
+            part: None,
         })
         .collect();
     let (mut pose, mut rate) = (vec![0.0; axes.len()], vec![0.0; axes.len()]);
@@ -174,34 +267,51 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
         crate::analysis::check_cancelled();
         sim.machine.tool_state(&sim.state, &mut pose, &mut rate);
         let along: Vec<f64> = (0..axes.len()).map(|i| if ways.contains(&i) { rate[i] } else { 0.0 }).collect();
-        let speed = along.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let point = |at: &[f64]| sim.machine.scene_point(at).into_iter().collect::<Vec<_>>();
+        let turned = by_joints.then(|| moving(sim.machine.as_ref(), &pose, &rate, &point).first().copied());
+        let speed = turned.map_or_else(|| norm(&along), |tool| tool.map_or(0.0, |t| t.speed));
         let time = sim.time();
-        // At a crawl there is no direction to weigh the machine in, and nothing to judge.
-        if speed < 1e-3 {
-            watched.iter_mut().for_each(|w| w.held += dt);
-            run.push([time, speed]);
-            allowed.push([time, f64::NAN]);
-            continue;
+        let half = halves[usize::from(sim.control.payload_attached)];
+        let mut parts = moving_places(sim.machine.as_ref(), &pose, &rate);
+        if simple {
+            parts.iter_mut().for_each(|p| p.mass = half);
         }
+        // At a crawl there is no direction to weigh the machine in, and nothing to judge at the tool point.
         let moving = match simple {
-            true => halves[usize::from(sim.control.payload_attached)],
+            _ if speed < 1e-3 => None,
+            true => Some(half),
             // A pose the tool has only reached by a spring's give may be none the machine can stand in.
-            false => match effective_mass(sim.machine.as_ref(), &pose, &along) {
-                Some(mass) => mass,
+            false => match turned
+                .map_or_else(|| effective_mass(sim.machine.as_ref(), &pose, &along), |tool| tool.map(|t| t.mass))
+            {
+                Some(mass) => Some(mass),
                 None => return Err(ConfigError::Part("contact-no-mass", format!("{time:.3} s"))),
             },
         };
-        weights = [weights[0].min(moving), weights[1].max(moving)];
+        if let Some(moving) = moving {
+            weights = [weights[0].min(moving), weights[1].max(moving)];
+        }
         let mut least = f64::INFINITY;
         for w in &mut watched {
-            let may = w.region.permitted_speed(moving, area);
-            least = least.min(may);
-            w.least = w.least.min(may);
-            if speed / may > w.worst[0] / w.worst[1] {
-                w.worst = [speed, may];
+            let mut use_of = 0.0;
+            if let Some(moving) = moving {
+                let may = w.region.permitted_speed(moving, area);
+                least = least.min(may);
+                w.least = w.least.min(may);
+                use_of = speed / may;
+                if use_of > w.worst[0] / w.worst[1] {
+                    w.worst = [speed, may];
+                }
             }
-            w.held += dt * (speed / may).max(1.0);
-            if speed > may {
+            for p in &parts {
+                let may = w.region.permitted_speed(p.mass, 0.0);
+                use_of = f64::max(use_of, p.speed / may);
+                if w.part.is_none_or(|(worst, ..)| p.speed / may > worst[0] / worst[1]) {
+                    w.part = Some(([p.speed, may], time, p.at));
+                }
+            }
+            w.held += dt * use_of.max(1.0);
+            if use_of > 1.0 {
                 w.over += dt;
                 match w.stretches.last_mut().filter(|s| time - s[1] < 1.5 * dt) {
                     Some(s) => s[1] = time,
@@ -210,7 +320,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
             }
         }
         run.push([time, speed]);
-        allowed.push([time, least]);
+        allowed.push([time, if moving.is_some() { least } else { f64::NAN }]);
     }
     let whole = stop::passed(&sim);
     let mut found = Findings::new("contact-title");
@@ -221,11 +331,14 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
     }
     for w in &watched {
         let name = w.region.name.as_str();
-        let mut judged = Finding::new("contact_speed", name, w.worst[0], "m/s").at_most(w.worst[1]);
-        if !whole && judged.ok == Some(true) {
-            judged.ok = None;
+        for (quantity, worst) in [("contact_speed", Some(w.worst)), ("contact_part_speed", w.part.map(|p| p.0))] {
+            let Some([speed, may]) = worst else { continue };
+            let mut judged = Finding::new(quantity, name, speed, "m/s").at_most(may);
+            if !whole && judged.ok == Some(true) {
+                judged.ok = None;
+            }
+            found.rows.push(judged);
         }
-        found.rows.push(judged);
         found.rows.push(Finding::new("contact_least_speed", name, w.least, "m/s"));
         found.rows.push(Finding::new("contact_time_over", name, w.over, "s"));
         found.rows.push(Finding::new("contact_held_time", name, w.held, "s"));
@@ -238,12 +351,17 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
         }
         found.note("contact-where", format!("{}: {}", w.region.name, told.join(", ")));
     }
+    let tightest = watched.iter().filter_map(|w| Some((w, w.part?)));
+    if let Some((w, (_, time, at))) = tightest.max_by(|a, b| (a.1.0[0] / a.1.0[1]).total_cmp(&(b.1.0[0] / b.1.0[1]))) {
+        let place = at.map(|x| format!("{x:.2}")).join(", ");
+        found.note("contact-part-where", format!("{}: {time:.3} s, ({place}) m", w.region.name));
+    }
     if !whole {
         found.note("stop-pass-cut", "");
     }
     found.note("contact-estimate", "");
     found.note("contact-head", "");
-    found.note("contact-tool-point", "");
+    found.note(if watched.iter().any(|w| w.part.is_some()) { "contact-parts" } else { "contact-tool-point" }, "");
     if area == 0.0 {
         found.note("contact-pressure-not-judged", "body_contact.area_m2 = 0");
     } else {

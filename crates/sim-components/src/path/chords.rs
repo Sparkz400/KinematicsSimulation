@@ -29,6 +29,40 @@ pub(super) fn merged(geo: Vec<Geo>, caps: Vec<f64>, turning: Option<usize>) -> (
     (out, kept)
 }
 
+/// The first line and the one after it as one, where the path would run on straight but for its start, which is the machine's
+/// setpoint and not a place the path gives: a machine at rest stands off its start pose by what its weight and friction
+/// give, some 0.1 mm. Laid from there to the first stated end the path has a kink no program means, at which it brakes.
+/// Joined within `slack`, as an arc is laid through that start (`given_fed`), and how far that moves the path at most.
+pub(super) fn straight_from_rest(
+    mut geo: Vec<Geo>,
+    mut caps: Vec<f64>,
+    turning: Option<usize>,
+    slack: f64,
+) -> (Vec<Geo>, Vec<f64>, f64) {
+    let ([Geo::Line { from, dir, .. }, Geo::Line { from: middle, dir: on, length: more }, ..], [cap, own, ..]) =
+        (&geo[..], &caps[..])
+    else {
+        return (geo, caps, 0.0);
+    };
+    let still = turning.is_none_or(|k| dir[k..].iter().chain(&on[k..]).all(|d| *d == 0.0));
+    let back: Vec<f64> = middle.iter().zip(from).map(|(m, f)| m - f).collect();
+    let along: f64 = back.iter().zip(on).map(|(b, d)| b * d).sum();
+    let off = back.iter().zip(on).map(|(b, d)| (b - along * d).powi(2)).sum::<f64>().sqrt();
+    // Lines that go on turning little are a curve's chords (`smoothed_chords`), and their first corner is meant.
+    let chords = matches!(geo.get(2), Some(Geo::Line { dir: next, .. }) if distance(next, on) < SHARP);
+    // Shorter than it is off, it is no start of that line.
+    if chords || !still || !same_cap(*cap, *own) || off > slack || along <= off {
+        return (geo, caps, 0.0);
+    }
+    let end: Vec<f64> = middle.iter().zip(on).map(|(p, d)| p + more * d).collect();
+    let length = distance(from, &end);
+    let dir = end.iter().zip(from).map(|(e, f)| (e - f) / length).collect();
+    geo[1] = Geo::Line { from: from.clone(), dir, length };
+    geo.remove(0);
+    caps.remove(0);
+    (geo, caps, off)
+}
+
 /// One feed, a rounding apart per block (its length over its time), is one cap; the infinite one is equal to itself.
 pub(super) fn same_cap(a: f64, b: f64) -> bool {
     a == b || (a - b).abs() <= 1e-9 * a
@@ -372,6 +406,18 @@ mod tests {
             let fast = took(&time_optimal(&start, &cut(n), 0.0));
             assert!((fast - whole).abs() < 1.5e-3, "{fast} s in {n} pieces, {whole} s in one");
         }
+        // From rest 0.07 mm beside its first point, which a machine's weight does: a line of 0.8 m still, not one with a kink
+        // (before: 1.283 s in 2 pieces). Its first stated point is passed within the 0.07 mm. A corner of 1 mm stays one.
+        let sagged = [0.1, 0.1 + 7e-5];
+        for n in [1, 2, 200] {
+            let pieces = cut(n);
+            let points = plan(&axes, &sagged, &pieces, 1e-3, 0.0, ARC_SLACK).unwrap();
+            assert!((took(&points) - 1.18).abs() < 1.5e-3, "{} s in {n} pieces from rest", took(&points));
+            let off = deviation(&axes, &sagged, &pieces, 0.0, ARC_SLACK).unwrap();
+            assert!(off <= 7e-5 + 1e-12 && (off > 0.0) == (n > 1), "{off} m in {n} pieces");
+        }
+        let corner = plan(&axes, &[0.1, 0.101], &cut(2), 1e-3, 0.0, ARC_SLACK).unwrap();
+        assert!(took(&corner) > 1.25, "{} s", took(&corner));
         for n in [1, 90] {
             let corners = half_circle(n);
             let points = plan_at(&axes, &corners[0], &arcs(&corners), 1e-3, 0.0, ARC_SLACK, 0.1).unwrap();

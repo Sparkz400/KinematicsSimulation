@@ -382,7 +382,7 @@ fit-no-effect = No effect on the motor torques, so not fitted: { $arg }.
 fit-move-not-excited = No stiffness from this trace: its moves do not ring the load on its springs enough against the noise (the best factor { $arg }; a standard error above a tenth of the factor, the factor at an end of 0.25 to 4, or a ringing power below 1.25 times what the fitted replay leaves, is refused). Moves with steeper acceleration ramps, at higher speed, or a sweep do.
 fit-move-stiffness = Stiffness between motor and load, from the moves: { $arg }. Scale the stiffness the fit replayed (the belts' unless --stiffness-key named another) by this factor. It holds only once the masses are right, so correct those first and fit again.
 fit-move-no-key = No stiffness from this trace: the config has no number at { $arg }. Name the spring between motor and load with --stiffness-key.
-path-deviation = The planned path is off the given lines and arcs by up to { $arg } mm (transition curves, and arcs that end beside their stated end).
+path-deviation = The planned path is off the given lines and arcs by up to { $arg } mm (transition curves, arcs that end beside their stated end, and a first line laid straight from where the machine stands at rest).
 effect-cable_chain = Cable chain
 group-cable_chain = Cable chain
 param-length_at_zero_m = Chain length carried at x = 0 [m]
@@ -889,6 +889,7 @@ program-note-frame = The program names a workpiece frame whose place this file d
 program-note-contours = Contours in the drawing: { $arg }
 program-note-open = Contours that do not close, with their two ends [mm]: { $arg }
 program-note-skipped = Not read in the drawing: { $arg }
+program-note-force = The process force acts along moves at a feed only, and no move of this path has one: the result is without the force. A program gives a feed (G1 with F, a robot move with its speed), a drawing program.dxf_speed_m_s.
 program-note-settings = The program sets accelerations, axis speeds or approximations; the config's stand in their place: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
@@ -2295,6 +2296,7 @@ finding-contact-held-time = Time of the pass held to the permitted speed
 finding-contact-least-mass = Least mass the tool hits with
 finding-contact-largest-mass = Largest mass the tool hits with
 finding-contact-speed = Speed where it comes nearest to the permitted one or exceeds it most
+finding-contact-part-speed = The same of the machine's other parts: links, elbows, a turning tool, by the force alone
 finding-contact-least-speed = Lowest permitted speed over the pass
 finding-contact-time-over = Time above the permitted speed
 contact-line-speed = Speed of the tool
@@ -2302,6 +2304,8 @@ contact-line-permitted = Permitted for the most sensitive region judged
 contact-where = The most limiting region and when the speed is above what it permits: { $arg }
 contact-estimate = An estimate for the layout, no replacement for the measurement of force and pressure on the finished machine, and no safety proof. A free contact with a person who stands still is worked out; one who walks towards the tool adds their own speed. Clamping is not judged.
 contact-head = Not judged: skull, forehead and face. The table gives them no higher value for a transient contact; a contact with them has to be ruled out.
+contact-part-where = Where one of the machine's parts comes nearest to what a region permits, in the 3D view's coordinates: { $arg }
+contact-parts = The machine's parts are judged at the ends and in the middle of links and boxes and at the boxes' corners, by the force alone: how much of a link touches is not known. An edge asks more pressure of the skin. Clamping between two parts is not judged.
 contact-tool-point = Judged at the tool point only. Links, elbows and a tool that turns can hit faster or heavier.
 contact-pressure-not-judged = The pressure on the skin is not judged, because the contact area or the permitted pressure is not given: { $arg }
 contact-source = Permitted forces and pressures: DGUV-Information FB HM-080 (08/2017), table A.2, transient contact twice the quasi-static one. Masses and spring constants of the regions: arXiv 2311.13814, table 1. Check them against the edition of the standard that applies to you.

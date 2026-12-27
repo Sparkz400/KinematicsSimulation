@@ -44,6 +44,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Browser page: floor, shadows, materials and detailed parts; forces and torques with values; keyboard control.
 - `sim-cli contact`: how fast the tool may hit a person, by body region, and the cycle time when held to it. An estimate
   for the layout, no replacement for the measurement on the finished machine.
+- `contact` judges the machine's other parts too (`contact_part_speed`): an elbow or a turning tool can hit faster than the tool
+  point. Arms posed by their joints (the SCARA and the six-axis arm) are judged; they were refused.
+- A process force on a path whose moves have no feed acts nowhere: the result says so.
 - `sim-cli cell`: several robots in one space, their least distance and their waits for shared zones.
 - Tool changer: the tools' masses, the coupling time, and the checks `tool-coupling-force` and `tool-coupling-moment`.
 - Tasks turn a part between pick and place (`pick_deg`, `place_deg`, `payload_inertia_kgm2`).
@@ -82,6 +85,9 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Velocity gains retuned over every bound on six machines (flying saw, rotary knife, parallel SCARA, wafer handler and others).
 - The 3D view on a slow or software-rendered card: frames piled up in memory until it ran out and the picture stayed
   black. At most two are under way now.
+- Limits of a machine file's screws and racks read "not stated", though the file names their source.
+- A line cut into pieces took up to 16 % longer when a machine began it from rest: its weight holds it some 0.1 mm off the
+  start pose, which made a kink at the first point.
 - A line or an arc cut into pieces took longer than the whole one. A larger corner tolerance could take longer than a
   smaller one.
 - Motors with a holding brake have the rotor with the brake: some 45 configs left it out (1FK2105-4AF 2.6 instead of

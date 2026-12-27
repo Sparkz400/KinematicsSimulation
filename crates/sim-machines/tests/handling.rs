@@ -3,7 +3,7 @@
 
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_components::cell::Cell;
-use sim_components::contact::{effective_mass, study};
+use sim_components::contact::{effective_mass, moving_places, study};
 use sim_components::control::Command;
 use sim_components::finding::{Finding, Findings};
 use sim_components::{Sim, load_config, set_config_text};
@@ -69,6 +69,44 @@ fn a_cycle_held_to_the_permitted_speed_takes_that_long() {
     assert_eq!(row(&free, "contact_speed", "skin").ok, Some(true));
     let (held, own) = (row(&free, "contact_held_time", "skin").value, row(&free, "contact_cycle_time", "").value);
     assert!((held - own).abs() < 2e-3 && row(&free, "contact_time_over", "skin").value == 0.0, "{held} {own}");
+}
+
+/// The carriage's box goes as fast as the tool and weighs the same 8.356 kg, wherever it is hit.
+#[test]
+fn a_part_that_only_slides_hits_as_the_tool_does() {
+    let machine = (axis().build)(&axis_with(None, "", &[])).unwrap();
+    let parts = moving_places(machine.as_ref(), &[0.5], &[-0.3]);
+    assert!(!parts.is_empty());
+    for p in parts {
+        assert!((p.speed - 0.3).abs() < 1e-6 && (p.mass - 6.0 - DRIVE_KG).abs() < 1e-4, "{p:?}");
+    }
+}
+
+/// The SCARA (0.325 and 0.275 m) turning in its first joint alone at 2 rad/s: the elbow goes 0.65 m/s. Stretched out, the
+/// tool goes 1.2 m/s on a circle of 0.6 m. An arm posed by its joints was refused before, though its tool point is known.
+/// Bent back at 2.4 rad the elbow is further out than the tool, sqrt(0.325^2 + 0.275^2 + 2 * 0.325 * 0.275 cos 2.4) =
+/// 0.22235 m from the axis, and goes faster.
+#[test]
+fn an_elbow_can_hit_faster_than_the_tool() {
+    let arm = find("scara").unwrap();
+    let machine = (arm.build)(&arm.config()).unwrap();
+    let fastest = |pose: &[f64]| {
+        let at = |p: &sim_components::contact::Moving| (p.at[0].hypot(p.at[1]), p.speed);
+        moving_places(machine.as_ref(), pose, &[2.0, 0.0, 0.0, 0.0]).iter().map(at).collect::<Vec<_>>()
+    };
+    for (pose, reach) in [([0.0, 0.0, 0.05, 0.0], 0.6), ([0.0, 2.4, 0.05, 0.0], 0.325)] {
+        let places = fastest(&pose);
+        // Every place goes its distance from the axis times 2 rad/s.
+        assert!(places.iter().all(|(r, v)| (v - 2.0 * r).abs() < 1e-6), "{places:?}");
+        assert!(places.iter().any(|(r, _)| (r - 0.325).abs() < 1e-3), "{places:?}");
+        assert!(places.iter().any(|(r, _)| (r - reach).abs() < 1e-3), "{places:?}");
+        let tool = machine.scene_point(&pose).unwrap();
+        let tool = tool[0].hypot(tool[1]);
+        assert!((tool - if pose[1] == 0.0 { 0.6 } else { 0.22235 }).abs() < 1e-4, "{tool}");
+    }
+    let found = study(arm, &arm.config()).unwrap();
+    let (tool, part) = (row(&found, "contact_speed", "neck"), row(&found, "contact_part_speed", "neck"));
+    assert!(tool.value > 0.5 && part.value > tool.value, "{tool:?} {part:?}");
 }
 
 const TOOLED: &str = "[[cycle.segment]]\ntarget = [0.1]\ndwell_s = 0.0\npayload = false\ntool = \"gripper\"\n\

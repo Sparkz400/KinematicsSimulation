@@ -2246,11 +2246,14 @@ auch der Druck beurteilt.
 Je Körperregion steht da, wie schnell das Werkzeug höchstens fährt und was dort zulässig ist, wie lange es zu schnell ist und
 wie lange der Zyklus dauern würde, wenn er überall auf die zulässige Geschwindigkeit gebremst würde. Ohne eigene Werte gelten zehn Regionen
 aus der DGUV-Information FB HM-080 (August 2017, Tabelle A.2) mit den Steifigkeiten und Massen aus arXiv 2311.13814
-(Tabelle 1). Der Kopf fehlt darin: Ihn darf eine fahrende Maschine nicht treffen. Eigene Regionen stehen in
+(Tabelle 1). Neben dem Werkzeug werden die übrigen Teile der Maschine beurteilt: Ein Ellbogen, ein Unterarm oder ein drehendes
+Werkzeug ist oft schneller. `contact_part_speed` nennt die Stelle, die der Grenze am nächsten kommt, nur nach der Kraft, denn wie
+viel von einem Glied berührt, ist nicht bekannt. Der mitgelieferte SCARA hält die Grenze am Hals mit dem Werkzeug ein (1,15 von
+1,27 m/s), mit dem Ellbogen nicht (1,40 von 1,30 m/s). Der Kopf fehlt darin: Ihn darf eine fahrende Maschine nicht treffen. Eigene Regionen stehen in
 [`[[body_contact.region]]`](../config-reference.md#contact-with-a-person), siehe [`examples/contact.toml`](../../examples/contact.toml).
 
 **Das ist eine Abschätzung für die Auslegung und ersetzt nicht die Messung** von Kraft und Druck an der fertigen Maschine, auch nicht die
-Risikobeurteilung. Beurteilt ist nur der Werkzeugpunkt, kein Ellbogen; eine eingeklemmte Hand wird nicht beurteilt. In der App steht es im
+Risikobeurteilung. Die Teile sind an ihren Enden, Mitten und Ecken beurteilt; eine eingeklemmte Hand wird nicht beurteilt. In der App steht es im
 Reiter Inbetriebnahme, in Python und über MCP als `contact_limits`.
 
 ### Wie genau die Maschine gebaut werden muss

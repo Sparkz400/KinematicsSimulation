@@ -442,7 +442,7 @@ With `effects.cable_chain`: the chain is fixed at the x = 0 end, so half of ever
 
 ## `[process]`
 
-With `effects.process_force`: a force on the tool tip (single axis: on the carriage) while the cycle dwells. On a program (`--path`) the same force acts along the moves at a feed (G1, G2, G3, a RAPID move at a speed, a KRL LIN or CIRC at `$VEL.CP`), and with it the three of the path's own directions below. Rapids, moves at the axes' limits, a path file and a program's dwells have none.
+With `effects.process_force`: a force on the tool tip (single axis: on the carriage) while the cycle dwells. On a program (`--path`) the same force acts along the moves at a feed (G1, G2, G3, a RAPID move at a speed, a KRL LIN or CIRC at `$VEL.CP`), and with it the three of the path's own directions below. Rapids, moves at the axes' limits, a path file and a program's dwells have none; the result says so where no move of the path has a feed.
 
 | Key | In | Unit | Meaning | Source |
 | --- | --- | --- | --- | --- |
@@ -2609,7 +2609,7 @@ It is an estimate, no replacement for the measurement.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `body_contact.area_m2` | 0.0 | What of the tool touches first, m²; 0: not given, and the pressure is not judged |
+| `body_contact.area_m2` | 0.0 | What of the tool touches first, m²; 0: not given, and the pressure is not judged. The machine's other parts are judged by the force alone |
 | `body_contact.mass` | `"inertia"` | What the machine weighs in the hit: from its own masses at each pose, or `"half"`: `moving_mass_kg` / 2 + `tool_mass_kg` + the payload held |
 | `body_contact.moving_mass_kg` | 0.0 | With `"half"`: all that moves of the machine without its load; it has to be given |
 | `body_contact.tool_mass_kg` | 0.0 | With `"half"`: the tool, where the payload is not all that hangs on the flange |

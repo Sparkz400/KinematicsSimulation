@@ -332,6 +332,8 @@ struct Direct {
     /// `ratings.shaft_max_radial_load_n` of its motor, where set: what a rack's pinion may load the gearbox's output
     /// shaft with sideways (`RackPinion::radial_load`).
     radial_limit: Option<f64>,
+    /// The file's table its values come from (`values_config`), which its checks' `limit_keys` name.
+    table: Option<String>,
 }
 
 enum DirectKind {
@@ -917,6 +919,11 @@ impl ConfigMachine {
                 lever,
                 required_life: own.f64("ratings.required_life_h").ok(),
                 radial_limit: own.f64("ratings.shaft_max_radial_load_n").ok(),
+                table: match &d.transmission {
+                    Transmission::Screw { values } | Transmission::Rack { values } => Some(values.clone()),
+                    Transmission::Rotary { strain_wave, .. } => strain_wave.clone(),
+                    _ => None,
+                },
             }));
         }
         for (gear, _) in gears.iter_mut().zip(&direct).filter(|(_, d)| d.is_none()) {
@@ -4770,6 +4777,7 @@ impl Machine for ConfigMachine {
         for (kk, d) in self.direct.iter().enumerate() {
             let Some(d) = d else { continue };
             let id = self.motors[kk].id;
+            let first = out.len();
             match &d.kind {
                 DirectKind::Screw(screw) => out.extend(screw.rating_checks(id, kk, d.required_life)),
                 DirectKind::Rack(rack) => {
@@ -4788,6 +4796,13 @@ impl Machine for ConfigMachine {
                     out.extend(d.required_life.map(|life| gear.rating_check(id, kk, life)))
                 }
                 _ => {}
+            }
+            // The parts name their values by the layout they read (`screw.`), the file by its own table (`screw_z.`).
+            let Some(table) = &d.table else { continue };
+            for key in out[first..].iter_mut().flat_map(|c| &mut c.limit_keys) {
+                if let Some(("screw" | "rack" | "strain_wave", name)) = key.split_once('.') {
+                    *key = format!("{table}.{name}");
+                }
             }
         }
         out

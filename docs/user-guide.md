@@ -2189,11 +2189,14 @@ judged too.
 Per body region it prints the fastest the tool goes against what is permitted there, how long it is too fast, and how long the
 cycle would take if it were slowed down to the permitted speed wherever it is above it. Without your own values it takes ten
 regions from the DGUV information sheet FB HM-080 (August 2017, table A.2) with the stiffnesses and masses printed in
-arXiv 2311.13814 (table 1). The head is not in it: a moving machine may not hit it. Your own
+arXiv 2311.13814 (table 1). The other parts of the machine are judged beside the tool: an elbow, a forearm or a turning tool often
+goes faster. `contact_part_speed` gives the place that comes nearest to the limit, by the force alone, as nobody has said how much of
+a link touches. The shipped SCARA keeps within the neck's limit at its tool (1.15 of 1.27 m/s) and not at its elbow (1.40 of
+1.30 m/s). The head is not in it: a moving machine may not hit it. Your own
 regions stand in [`[[body_contact.region]]`](config-reference.md#contact-with-a-person), see [`examples/contact.toml`](../examples/contact.toml).
 
 **It is an estimate for the layout and does not replace the measurement** of force and pressure on the finished machine, nor the risk
-assessment. Judged is the tool point alone, not an elbow; a clamped hand is not judged. In the app it is in the tab
+assessment. The parts are judged at their ends, middles and corners; a clamped hand is not judged. In the app it is in the tab
 Commissioning, in Python and over MCP `contact_limits`.
 
 ### How exactly the machine has to be built

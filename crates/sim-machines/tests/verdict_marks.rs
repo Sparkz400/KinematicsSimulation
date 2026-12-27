@@ -68,6 +68,29 @@ fn every_own_check_names_values_of_its_config() {
     }
 }
 
+/// A machine file gives its screws and racks tables of its own names (`[screw_z]`, `[rack_x]`), and its checks named
+/// `screw.` and `rack.`: until 27 December 2026 24 limits of the shipped files read "not stated" beside their tag.
+#[test]
+fn the_checks_of_a_machine_file_find_the_source_of_their_limits() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines");
+    let mut seen = 0;
+    for file in std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()) {
+        if file.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        let entry = sim_machines::load_file(&file).unwrap();
+        let (origins, resolved) = origins(entry);
+        let machine = (entry.build)(&resolved).unwrap();
+        let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
+        for check in machine.rating_checks().iter().filter(|c| !c.limit_keys.is_empty()) {
+            let v = Verdict { check: check.check, motor: check.motor, value: 0.0, limit: check.limit, ok: true };
+            assert_ne!(origins.verdict(&v, &ids), Source::NotStated, "{}: {:?}", entry.id, check.limit_keys);
+            seen += 1;
+        }
+    }
+    assert!(seen > 24, "{seen}");
+}
+
 /// A catalogue gearbox whose row prints no thermal input speed n1N (Siemens' NRK) leaves the config's, the old
 /// gearbox's ("[catalogue] WITTENSTEIN SP+ 100 MF ... 3100 r/min" on the delta picker), to judge the new one
 /// (`gearbox-ratings-kept`). The maximum input speed and the radial load read "estimate" then; n1N read "catalogue".
