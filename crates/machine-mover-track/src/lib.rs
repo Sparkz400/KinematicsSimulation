@@ -1533,6 +1533,9 @@ impl Machine for MoverTrack {
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(state, boxes, capsules)
     }
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(state)
+    }
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.inner.friction_contacts()
     }

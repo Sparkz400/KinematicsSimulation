@@ -1835,6 +1835,10 @@ impl Machine for Crane {
         }
         // The cables: in loops on runners along the girder to the trolley, along the rail to the bridge.
         let loops = |parts: &mut Vec<Part>, from: V3, to: V3, longest: f64, count: usize| {
+            // Their sag costs more than the rest of the crane.
+            if draw::only_solid() {
+                return;
+            }
             let first = parts.len();
             for i in 0..count {
                 let [a, b] = [i, i + 1].map(|i| mix(from, to, i as f64 / count as f64));
@@ -1949,6 +1953,21 @@ impl Machine for Crane {
 
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])
+    }
+    /// The runway, the bridge, the trolley, the hook and the load on its rope.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (3, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "rail" | "column" => Some(0),
+            "bridge" => Some(1),
+            // The bridge's drive, then the trolley's and the hoist's.
+            "motor" | "gearbox" => Some(if k == 0 { 1 } else { 2 }),
+            "trolley" | "drum" => Some(2),
+            "hook" => Some(3),
+            "payload" => Some(4),
+            _ => None,
+        })
     }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let load = [s[LOAD], s[LOAD + 1], s[LOAD + 2]];

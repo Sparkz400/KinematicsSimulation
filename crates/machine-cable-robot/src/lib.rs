@@ -2621,6 +2621,41 @@ impl Machine for CableRobot {
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some(self.place(tool).0)
     }
+    /// The platform, the load under it, the cables, each straight from its pulley to where it holds the platform, and the
+    /// pulleys, each the ball round it as it swivels. Two cables that share an end meet there by design. Where all hold the
+    /// platform in one point (the planar robot), the config does not say how the load hangs beside their plane, and the
+    /// cables are not checked against it.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let pose = self.platform(s).0;
+        let (p, turned) = self.place(pose);
+        let spans = self.spans(pose);
+        let (spans, n) = (spans.as_deref().unwrap_or(&[]), self.m());
+        let near = |a: V3, b: V3| sim_core::draw::norm(sub(a, b)) < 1e-6;
+        let mut joints = vec![(0, 1)];
+        for i in 0..spans.len() {
+            joints.extend([(0, 2 + i), (2 + i, 2 + n + i)]);
+            joints.extend((!self.spatial).then_some((1, 2 + i)));
+            let shared = |k: usize| near(spans[i].b, spans[k].b) || near(self.frame[i], self.frame[k]);
+            joints.extend((0..i).filter(|&k| shared(k)).map(|k| (2 + k, 2 + i)));
+        }
+        let mut parts = self.on_platform(p, turned);
+        for (c, span) in self.cables.iter().zip(spans) {
+            let to = add(p, span.b);
+            let line = |id, from: V3, to: V3, width: f64| {
+                Part::new(id, sim_core::Shape::Segment { to, width }, from, sim_core::scene::BELT_COLOR)
+            };
+            parts.push(line("cable", span.exit, to, 0.006));
+            let hub = pulley_plane(c, self.pulley, to).map_or(c.exit, |(eu, ..)| add(c.exit, scale(eu, self.pulley)));
+            parts.push(line("pulley", hub, hub, 2.0 * self.pulley));
+        }
+        sim_core::OwnParts::drawn(&parts, joints, |part, k| match part.id {
+            "tool" => Some(0),
+            "payload" => Some(1),
+            "cable" => Some(2 + k),
+            "pulley" => Some(2 + n + k),
+            _ => None,
+        })
+    }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let (p, turned) = self.place(self.platform(s).0);
         sim_core::scene::scene_boxes(&self.on_platform(p, turned), &["tool", "payload"])

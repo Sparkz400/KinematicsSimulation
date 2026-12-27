@@ -1813,6 +1813,13 @@ impl Machine for Based {
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(&state[..self.n()], boxes, capsules)
     }
+    /// All of them stand on the base: where it goes and how it tilts changes nothing between them.
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(&state[..self.n()])
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
+    }
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.inner.friction_contacts()
     }

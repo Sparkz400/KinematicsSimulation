@@ -553,10 +553,10 @@ fn screw_refusal(cfg: &Config, r: &Row) -> &'static str {
     let lift = with.f64("slide.incline_deg").unwrap_or(0.0).to_radians().sin().abs() * 9.81;
     for t in screw_tables(&with) {
         // `BallScrew` reads `[screw]`: the config with this table copied there.
-        let shell = with.to_text().ok().and_then(|text| text.parse::<toml::Table>().ok()).and_then(|mut all| {
-            let own = all.get(&t)?.clone();
-            all.insert("screw".into(), own);
-            Config::parse(&toml::to_string(&all).ok()?).ok()
+        let shell = with.get(&t).ok().map(|own| {
+            let mut all = with.clone();
+            all.table_mut().insert("screw".into(), own.clone());
+            all
         });
         let Some(Ok(screw)) = shell.map(|c| BallScrew::from_config(&c)) else { return "config" };
         let (speed, acceleration) = axis_limits(&with, t.strip_prefix("screw_"));

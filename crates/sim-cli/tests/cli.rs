@@ -2810,14 +2810,15 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
     assert!(!unknown.status.success(), "a report needs --out");
 }
 
-/// The report said "every check passes" while checks it asks for were not judged (the screw axis's self-collision: no
-/// two parts to compare). It says no check fails and how many were not judged; the exit code stays 0 for them.
+/// The report said "every check passes" while checks it asks for were not judged (a gearbox's life without its
+/// reference speed). It says no check fails and how many were not judged; the exit code stays 0 for them.
 #[test]
 fn report_says_no_check_fails_and_how_many_were_not_judged() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (html, gap) = (dir.join("not-judged-report.html"), dir.join("not-judged-axis.toml"));
     // The belt axis's file without its gearbox's reference speed: its gearbox life is a gap. As shipped, its
-    // self-collision is listed as not judged by `verdicts` (no two own parts) but is no gap: the report signs off every check.
+    // self-collision is answered by its construction (one carriage on one guide) and is no gap: the report signs off every
+    // check.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
     let original = std::fs::read_to_string(file).unwrap();
     let without: Vec<&str> = original.lines().filter(|l| !l.starts_with("gearbox_reference_speed_rpm")).collect();
@@ -3217,16 +3218,16 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
     }
 }
 
-/// `verdicts` says where the machine's own parts are not checked: the screw axis (its payload sits on its carriage, the
-/// two joined, nothing else) has no row "self-collision" and says so on the error stream; the six-axis arm, with links
-/// to compare, has the row and tells the planned cycle's least clearance between its parts instead.
+/// `verdicts` says where the machine's own parts can never meet, and why: the screw axis (one carriage on one guide) has no
+/// row "self-collision" and says so on the error stream; the six-axis arm, with links to compare, has the row and tells
+/// the planned cycle's least clearance between its parts instead.
 #[test]
-fn verdicts_say_where_the_machines_own_parts_are_not_checked() {
+fn verdicts_say_where_the_machines_own_parts_cannot_meet() {
     for (id, checked) in [("screw-axis", false), ("urdf-arm", true)] {
         let out = cli(&["verdicts", id]);
         assert_judged(&out);
         let row = text(&out.stdout).lines().any(|l| l.starts_with("self-collision,"));
-        let said = text(&out.stderr).contains("self-collision: not judged");
+        let said = text(&out.stderr).contains("self-collision: cannot happen: one carriage on one straight guide");
         let figure = text(&out.stderr).contains("least clearance between the machine's own parts");
         assert_eq!((row, said, figure), (checked, !checked, checked), "{id}: {}", text(&out.stderr));
     }

@@ -608,7 +608,7 @@ impl Tally {
             sim.machine.signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
         } else if self.gear.iter().any(Option::is_some) {
             self.machine_signals.clear();
-            sim.machine.base_signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
+            sim.machine.gear_signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
         }
         for (places, sums) in self.parts.iter().zip(&mut self.part_sums).filter_map(|(p, s)| Some((p.as_ref()?, s))) {
             for (&i, (peak, squares)) in places.iter().zip(sums) {
@@ -721,12 +721,18 @@ impl Tally {
             load.peak_speed = load.peak_speed.max(self.speed[k].abs());
             // What the velocity loop asks for, not what the drive delivers: a drive on its torque limit
             // delivers the curve and no more, so the delivered torque would never show a cycle beyond it.
-            let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
-            let available = drive.standstill_share(own) * if demand >= 0.0 { high } else { -low };
-            let used = demand.abs() / available.max(1e-9);
-            if used > load.utilisation {
-                (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
+            let available = |search: bool| {
+                let (low, high) = sim.control.motor_torque_curve(k, self.speed[k], search);
+                (drive.standstill_share(own) * if demand >= 0.0 { high } else { -low }).max(1e-9)
+            };
+            // The exact curve only where the demand may be the hardest yet: of less there would be used more.
+            if demand.abs() / available(false) > load.utilisation {
+                let available = available(true);
+                let used = demand.abs() / available;
+                if used > load.utilisation {
+                    (load.utilisation, load.hardest) = (used, [demand.abs(), available]);
+                }
             }
             if sampled {
                 self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));

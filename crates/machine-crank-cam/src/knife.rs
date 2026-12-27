@@ -139,6 +139,10 @@ impl Mechanism for RotaryKnife {
         out.extend([self.radius * qd[0], self.cut_force(q[0], qd[0])]);
     }
 
+    /// The blades meet the anvil they are geared to; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-turn")
+    }
     /// The blades: at the roll's outer radius they meet an obstacle first, and they are boxes of the scene (the roll is a
     /// cylinder, which no collision box stands for).
     fn collision_parts(&self) -> &'static [&'static str] {

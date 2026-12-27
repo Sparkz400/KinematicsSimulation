@@ -267,6 +267,33 @@ pub fn line(out: &mut Vec<Part>, id: &'static str, points: &[V3], width: f64, co
     out.extend(points.windows(2).map(|p| Part::new(id, Shape::Segment { to: p[1], width }, p[0], color)));
 }
 
+thread_local! {
+    static ONLY_SOLID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether what is only to be seen may be left out of the drawing (`Scene::solid`): the machine's cables, hoses and cable
+/// chains here, and in a machine what costs as much.
+pub fn only_solid() -> bool {
+    ONLY_SOLID.get()
+}
+
+impl crate::Scene {
+    /// What `draw` draws, for a look at what can touch: without the cables and hoses, whose way round the motors costs
+    /// more than the rest of a machine and which no collision check takes.
+    pub fn solid(draw: impl FnOnce(&mut Self)) -> Self {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                ONLY_SOLID.set(self.0);
+            }
+        }
+        let _back = Back(ONLY_SOLID.replace(true));
+        let mut out = Self::default();
+        draw(&mut out);
+        out
+    }
+}
+
 /// The colours of a cable's and a hose's jacket.
 pub const CABLE_COLOR: [f32; 3] = [0.95, 0.45, 0.05];
 pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
@@ -274,6 +301,9 @@ pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
 /// A motor's cable through `points`, laid in bends of some 5 cm; only to be seen. [estimate] 9 mm thick, a servo motor's
 /// hybrid cable of some 1.5 mm2, which may be bent to six times that where it stays. It goes round the motors drawn so far.
 pub fn motor_cable(out: &mut Vec<Part>, points: &[V3]) {
+    if only_solid() {
+        return;
+    }
     let from = out.len();
     let mut way = laid(points, 0.15, 6);
     let before = way.clone();
@@ -391,6 +421,9 @@ fn go_round(line: &mut [V3], part: &Part) {
 
 /// A vacuum or air hose through `points`; only to be seen. [estimate] 8 mm outside, the common size for a small gripper.
 pub fn hose(out: &mut Vec<Part>, points: &[V3]) {
+    if only_solid() {
+        return;
+    }
     let from = out.len();
     line(out, "hose", &laid(points, 0.12, 6), 0.008, HOSE_COLOR);
     out[from..].iter_mut().for_each(|p| p.visual = true);
@@ -422,7 +455,7 @@ pub fn cable_chain(out: &mut Vec<Part>, fixed: V3, moving: V3, along: V3, side: 
     let links = (length / 0.03).round().clamp(4.0, 160.0) as usize;
     let link = (runs + PI * radius) / links as f64;
     let across = cross(along, side);
-    for k in 0..links {
+    for k in (0..links).filter(|_| !only_solid()) {
         let (spot, heading) = at((k as f64 + 0.5) * link);
         let rot = facing(across, cross(heading, across));
         let size = [0.92 * link, 0.04, 0.025f64.min(1.2 * radius)];

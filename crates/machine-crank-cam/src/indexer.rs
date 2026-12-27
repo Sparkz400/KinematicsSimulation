@@ -581,6 +581,10 @@ impl Mechanism for Indexer {
         .collect()
     }
 
+    /// The driver runs in the table's wheel; the stations turn with the table and with each other.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-cam")
+    }
     /// The stations' fixtures and the parts on them: what turns with the table and can hit an obstacle (the table
     /// itself is a cylinder, which no collision box stands for).
     fn collision_parts(&self) -> &'static [&'static str] {

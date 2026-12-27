@@ -2085,9 +2085,11 @@ impl Controller {
         self.params.torque_curve(speed)
     }
 
-    /// The torque motor `k`'s drive can give at a motor speed: (lowest, highest).
-    pub fn motor_torque_curve(&self, k: usize, speed: f64) -> (f64, f64) {
-        self.drive_params_of(k).torque_curve(speed)
+    /// The torque motor `k`'s drive can give at a motor speed: (lowest, highest). Without `search` one it reaches at least
+    /// (`DriveParams::curve`).
+    pub fn motor_torque_curve(&self, k: usize, speed: f64, search: bool) -> (f64, f64) {
+        let p = self.drive_params_of(k);
+        p.curve(speed, p.max_voltage, search)
     }
 
     /// What the plan does at its last cycle.

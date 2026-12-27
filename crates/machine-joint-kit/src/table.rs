@@ -140,6 +140,10 @@ impl Mechanism for Table {
             .collect()
     }
 
+    /// The table turns with all that is on it; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-turn")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["fixture", "payload"]
     }

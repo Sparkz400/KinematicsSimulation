@@ -320,6 +320,8 @@ pub struct Sim {
     pub crash: bool,
     /// `profile.min_clearance_m`: the least clearance to the obstacles a time-optimal path may keep (`plan_path`).
     pub min_clearance: f64,
+    /// The same between the machine's own parts (`collision::own_limit`).
+    pub min_own_clearance: f64,
     /// The path the config's `[path]` gives in place of the cycle (`with_path`): what the analysis of the cycle runs
     /// instead (`analysis::analyse_cycle_with`), and so the verdicts, the search and the optimiser. `None`: the cycle.
     pub path: Option<PathRun>,
@@ -496,14 +498,13 @@ pub enum PathRunError {
 /// it) instead, timed within the axis limits or with `time_optimal` as fast as the motors allow. An optional table
 /// (`analysis::RATINGS_BEYOND_DEFAULT`): a config without it runs its cycle.
 pub fn with_path(cfg: &Config, file: &str, program: &str, time_optimal: bool) -> Result<Config, ConfigError> {
-    let mut table: toml::Table =
-        cfg.to_text()?.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
     let mut path = toml::Table::new();
     path.insert("file".into(), file.into());
     path.insert("program".into(), program.into());
     path.insert("time_optimal".into(), time_optimal.into());
-    table.insert("path".into(), toml::Value::Table(path));
-    Config::parse(&toml::to_string(&table).map_err(|e| ConfigError::Parse(e.to_string()))?)
+    let mut out = cfg.clone();
+    out.table_mut().insert("path".into(), toml::Value::Table(path));
+    Ok(out)
 }
 
 /// The config's `[path]` (`with_path`), `None` without it or with no program text.
@@ -939,11 +940,13 @@ impl Sim {
         let (dt, substeps, step_tolerance) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
         let min_clearance = cfg.non_negative("profile.min_clearance_m")?;
+        let min_own_clearance = crate::collision::own_limit(cfg)?;
         let mut state = Vec::new();
         let mut torque = vec![0.0; machine.motors().len()];
         machine.equilibrium(&start, &mut state, &mut torque);
         let build = || (entry.build)(cfg);
-        let own_parts = crate::collision::PlanCheck::at_start(min_clearance, machine.as_ref(), &state, &start, build)?;
+        let own_parts =
+            crate::collision::PlanCheck::at_start(min_own_clearance, machine.as_ref(), &state, &start, build)?;
         let mut control = Controller::new(cfg, machine.as_ref(), &state)?;
         let budgets = control.cycle_budgets(cfg, model.as_deref_mut().unwrap_or(machine.as_mut()), carry)?;
         control.set_cycle_budgets(budgets);
@@ -1011,6 +1014,7 @@ impl Sim {
             obstacles: crate::collision::obstacles(cfg)?,
             crash: cfg.bool("effects.crash")?,
             min_clearance,
+            min_own_clearance,
             path: path_run(cfg)?,
             path_force,
             fed: Default::default(),
@@ -1140,6 +1144,7 @@ impl Sim {
             cfg.bool("effects.crash")?,
             cfg.non_negative("profile.min_clearance_m")?,
         );
+        let min_own_clearance = crate::collision::own_limit(cfg)?;
         // On a machine of their own: this one's state is adopted below, not taken at the start pose.
         let mut spare = (entry.build)(cfg)?;
         let (mut at, mut torque) = (Vec::new(), vec![0.0; spare.motors().len()]);
@@ -1157,7 +1162,8 @@ impl Sim {
         if !network.compatible(&self.coupling) {
             return Err(ConfigError::Invalid("coupling".into()));
         }
-        let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
+        let mut own_parts =
+            crate::collision::PlanCheck::at_start(min_own_clearance, spare.as_ref(), &at, &start, build)?;
         // A time-optimal cycle is timed anew, by a controller of its own.
         // The same one where the config differs in its faults alone: the controller plans on the machine without them.
         let sound = sound(cfg);
@@ -1259,6 +1265,7 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
+        self.min_own_clearance = min_own_clearance;
         self.strength = strength;
         self.workpiece = workpiece;
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
@@ -1659,7 +1666,7 @@ impl Sim {
     }
 
     /// `plan_path`'s refusal of a time-optimal plan that comes nearer than `profile.min_clearance_m` to an obstacle or
-    /// brings two of the machine's own parts that near, or touches; nothing to look at without obstacles or own parts.
+    /// brings two of the machine's own parts nearer than `collision::own_limit`, or touches; nothing to look at without obstacles or own parts.
     fn refuse_near(&self, points: &[(f64, Vec<f64>)], time_optimal: bool) -> Result<(), CommandError> {
         if !time_optimal || (self.obstacles.is_empty() && !self.own_parts.has_pairs()) {
             return Ok(());
@@ -1668,7 +1675,7 @@ impl Sim {
         if check.clearance < self.min_clearance || check.contact.is_some() {
             return Err(CommandError { key: "error-path-collision" });
         }
-        if check.own_fails(self.min_clearance) {
+        if check.own_fails(self.min_own_clearance) {
             return Err(CommandError { key: "error-path-self-collision" });
         }
         Ok(())
@@ -1926,8 +1933,7 @@ impl Sim {
         if self.own_at.is_some_and(|at| now - at < OWN_PARTS_EVERY_S) {
             return;
         }
-        let boxes = self.machine.collision_bodies(&self.state);
-        self.own_parts.look_at_own(self.machine.as_ref(), &self.state, &boxes, &self.control.set_pos);
+        self.own_parts.look_at_own(self.machine.as_ref(), &self.state, &self.control.set_pos);
         self.own_at = Some(now);
     }
 
@@ -2052,10 +2058,9 @@ impl Sim {
         // The liquid's and the grip's force on the tool's axes by its virtual work on these coordinates.
         if let Some(force) = swung {
             let place = |at: &[f64]| -> Vec<f64> {
-                let (mut tool, mut state, mut rate) = (vec![0.0; axes], Vec::new(), vec![0.0; axes]);
+                let mut tool = vec![0.0; axes];
                 if tool_route {
-                    machine.contact_placed(&self.state, at, &mut state);
-                    machine.tool_state(&state, &mut tool, &mut rate);
+                    machine.contact_tool(&self.state, at, &mut tool);
                 } else {
                     machine.forward(at, &mut tool);
                 }

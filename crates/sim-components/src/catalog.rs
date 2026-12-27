@@ -971,9 +971,8 @@ fn set_curve(cfg: &mut Config, table: &str, keys: [&str; 2], curve: &[(f64, f64)
     if curve.len() < 2 && !has {
         return Ok(());
     }
-    let parse = |e: toml::de::Error| ConfigError::Parse(e.to_string());
-    let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(parse)?;
-    let within = all.get_mut(table).and_then(toml::Value::as_table_mut).ok_or(ConfigError::Missing(table.into()))?;
+    let within =
+        cfg.table_mut().get_mut(table).and_then(toml::Value::as_table_mut).ok_or(ConfigError::Missing(table.into()))?;
     for (key, pick) in keys.into_iter().zip([|p: &(f64, f64)| p.0, |p: &(f64, f64)| p.1]) {
         if curve.len() < 2 {
             within.remove(key);
@@ -981,7 +980,6 @@ fn set_curve(cfg: &mut Config, table: &str, keys: [&str; 2], curve: &[(f64, f64)
             within.insert(key.into(), toml::Value::Array(curve.iter().map(|p| toml::Value::Float(pick(p))).collect()));
         }
     }
-    *cfg = Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)?;
     Ok(())
 }
 
@@ -2961,11 +2959,10 @@ fn retuned_per_motor(
         let elastic = *elastic
             .get_or_insert_with(|| machine.resonance_hz(&sim_core::testkit::mid_pose(machine.as_ref())).is_some());
         // The config as the file states it: without this motor's own parts.
-        let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(|e| ConfigError::Parse(e.to_string()))?;
-        if let Some(parts) = all.get_mut("parts").and_then(|p| p.as_table_mut()) {
+        let mut bare = cfg.clone();
+        if let Some(parts) = bare.table_mut().get_mut("parts").and_then(|p| p.as_table_mut()) {
             parts.remove(id.as_str());
         }
-        let bare = Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)?;
         let rotor = |c: &Config| -> Result<f64, ConfigError> {
             let m = motor_config(c, id)?;
             Ok(m.positive("motor.rotor_inertia_kgm2")? + m.non_negative("gearbox.inertia_at_input_kgm2")?)
@@ -2986,23 +2983,23 @@ fn retuned_per_motor(
 
 /// `cfg` with a key added to one of its tables, which is made where the config has none.
 fn with_table_key(cfg: &Config, table: &str, key: &str, value: toml::Value) -> Result<Config, ConfigError> {
-    let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(|e| ConfigError::Parse(e.to_string()))?;
-    let within = all.entry(table).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let mut out = cfg.clone();
+    let within = out.table_mut().entry(table).or_insert_with(|| toml::Value::Table(toml::Table::new()));
     within.as_table_mut().ok_or_else(|| ConfigError::Type(table.into()))?.insert(key.into(), value);
-    Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)
+    Ok(out)
 }
 
 /// `cfg` with `<table>.<id>.<key>` set for each pair, the motor's table made where the config has none.
 fn with_own_keys(cfg: &Config, table: &str, id: &str, pairs: &[(&str, toml::Value)]) -> Result<Config, ConfigError> {
-    let mut all = cfg.to_text()?.parse::<toml::Table>().map_err(|e| ConfigError::Parse(e.to_string()))?;
-    let shared = all.entry(table).or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let mut out = cfg.clone();
+    let shared = out.table_mut().entry(table).or_insert_with(|| toml::Value::Table(toml::Table::new()));
     let shared = shared.as_table_mut().ok_or_else(|| ConfigError::Type(table.into()))?;
     let mine = shared.entry(id).or_insert_with(|| toml::Value::Table(toml::Table::new()));
     let mine = mine.as_table_mut().ok_or_else(|| ConfigError::Type(format!("{table}.{id}")))?;
     for (key, value) in pairs {
         mine.insert(key.to_string(), value.clone());
     }
-    Config::parse(&toml::to_string(&all).map_err(|e| ConfigError::Parse(e.to_string()))?)
+    Ok(out)
 }
 
 /// `out` with motor `index`'s (`id`) Kv lowered in its own `drive.<id>` table (`cascade`) so that its cascade margin is

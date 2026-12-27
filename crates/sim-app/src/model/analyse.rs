@@ -557,7 +557,7 @@ impl CycleMarks {
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
             notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), tr)).collect(),
             explained: verdicts.iter().map(|v| Some((explain(resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
-            counts: Counts::of(&all, bands.is_some(), not_judged.len()),
+            counts: Counts::of(&all, bands.is_some(), sim_components::marks::open(&not_judged)),
             not_judged,
             numerics,
         })

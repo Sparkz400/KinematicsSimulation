@@ -22,4 +22,4 @@ pub use machine::{
     RatingCheck, SignalInfo, TEMPERATURE_PREFIX, THERMAL_KINDS, TORQUE_PARTS, ThermalPart, Train, place_on_axes,
     shift_on_axes, tool_force_on_rates,
 };
-pub use scene::{Aabb, Arrow, Capsule, Frame, Label, Obstacle, Part, Scene, Shape};
+pub use scene::{Aabb, Arrow, Capsule, Frame, Label, Obstacle, OwnBodies, OwnParts, Part, Scene, Shape};

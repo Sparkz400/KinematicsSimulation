@@ -214,6 +214,10 @@ impl Mechanism for Slide {
         }
     }
 
+    /// The carriage runs on its rails; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-guide")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["carriage", "payload"]
     }

@@ -1225,6 +1225,18 @@ impl Machine for Winder {
         self.energy_parts(&self.eval(s, &[0.0, 0.0])).iter().sum()
     }
 
+    /// The two rolls at their radii, the idlers between them and the dancer with its weight.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (0, 2), (0, 3), (0, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "frame" | "motor" | "gearbox" => Some(0),
+            "roll" | "core" => Some(1 + k),
+            "dancer-roller" | "dancer-slide" | "payload" => Some(3),
+            "idler" => Some(4),
+            _ => None,
+        })
+    }
     /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them; the rolls are
     /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

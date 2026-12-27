@@ -435,6 +435,16 @@ impl Mechanism for Conveyor {
         ]
     }
 
+    /// The goods, each its own body, and before them the held ones at their stop.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let joints = vec![(0, 1)];
+        Some((joints, |part, k| match part.id {
+            "stop" => Some(0),
+            "held-goods" => Some(1),
+            "payload" => Some(2 + k),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["payload"]
     }

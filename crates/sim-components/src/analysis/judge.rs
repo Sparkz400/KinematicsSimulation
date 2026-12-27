@@ -54,6 +54,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "validity",
     "coupling",
     "field_path",
+    // What the machine's own parts keep from each other (`collision::own_limit`).
+    "profile.min_own_clearance_m",
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",
@@ -1191,7 +1193,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         });
     }
     if let Some(clearance) = load.own_clearance {
-        let limit = cfg.non_negative("profile.min_clearance_m")?;
+        let limit = crate::collision::own_limit(cfg)?;
         out.push(Verdict {
             check: "self-collision",
             motor: None,

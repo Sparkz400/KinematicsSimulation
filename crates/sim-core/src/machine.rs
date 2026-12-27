@@ -626,6 +626,13 @@ pub trait Machine: Send {
         let mut torque = vec![0.0; self.motors().len()];
         self.equilibrium(at, out, &mut torque);
     }
+    /// The tool's pose in `contact_placed`. A load on the tool asks for it on both sides of every slope at every step
+    /// (`Sim::pushes`), so a machine that need not work the whole state out for it says it by itself.
+    fn contact_tool(&self, s: &[f64], at: &[f64], tool: &mut [f64]) {
+        let (mut state, mut rate) = (Vec::new(), vec![0.0; tool.len()]);
+        self.contact_placed(s, at, &mut state);
+        self.tool_state(&state, tool, &mut rate);
+    }
     /// How many times finer still than the simulation's own refinement under a push on the contact coordinates
     /// (`Sim`'s `PUSH_SUBSTEPS`) a base step with one is to be taken: where the contact's spring holds a coordinate far
     /// lighter than the load's (a leaning axis pushed through its lever). 1 by default.
@@ -849,6 +856,11 @@ pub trait Machine: Send {
     fn signal_infos(&self) -> Vec<SignalInfo>;
     /// The machine's own signals but those of the effect views; cheap enough to be asked for every step.
     fn base_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>);
+    /// `base_signals`, or their first ones as far as the last gearbox's output torque (`gearbox.<id>.output_torque`): what a
+    /// cycle's sums look at every step. A machine whose other signals cost much leaves them out.
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.base_signals(state, torque, out);
+    }
     /// The signals of the effect views (`TORQUE_PARTS`, `LOSS_PREFIX`, `ENERGY_PARTS`, `FRICTION_SIGNALS`, belt
     /// stretch), appended after those of `base_signals`. They cost about one more evaluation of the machine's
     /// derivatives, so they are asked for only where they are recorded or added up.
@@ -903,11 +915,25 @@ pub trait Machine: Send {
     /// Which of the machine's own parts belong together and so are not checked against each other, at `state`, with
     /// `boxes` boxes (`collision_bodies`) and `capsules` capsules (`self_collision_capsules`): pairs of indices into
     /// the boxes followed by the capsules. `None`, the default, takes the rule that parts which touch, overlap or lie
-    /// closer than `profile.min_clearance_m` to each other at the first pose checked are joined (a carriage on its
+    /// closer than their limit (`profile.min_own_clearance_m`) to each other at the first pose checked are joined (a carriage on its
     /// rail, a link at its joint) and every other pair is checked; that cannot see a collision of parts already in
     /// contact at that pose. A machine that knows its parts' adjacency tells it exactly. The step of the simulation is
     /// not touched: parts do not push each other there.
     fn connected_bodies(&self, _state: &[f64], _boxes: usize, _capsules: usize) -> Option<Vec<(usize, usize)>> {
+        None
+    }
+
+    /// The machine's own parts as the check of them against each other takes them: by default those above
+    /// (`collision_bodies`, `collision_turns`, `self_collision_capsules`, joined as `connected_bodies` tells). A machine
+    /// whose frame, legs or drives its parts can run into gives them here: what an obstacle can hit stays as it is.
+    fn own_parts(&self, state: &[f64]) -> crate::OwnParts {
+        let (boxes, capsules) = (self.collision_bodies(state), self.self_collision_capsules(state));
+        let turns = if boxes.len() + capsules.len() < 2 { Vec::new() } else { self.collision_turns(state) };
+        crate::OwnParts { boxes, turns, capsules, ..Default::default() }
+    }
+    /// Why none of the machine's own parts can meet another, by its construction whatever the pose and the config's sizes: the
+    /// key of the sentence that says so ("own-parts-..."). `None`, the default: they can, or nobody has looked.
+    fn own_parts_apart(&self) -> Option<&'static str> {
         None
     }
 

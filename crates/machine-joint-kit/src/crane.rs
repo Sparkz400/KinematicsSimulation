@@ -409,6 +409,22 @@ impl Mechanism for Crane {
         }
     }
 
+    /// The chassis with the drives, the mast, the lift carriage, the fork's two stages and the load.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        // The fork's stages and the load slide past the carriage and each other, one a fixed height over the next.
+        let joints = vec![(0, 1), (1, 2), (2, 3), (2, 4), (2, 5), (3, 4), (3, 5), (4, 5)];
+        Some((joints, |part, k| match part.id {
+            "chassis" | "cabinet" | "drum" | "drum-bearing" => Some(0),
+            "motor" | "gearbox" => Some(if k < 2 { 0 } else { 2 }),
+            "mast" => Some(1),
+            "mast-top" | "sheave" => Some(0),
+            "lift-frame" | "lift-carriage" => Some(2),
+            "fork-middle" => Some(3),
+            "fork" => Some(4),
+            "payload" => Some(5),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["lift-carriage", "fork", "payload"]
     }
@@ -658,6 +674,9 @@ impl Crane {
     /// the aisle where they hold the guide rail, and totes on some of the places, fewer in front so that the machine is seen
     /// between them, and none where the cycle takes one or sets it down.
     fn racks(&self, parts: &mut Vec<Part>) {
+        if draw::only_solid() {
+            return;
+        }
         let (zinc, orange) = ([0.6, 0.62, 0.64], [0.8, 0.36, 0.1]);
         let (long, top) = (self.strokes[0], self.strokes[1] + 1.0);
         let start = 0.5 * self.depth + 0.01;

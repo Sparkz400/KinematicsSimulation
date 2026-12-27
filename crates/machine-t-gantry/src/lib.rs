@@ -2996,6 +2996,19 @@ impl Machine for TGantry {
         Some([self.span_min + tool_pose[0], -0.05, tool_pose[1] - self.axes[1].max - self.span_min - 0.042])
     }
 
+    /// The frame, the carriage on its beam, the Z axis through it, what hangs from that and a counterweight.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (2, 3), (1, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, _| match part.id {
+            "beam" | "post" | "motor" | "gearbox" => Some(0),
+            "carriage" => Some(1),
+            "z-axis" => Some(2),
+            "flange" | "payload" => Some(3),
+            "counterweight" => Some(4),
+            _ => None,
+        })
+    }
     /// What hangs from the carriage and moves through the work area: the Z axis, the flange and the payload, where
     /// `scene` draws them (unexaggerated), without drawing the rest: the live check asks for them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

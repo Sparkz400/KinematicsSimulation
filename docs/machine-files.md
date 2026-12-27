@@ -246,6 +246,7 @@ Every node has an `id`: letters, digits, `_` and `-`, unique in the file (not on
 cannot mean two things and an editor can keep it when the node moves. Every node may have a `pos = [x, y]`, where a
 node editor draws it; the simulation does not read it. A number field takes a number or the dotted path of a number in
 the file. The order of the motors in the file is the order of the motor signals and of `--motor N`.
+A file may have at most 12 axes, 16 motors and 16 belt sections.
 
 | list | field | | meaning |
 | ---- | ----- | - | ------- |

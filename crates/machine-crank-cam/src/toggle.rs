@@ -807,6 +807,22 @@ impl Mechanism for TogglePress {
         out
     }
 
+    /// The frame, the links down to the ram in its guides, the die under it, and what pushes the knee.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        // The knee joins both links and the rod or the screw's nut.
+        let joints = vec![(0, 1), (1, 2), (2, 3), (3, 0), (3, 4), (0, 5), (5, 6), (6, 1), (6, 2), (0, 7), (7, 6)];
+        Some((joints, |part, _| match part.id {
+            "crown" | "bed" | "column" | "frame" | "gearbox" => Some(0),
+            "upper-link" => Some(1),
+            "lower-link" => Some(2),
+            "ram" => Some(3),
+            "payload" => Some(4),
+            "crank" | "crank-arm" | "crank-shaft" => Some(5),
+            "rod" | "nut" => Some(6),
+            "screw" | "trunnion" => Some(7),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["ram", "payload"]
     }

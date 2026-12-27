@@ -219,7 +219,10 @@ impl Origins {
         if keys.is_empty() {
             return Source::Fixed;
         }
-        keys.iter().filter_map(|k| self.source_for(k, motor)).max().unwrap_or(Source::NotStated)
+        let mut sources = keys.iter().filter_map(|k| self.source_for(k, motor));
+        // The own parts' clearance stands in for the obstacles' where the config gives it (`collision::own_limit`).
+        let source = if v.check == "self-collision" { sources.next() } else { sources.max() };
+        source.unwrap_or(Source::NotStated)
     }
 }
 
@@ -327,7 +330,7 @@ pub const LIMIT_KEYS: &[(&str, &[&str])] = &[
     ("belt-tooth-jump", &[]),
     ("belt-span-resonance", &["ratings.belt_span_resonance_band"]),
     ("collision", &["profile.min_clearance_m"]),
-    ("self-collision", &["profile.min_clearance_m"]),
+    ("self-collision", &["profile.min_own_clearance_m", "profile.min_clearance_m"]),
     ("fits-space", &["space.centre_m", "space.size_m"]),
     ("supply-power", &["ratings.max_mean_power_w"]),
     ("press-force", &["force_control.tolerance_n"]),
@@ -528,13 +531,14 @@ pub fn notes(band: &Band, banded: bool, tr: &Translations) -> Vec<Note> {
     out
 }
 
-/// A check the config asks for that was not judged, and why.
+/// A check the config asks for that has no row, and why: it was not judged, or the machine's construction answers it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotJudged {
     pub check: &'static str,
     pub motor: Option<usize>,
     /// Its label key, "not-judged-<reason>": "missing" (with the ratings missing in `detail`), "no-axis-m",
-    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts", "never-held".
+    /// "no-axis-rad", "no-dwell", "no-motion", "stop-only", "no-own-parts", "never-held". Or the answer itself,
+    /// "own-parts-<why>" (`Machine::own_parts_apart`).
     pub reason: &'static str,
     pub detail: String,
 }
@@ -548,9 +552,20 @@ impl NotJudged {
         matches!(self.reason, "not-judged-missing" | "not-judged-stop-only" | "not-judged-never-held")
     }
 
+    /// Whether the machine's construction answers the check whatever the pose: nothing is open, and it counts as neither
+    /// judged nor not judged.
+    pub fn is_answer(&self) -> bool {
+        self.reason.starts_with("own-parts-")
+    }
+
     pub fn text(&self, tr: &Translations) -> String {
         tr.tr_arg(self.reason, &self.detail)
     }
+}
+
+/// How many of `rows` were not judged, for `Counts::of`.
+pub fn open(rows: &[NotJudged]) -> usize {
+    rows.iter().filter(|n| !n.is_answer()).count()
 }
 
 /// Checks that need several ratings: (check, judged per motor, the ratings that ask for it, the ratings it needs
@@ -600,8 +615,9 @@ const NEEDS: &[(&str, bool, &[&str], &[&str])] = &[
 ///   (an axis along the weight without an overhang: the vertical lift), so that neither is worked out;
 /// - "guide-load" again, beside its row, where rods pull off their guide's centre (`geometry.rod_joint_*_m`) and the
 ///   guide's moment ratings are missing: the row is then of the force alone;
-/// - "self-collision" where the machine has no two parts not joined at its start pose and the config has its limit,
-///   `profile.min_clearance_m` (which every config that runs has);
+/// - "self-collision" where the machine's parts can never meet, with the reason (`Machine::own_parts_apart`), or where it has
+///   no two parts not joined at its start pose, and the config has its limit (`collision::own_limit`, which every config
+///   that runs has);
 /// - "attachment-wear" and "attachment-damage" of a shaft attachment with `damage` but without the limit or the life;
 /// - "stopping-distance" and, with the DC link simulated, "stop-dc-link" where the config rates the stop, and per braked
 ///   motor "brake-work" where it rates the brake's (`ratings.brake_max_work_j`): they are
@@ -707,7 +723,7 @@ pub fn not_judged<'a>(
         out.push(NotJudged {
             check: "self-collision",
             motor: None,
-            reason: "not-judged-no-own-parts",
+            reason: machine.own_parts_apart().unwrap_or("not-judged-no-own-parts"),
             detail: String::new(),
         });
     }

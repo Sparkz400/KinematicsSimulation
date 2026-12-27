@@ -1047,7 +1047,7 @@ fn start(
         }
         _ => None,
     };
-    tell_plan(tr, planned, sim.min_clearance);
+    tell_plan(tr, planned, sim.min_own_clearance);
     if args.option("--errors").is_some() {
         *trace = Some(sim_components::numerics::Trace::new(entry, &cfg, command.as_ref())?);
     }
@@ -2596,7 +2596,7 @@ fn verdicts(args: &Args, tr: &Translations) -> Result<(), Failure> {
     };
     // A path's clearance is in its run's verdict "collision"; the configured cycle's is told here.
     if args.option("--path").is_none() {
-        let limit = cfg.non_negative("profile.min_clearance_m")?;
+        let limit = sim_components::collision::own_limit(&cfg)?;
         tell_plan(tr, sim_components::collision::check_cycle(entry, &cfg)?, limit);
     }
     let cfg = path_instead(args, entry, cfg)?;

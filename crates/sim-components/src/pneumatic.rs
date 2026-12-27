@@ -1214,6 +1214,13 @@ impl Machine for Pneumatic {
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(&state[..self.n()], boxes, capsules)
     }
+    /// The machine's: the cylinders sit on what carries the tool, and their rods run in them.
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(&state[..self.n()])
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
+    }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut checks = self.inner.rating_checks();
         for c in &self.cylinders {

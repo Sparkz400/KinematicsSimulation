@@ -2094,6 +2094,23 @@ impl Machine for LinearDelta {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
     }
 
+    /// The frame with the drives, per axis its carriage and two rods, the plate and the payload.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..3).flat_map(|i| {
+            let (carriage, rods) = (3 + 3 * i, [4 + 3 * i, 5 + 3 * i]);
+            [(0, carriage), (carriage, rods[0]), (carriage, rods[1]), (1, rods[0]), (1, rods[1])]
+        }));
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "frame" | "column" | "motor" | "gearbox" => Some(0),
+            "plate" => Some(1),
+            "payload" => Some(2),
+            "carriage" => Some(3 + 3 * k),
+            "rod" => Some(4 + 3 * (k / 2) + k % 2),
+            _ => None,
+        })
+    }
     /// The plate and the payload under it, where `scene` draws them (a loose plate's as it tumbles); the rods are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         if let Some(pose) = self.loose_pose(s) {

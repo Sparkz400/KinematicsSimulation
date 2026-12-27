@@ -1282,6 +1282,10 @@ impl Machine for SingleAxis {
         Some(apply(&self.rise(), [self.span_min + tool_pose[0], -0.03, 0.06]))
     }
 
+    /// The carriage runs on its beam; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-guide")
+    }
     /// The carriage and the payload on it, where `scene` draws them, without drawing the rest: the live check asks for
     /// them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

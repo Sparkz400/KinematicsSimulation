@@ -1942,6 +1942,22 @@ impl Machine for WaferHandler {
         Some([tool_pose[0] * c[0], tool_pose[0] * c[1], tool_pose[2] + 0.075])
     }
 
+    /// From the base up: the lift, the column that turns in it, the two links and the effector with the wafer.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" | "mast" => Some(0),
+            "carriage" => Some(1),
+            // Motor 1 stands under the column, motor 2 in it, the lift's on the base.
+            "motor" | "gearbox" => Some([1, 2, 0][k.min(2)]),
+            "column" => Some(2),
+            "upper-arm" => Some(3),
+            "forearm" => Some(4),
+            "effector" | "wafer" => Some(5),
+            _ => None,
+        })
+    }
     /// The wafer and the effector, where `scene` draws them.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         sim_core::scene::scene_boxes(&self.bodies(s), &["wafer", "effector"])

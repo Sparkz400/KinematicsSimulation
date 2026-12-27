@@ -270,11 +270,12 @@ impl RotaryJoint {
     pub fn losses(&self, angle: f64, speed: f64, rotor_speed: f64, brake: f64, engaged: bool) -> [f64; 4] {
         let (min, max) = self.range;
         let held = self.brake.torque(engaged, rotor_speed, brake).0;
-        let drag = self.shaft.drag_power(rotor_speed);
+        let drag_torque = self.shaft.drag_torque(rotor_speed);
+        let drag = drag_torque * rotor_speed;
         [
             self.friction.torque_at(angle, speed) * speed,
             self.stops.loss_power(angle - min, speed, max - min),
-            (self.shaft.torque(rotor_speed) + held) * rotor_speed - drag,
+            (self.shaft.torque_by(rotor_speed, drag_torque) + held) * rotor_speed - drag,
             drag,
         ]
     }

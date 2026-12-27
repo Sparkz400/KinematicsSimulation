@@ -42,6 +42,25 @@ fn pinion_radius() -> f64 {
     0.002 * 27.0 / (2.0 * 19.5283f64.to_radians().cos())
 }
 
+/// The model keeps its per-step values in lists of fixed size: at most 12 axes, 16 motors and 16 belt sections. One more
+/// is refused with the table and the limit, not a panic in the first step.
+#[test]
+fn more_axes_motors_or_sections_than_the_model_has_room_for_are_refused_by_name() {
+    let cfg = config("dual-gantry.toml", &[]);
+    let net = || Netlist::parse(&cfg).unwrap();
+    let refused = |net: Netlist| ConfigMachine::new(&cfg, &net).err().unwrap();
+    let mut many = net();
+    while many.axes.len() <= 12 {
+        many.axes.append(&mut net().axes);
+    }
+    assert_eq!(refused(many), ConfigError::Invalid("machine.axis (at most 12)".into()));
+    let mut many = net();
+    while many.motors.len() <= 16 {
+        many.motors.append(&mut net().motors);
+    }
+    assert_eq!(refused(many), ConfigError::Invalid("machine.motor (at most 16)".into()));
+}
+
 /// The dual-drive gantry's load share by hand. Its bridge is driven at both ends, 0.6 m either side of its centre
 /// (B = 1.2 m), each rack behind ratio 10: a motor turns i / r = 10 / 0.0286479 = 349.065 rad per metre of its end.
 /// Accelerating along X at a = 2 m/s2 with the bridge kept square, the two ends' forces F1 + F2 carry everything that

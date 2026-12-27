@@ -260,6 +260,11 @@ impl Config {
         &self.0
     }
 
+    /// To add or take out keys as a whole, which `set` does not: checked by whoever reads them, as in a file.
+    pub fn table_mut(&mut self) -> &mut Table {
+        &mut self.0
+    }
+
     /// Whether the two configs hold the same numbers, an integer and a float of the same value counting as one: what a
     /// config is to the file it was read from after `floats_as_in` (`carriage_kg = 4` in the file, 4.0 in the config).
     pub fn same_as(&self, other: &Config) -> bool {

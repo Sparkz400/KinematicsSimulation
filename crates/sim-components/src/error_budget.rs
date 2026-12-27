@@ -322,9 +322,9 @@ fn screws(cfg: &Config) -> Vec<String> {
 /// tables of the config may be its screw's.
 fn screw_turns(machine: &dyn Machine, cfg: &Config, angle: &[f64], acc: &[f64]) -> Option<Vec<f64>> {
     let tables = screws(cfg).into_iter().map(|table| -> Option<BallScrew> {
-        let mut all: toml::Table = cfg.to_text().ok()?.parse().ok()?;
-        all.insert("screw".into(), cfg.get(&table).ok()?.clone());
-        BallScrew::from_config(&Config::parse(&toml::to_string(&all).ok()?).ok()?).ok()
+        let mut own = cfg.clone();
+        own.table_mut().insert("screw".into(), cfg.get(&table).ok()?.clone());
+        BallScrew::from_config(&own).ok()
     });
     let tables = tables.collect::<Option<Vec<BallScrew>>>()?;
     let checks = machine.rating_checks();

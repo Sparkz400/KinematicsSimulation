@@ -428,6 +428,10 @@ fn given_fed<'a>(
                 let Some(spans) = helix(&here, to, centre, *clockwise, *normal, slack) else { return bad };
                 caps.extend(spans.iter().map(|_| feed(index, index + 1)));
                 out.extend(spans);
+                // A helix is thousands of spans where its radius is absurd: a short program is not to fill the memory.
+                if out.len() > 1_000_000 {
+                    return Err(CommandError { key: "error-path-long" });
+                }
                 (here, stated) = (to.clone(), Some(to));
                 continue;
             }

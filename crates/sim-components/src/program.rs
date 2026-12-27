@@ -359,10 +359,7 @@ struct Moves {
 
 impl Moves {
     fn add(&mut self, line: usize, rate: Option<f64>, piece: Piece) -> Result<()> {
-        self.count += 1;
-        if self.count > PROGRAM_MOST {
-            return fail(line, "program-error-size", PROGRAM_MOST.to_string());
-        }
+        self.counted(line)?;
         if std::mem::take(&mut self.split) {
             let caps = rate.into_iter().collect();
             self.runs.push(Run { feed: rate, caps, pieces: vec![piece], corner: self.corner, dwell_s: 0.0 });
@@ -375,9 +372,20 @@ impl Moves {
         Ok(())
     }
 
-    fn dwell(&mut self, seconds: f64) {
+    fn dwell(&mut self, line: usize, seconds: f64) -> Result<()> {
+        self.counted(line)?;
         stand(&mut self.runs, self.corner, seconds);
         self.split = true;
+        Ok(())
+    }
+
+    /// One move or dwell more, at most `PROGRAM_MOST` of them.
+    fn counted(&mut self, line: usize) -> Result<()> {
+        self.count += 1;
+        if self.count > PROGRAM_MOST {
+            return fail(line, "program-error-size", PROGRAM_MOST.to_string());
+        }
+        Ok(())
     }
 }
 
@@ -523,7 +531,7 @@ pub fn gcode(text: &str, axes: &[AxisInfo], start: &[f64]) -> Result<Vec<Run>> {
             (moves.corner, moves.split) = (m, true);
         }
         if let (true, Some((seconds, _))) = (dwell, p) {
-            moves.dwell(seconds);
+            moves.dwell(line, seconds)?;
         }
         // Another motion, plane or G80 ends the cycle and what its words were.
         drilling = drilling.filter(|d| cycle == Some(d.code) && d.plane == plane);
@@ -655,10 +663,10 @@ fn drill(
         }
         go(moves, None, along(&at, level))?;
         go(moves, None, along(&at, r))?;
-        let mut depth = r;
-        while depth > bottom {
-            // The last peck takes what rounding would leave over.
-            let next = if depth - peck <= bottom + 1e-9 { bottom } else { depth - peck };
+        // The last peck takes what rounding would leave over. Counted: a peck below the depth's rounding would never arrive.
+        let pecks = if bottom < r { ((r - bottom - 1e-9) / peck).ceil().max(1.0) as usize } else { 0 };
+        for n in 1..=pecks {
+            let next = if n == pecks { bottom } else { r - n as f64 * peck };
             go(moves, Some(rate), along(&at, next))?;
             if next > bottom {
                 if d.code == 83 {
@@ -666,10 +674,9 @@ fn drill(
                 }
                 go(moves, None, along(&at, (next + PECK_CLEARANCE).min(r)))?;
             }
-            depth = next;
         }
         if let Some(seconds) = dwell {
-            moves.dwell(seconds);
+            moves.dwell(line, seconds)?;
         }
         go(moves, None, along(&at, clear))?;
     }
@@ -929,6 +936,12 @@ fn tcp_cap(
 /// One whose bounds or steps are not whole numbers, or whose counter its body sets, is refused, and so is a program that
 /// grows beyond `PROGRAM_MOST` statements.
 fn written_out(statements: &[(usize, String)], falling: bool) -> Result<Vec<(usize, String)>> {
+    written_out_in(statements, falling, 0)
+}
+
+/// `written_out` inside `within` loops: more than `LOOPS_MOST` in one another are refused, each takes its part of the stack.
+fn written_out_in(statements: &[(usize, String)], falling: bool, within: usize) -> Result<Vec<(usize, String)>> {
+    const LOOPS_MOST: usize = 50;
     let word = |s: &str| s.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_uppercase();
     let mut out = Vec::new();
     let mut k = 0;
@@ -940,7 +953,7 @@ fn written_out(statements: &[(usize, String)], falling: bool) -> Result<Vec<(usi
             continue;
         }
         let refused = || ProgramError { line: *line, key: "program-error-flow", detail: statement.clone() };
-        let (name, times) = counter(statement, falling).ok_or_else(refused)?;
+        let (name, times) = counter(statement, falling).filter(|_| within < LOOPS_MOST).ok_or_else(refused)?;
         let (from, mut open) = (k, 1);
         while open > 0 {
             match statements.get(k).map(|s| word(&s.1)).as_deref() {
@@ -959,7 +972,7 @@ fn written_out(statements: &[(usize, String)], falling: bool) -> Result<Vec<(usi
         if body.iter().any(|(_, s)| sets(s)) {
             return Err(refused());
         }
-        let body = written_out(body, falling)?;
+        let body = written_out_in(body, falling, within + 1)?;
         if out.len() as f64 + body.len() as f64 * times > PROGRAM_MOST as f64 {
             return fail(*line, "program-error-size", PROGRAM_MOST.to_string());
         }
@@ -1990,6 +2003,8 @@ MoveC,0,0,0.5,0.5,0,0",
             ("F9\nG82 Z-5 R2", "program-error-p"),
             ("\nG81 Z-5 R2", "program-error-feed"),
             ("F9\nG83 Z-900 R0 Q0.000001", "program-error-size"),
+            // Nothing but dwells, a hundred thousand of them in every line.
+            ("F9\nG82 Z0 R0 P1 L100000\nG82 Z0 R0 P1 L100000", "program-error-size"),
             ("F9\nG81 Z-5 R2 Q1", "program-error-word"),
             ("F9\nG1 X5 R2", "program-error-word"),
             ("F9\nG1 X5 I2", "program-error-word"),
@@ -2129,6 +2144,17 @@ MoveC,0,0,0.5,0.5,0,0",
         let two = "PROC a()\nMoveL [[1,0,0]], v100, fine, tool0;\nENDPROC\nPROC b()\nENDPROC";
         let error = rapid(two, &axes, &[0.0; 2]).unwrap_err();
         assert_eq!((error.line, error.key), (4, "program-error-routine"));
+    }
+
+    /// What a short text could hang or crash on: pecks below what is left of the depth's digits (each ended where it began),
+    /// and loops in one another by the thousand (each took its part of the stack).
+    #[test]
+    fn a_short_program_neither_hangs_nor_overflows() {
+        let axes = [axis("x"), axis("y"), axis("z")];
+        assert!(gcode("F9\nG91 G83 X1 Z-10 R1e20 Q2", &axes, &[0.0; 3]).is_ok_and(|runs| !runs.is_empty()));
+        let nested = "FOR I = 1 TO 1\n".repeat(20_000) + &"ENDFOR\n".repeat(20_000);
+        let error = krl(&format!("DEF p()\n{nested}END"), &axes, &[0.0; 3]).unwrap_err();
+        assert_eq!((error.line, error.key), (52, "program-error-flow"));
     }
 
     /// RAPID: `WaitTime 0.5` and `WaitTime\InPos, 0.5` are dwells, WaitRob a stop; a FOR without a STEP counts down where its

@@ -753,6 +753,9 @@ path_tolerance_m = 0.0
 # between them (an obstacle there). The optimiser lowers each lift, traverse and lower of the cycle to this and
 # rounds its corners only where the path keeps it. The lift as configured: 0.3 m above pick and place. Placeholder: no obstacle is known.
 min_clearance_m = 0.3
+# The machine's own parts against each other (check "self-collision"): only a contact fails. Without this key the
+# clearance above would count, which is the height of a lift. [chosen]
+min_own_clearance_m = 0.0
 
 # Low and high bound of the values that are estimates, in the tables and units they have above.
 # `sim-cli verdicts --bands` runs the cycle with each at its low and at its high bound, one at a time,

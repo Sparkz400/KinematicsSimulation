@@ -1141,7 +1141,7 @@ fn size(r: &Request) -> Result<String, String> {
     if let Some(study) = &numerics {
         study.mark(&mut bands);
     }
-    let counts = sim_components::marks::Counts::of(&bands, false, unjudged.len());
+    let counts = sim_components::marks::Counts::of(&bands, false, sim_components::marks::open(&unjudged));
     let label = |check: &str, motor: Option<usize>| {
         tr.tr(&sim_components::report::check_key(check, motor.is_some_and(|k| sim.machine.motor_linear(k)))).to_string()
     };
@@ -1299,7 +1299,7 @@ fn bands(r: &Request) -> Result<String, String> {
     let machine = (entry.build)(&cfg).map_err(refused)?;
     let judged = bands.iter().filter(|b| b.nominal).map(|b| (b.verdict.check, b.verdict.motor));
     let unjudged = sim_components::marks::not_judged(entry, &cfg, judged).map_err(refused)?;
-    let counts = sim_components::marks::Counts::of(&bands, true, unjudged.len());
+    let counts = sim_components::marks::Counts::of(&bands, true, sim_components::marks::open(&unjudged));
     let rows: Vec<String> = bands
         .iter()
         .map(|b| {

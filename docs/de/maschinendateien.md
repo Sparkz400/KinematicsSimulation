@@ -251,6 +251,7 @@ Liste), damit ein Verweis nicht zweierlei meinen kann und ein Editor sie behalte
 Jeder Knoten darf ein `pos = [x, y]` haben, wo ein Knoteneditor ihn zeichnet; die Simulation liest es nicht. Ein
 Zahlenfeld nimmt eine Zahl oder den Pfad einer Zahl in der Datei. Die Reihenfolge der Motoren in der Datei ist die der
 Motorsignale und von `--motor N`.
+Eine Datei darf höchstens 12 Achsen, 16 Motoren und 16 Riemenabschnitte haben.
 
 | Liste | Feld | | Bedeutung |
 | ----- | ---- | - | --------- |

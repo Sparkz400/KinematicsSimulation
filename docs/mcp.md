@@ -207,7 +207,7 @@ It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavie
 and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
-{"passed": false, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
+{"passed": true, "failed": [], "worst_case_failed": [], "not_judged": [],
  "on_estimates": ["belt-tension", "belt-tooth-load", "...", "dc-link-energy", "..."],
  "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
            "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
@@ -215,13 +215,13 @@ and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
           {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
            "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "estimate",
            "margin_share": 0.1277, "...": "..."}],
- "row_count": 40, "rows_left_out": 37,
+ "row_count": 41, "rows_left_out": 38,
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
 ```
 
-> **Model:** No check fails: with 3.5 kg each of the 40 checks judged passes, also with each estimated value alone at
+> **Model:** No check fails: with 3.5 kg each of the 41 checks passes, also with each estimated value alone at
 > its bounds (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches
-> that). `passed` is false because one check, `self-collision`, was not judged; and the braking energy's limit is a
+> that). The braking energy's limit is a
 > placeholder. The motors are
 > lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows closest to their limits are
 > the DC link's (the braking fills the link and the resistor takes the rest; voltage 13 % below its limit), not the

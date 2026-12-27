@@ -532,6 +532,9 @@ corner_tolerance_m = 0.0
 cycle_timing = "axis_limits"
 # For `sim-cli optimise`: the cycle's own 25 mm lift; the same clearance is kept from every obstacle.
 min_clearance_m = 0.025
+# The machine's own parts against each other (check "self-collision"): only a contact fails. Without this key the
+# clearance above would count, which is the height of a lift. [chosen]
+min_own_clearance_m = 0.0
 
 # With effects.base_compliance [estimate]: the welded steel frame the picker hangs from, about 300 kg with the
 # robot, swaying at 15 Hz across (k = 300 (2 pi 15)^2 = 2.7e6 N/m) and 40 Hz up and down (1.9e7 N/m); typical

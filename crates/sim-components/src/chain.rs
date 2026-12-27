@@ -866,6 +866,16 @@ pub trait Mechanism: Send {
     fn collision_arms(&self, boxes: usize) -> Vec<usize> {
         vec![boxes]
     }
+    /// The bodies among the parts `scene` draws that the check of the machine's own parts looks at (`Machine::own_parts`),
+    /// for a mechanism that is no arm: `None`, the default, where they are those of `collision_parts` and
+    /// `collision_links`.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        None
+    }
+    /// As `Machine::own_parts_apart`.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        None
+    }
     /// As `Machine::base_shift`, for tool axes that are not one tool's x, y, z and turns: `false`, the default, where
     /// they are.
     fn base_shift(&self, _tool: &[f64], _pivot: [f64; 3], _shift: &[f64; 6], _out: &mut [f64]) -> bool {
@@ -1108,8 +1118,9 @@ pub struct JointMachine<M: Mechanism> {
 /// The losses of one moment: per joint its friction, its motor's friction with the brake, its gearbox; then the stops
 /// and what the ripple gives off. And per joint the gearbox loss as a torque at the rotor.
 struct Losses {
-    powers: Vec<f64>,
-    gear_at_rotor: Vec<f64>,
+    /// Three per joint and at most seven more.
+    powers: Short<f64, { 3 * ON_STACK + 7 }>,
+    gear_at_rotor: Joints,
 }
 
 impl<M: Mechanism> JointMachine<M> {
@@ -1732,21 +1743,19 @@ impl<M: Mechanism> JointMachine<M> {
         if self.elastic {
             let mut d = vec![0.0; self.state_len()];
             self.derivatives(s, torque, &mut d);
-            let gear = (0..n)
-                .map(|k| {
-                    self.joints[k]
-                        .drive
-                        .gearbox
-                        .torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k))
-                        .output
-                })
-                .collect();
             let at = self.passive_at() + self.passive.len();
-            (d[n..2 * n].iter().chain(&d[at..at + self.passive.len()]).copied().collect(), gear)
+            (d[n..2 * n].iter().chain(&d[at..at + self.passive.len()]).copied().collect(), self.passed(s))
         } else {
             let (acc, _, out) = self.rigid_solve(s, torque);
             (acc, out)
         }
+    }
+
+    /// The force (torque) each transmission passes to its joint in the elastic model: the state alone gives it.
+    fn passed(&self, s: &[f64]) -> Joints {
+        let n = self.n();
+        let gear = |k: usize| &self.joints[k].drive.gearbox;
+        (0..n).map(|k| gear(k).torque_with(s[2 * n + k], s[3 * n + k], s[k], s[n + k], self.arm(s, k)).output).collect()
     }
 
     /// The joints' jerk (passive ones after the driven ones) at the motor torque held: the rate of `motion`'s
@@ -1806,7 +1815,7 @@ impl<M: Mechanism> JointMachine<M> {
         let (rotor, rotor_speed) = self.rotors(s);
         let brakes = self.brakes(s);
         let row = usize::from(self.passive_row.is_some());
-        let (mut powers, mut gear_at_rotor) = (vec![0.0; 3 * n + 2 + row], vec![0.0; n]);
+        let (mut powers, mut gear_at_rotor) = (Short::zeros(3 * n + 2 + row), Joints::zeros(n));
         if row > 0 {
             // The passive joints' dampers.
             let (_, qd) = self.all_joints(s);
@@ -1853,6 +1862,21 @@ impl<M: Mechanism> JointMachine<M> {
 
     /// The signals of `base_signals` from the motion's accelerations and transmission forces (`motion`).
     fn own_signals(&self, s: &[f64], torque: &[f64], acc: &[f64], force: &[f64], out: &mut Vec<f64>) {
+        self.joint_signals(s, force, out);
+        let (q, qd) = self.arms(s);
+        let at = self.passive_at();
+        out.extend(&s[at..at + self.passive.len()]);
+        let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
+        let (all, rates) = self.all_joints(s);
+        self.mechanism.signals_with_jerk(&all, &rates, acc, &jerk, force, out);
+        out.extend_from_slice(self.flex_state(s).0);
+        if !self.balance.is_empty() {
+            self.balance.signals(q, qd, acc, out);
+        }
+    }
+
+    /// The first of them: each joint's angle, its transmission's force and its gearbox's output torque.
+    fn joint_signals(&self, s: &[f64], force: &[f64], out: &mut Vec<f64>) {
         let (q, qd) = self.arms(s);
         for k in 0..self.n() {
             out.extend([q[k], force[k]]);
@@ -1866,15 +1890,6 @@ impl<M: Mechanism> JointMachine<M> {
                 None if self.joints[k].unit != "m" => out.push(force[k]),
                 None => {}
             }
-        }
-        let at = self.passive_at();
-        out.extend(&s[at..at + self.passive.len()]);
-        let jerk = if self.mechanism.reads_jerk() { self.joint_jerk(s, torque) } else { vec![0.0; acc.len()] };
-        let (all, rates) = self.all_joints(s);
-        self.mechanism.signals_with_jerk(&all, &rates, acc, &jerk, force, out);
-        out.extend_from_slice(self.flex_state(s).0);
-        if !self.balance.is_empty() {
-            self.balance.signals(q, qd, acc, out);
         }
     }
 
@@ -3036,6 +3051,10 @@ impl<M: Mechanism> Machine for JointMachine<M> {
         let (acc, force) = self.motion(s, torque);
         self.own_signals(s, torque, &acc, &force, out);
     }
+    fn gear_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        let force = if self.elastic { self.passed(s) } else { self.rigid_solve(s, torque).2 };
+        self.joint_signals(s, &force, out);
+    }
     fn effect_signals(&self, s: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.view_signals(s, torque, &self.motion(s, torque).0, out);
     }
@@ -3100,21 +3119,7 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 
     /// The boxes of the scene that the mechanism names (`Mechanism::collision_parts`).
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
-        let scene = self.stiff_scene(s);
-        let mut boxes = sim_core::scene::scene_boxes(&scene.parts, self.mechanism.collision_parts());
-        // The links stand straight here; what they carry is where their bending has it. (A box keeps its axes: only its
-        // centre goes with the turn.)
-        if self.flex > 0 {
-            let (q, _) = self.all_joints(s);
-            let [tip, move_by, turn] = self.mechanism.bent_tool(&q, self.flex_state(s).0);
-            for b in &mut boxes {
-                let r: [f64; 3] = std::array::from_fn(|i| b.centre[i] - tip[i]);
-                let swing =
-                    [turn[1] * r[2] - turn[2] * r[1], turn[2] * r[0] - turn[0] * r[2], turn[0] * r[1] - turn[1] * r[0]];
-                b.centre = std::array::from_fn(|i| b.centre[i] + move_by[i] + swing[i]);
-            }
-        }
-        boxes
+        self.bodies_of(&self.stiff_scene(s), s)
     }
 
     /// The payload of an arm turns with its flange, near its links, and a platform tilts with its plate.
@@ -3124,21 +3129,29 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 
     /// The links of the mechanism (`Mechanism::collision_links`) as capsules, for the check of the machine's own parts.
     fn self_collision_capsules(&self, s: &[f64]) -> Vec<sim_core::Capsule> {
-        let links = self.mechanism.collision_links();
-        let mut capsules = self.collision_capsules(s);
-        if links.is_empty() {
-            return capsules;
+        if self.mechanism.collision_links().is_empty() {
+            return self.collision_capsules(s);
+        }
+        self.links_of(&self.stiff_scene(s), s)
+    }
+
+    /// From one drawing: that is most of what a look costs.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        if let Some((joints, body)) = self.mechanism.own_bodies() {
+            let ((q, _), (rotor, speed)) = (self.all_joints(s), self.rotors(s));
+            let out = Scene::solid(|out| self.mechanism.scene(&q, &rotor, &speed, out));
+            return sim_core::OwnParts::drawn(&out.parts, joints, body);
         }
         let scene = self.stiff_scene(s);
-        capsules.extend(scene.parts.iter().filter(|part| links.contains(&part.id)).filter_map(
-            |part| match part.shape {
-                sim_core::Shape::Segment { to, width } => {
-                    Some(sim_core::Capsule { from: part.pos, to, radius: width / 2.0 })
-                }
-                _ => None,
-            },
-        ));
-        capsules
+        sim_core::OwnParts {
+            boxes: self.bodies_of(&scene, s),
+            turns: sim_core::scene::scene_turns(&scene.parts, self.mechanism.collision_parts()),
+            capsules: self.links_of(&scene, s),
+            ..Default::default()
+        }
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.mechanism.own_parts_apart()
     }
 
     /// The exact adjacency of the links: link i with link i + 1, across a link of no length (the frames of a spherical
@@ -3190,11 +3203,43 @@ impl<M: Mechanism> Machine for JointMachine<M> {
 }
 
 impl<M: Mechanism> JointMachine<M> {
+    /// The boxes of the drawn `scene` that the mechanism names (`Mechanism::collision_parts`).
+    fn bodies_of(&self, scene: &Scene, s: &[f64]) -> Vec<sim_core::Aabb> {
+        let mut boxes = sim_core::scene::scene_boxes(&scene.parts, self.mechanism.collision_parts());
+        // The links stand straight here; what they carry is where their bending has it. (A box keeps its axes: only its
+        // centre goes with the turn.)
+        if self.flex > 0 {
+            let (q, _) = self.all_joints(s);
+            let [tip, move_by, turn] = self.mechanism.bent_tool(&q, self.flex_state(s).0);
+            for b in &mut boxes {
+                let r: [f64; 3] = std::array::from_fn(|i| b.centre[i] - tip[i]);
+                let swing =
+                    [turn[1] * r[2] - turn[2] * r[1], turn[2] * r[0] - turn[0] * r[2], turn[0] * r[1] - turn[1] * r[0]];
+                b.centre = std::array::from_fn(|i| b.centre[i] + move_by[i] + swing[i]);
+            }
+        }
+        boxes
+    }
+
+    /// `collision_capsules`, then the links the mechanism names in the drawn `scene`, each a capsule.
+    fn links_of(&self, scene: &Scene, s: &[f64]) -> Vec<sim_core::Capsule> {
+        let mut capsules = self.collision_capsules(s);
+        let links = self.mechanism.collision_links();
+        capsules.extend(scene.parts.iter().filter(|part| links.contains(&part.id)).filter_map(
+            |part| match part.shape {
+                sim_core::Shape::Segment { to, width } => {
+                    Some(sim_core::Capsule { from: part.pos, to, radius: width / 2.0 })
+                }
+                _ => None,
+            },
+        ));
+        capsules
+    }
+
     /// The scene with every link straight, a part a link: what the collisions are looked for with.
     fn stiff_scene(&self, s: &[f64]) -> Scene {
-        let ((q, _), (rotor, speed), mut out) = (self.all_joints(s), self.rotors(s), Scene::default());
-        self.mechanism.solids(&q, &rotor, &speed, &mut out);
-        out
+        let ((q, _), (rotor, speed)) = (self.all_joints(s), self.rotors(s));
+        Scene::solid(|out| self.mechanism.solids(&q, &rotor, &speed, out))
     }
 
     /// The joints' positions, speeds and accelerations for the tool's pose, speed and acceleration. Where the tool is

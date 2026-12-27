@@ -1692,6 +1692,20 @@ impl Machine for ParallelScara {
         Some([tool_pose[0], tool_pose[1], self.flange_z(tool_pose) - FLANGE])
     }
 
+    /// The base with the arms' drives, the two arms with their forearms, the plate with the tool's drives, and the tool.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 5), (5, 6)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" => Some(0),
+            "motor" | "gearbox" => Some(if k < 2 { 0 } else { 5 }),
+            "arm" => Some(1 + k),
+            "forearm" => Some(3 + k / 2),
+            "platform" => Some(5),
+            "quill" | "tool" | "payload" => Some(6),
+            _ => None,
+        })
+    }
     /// The plate, the quill, the tool's flange and the payload under it, where `scene` draws them. The forearms are left
     /// out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

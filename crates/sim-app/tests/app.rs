@@ -1121,19 +1121,22 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     }
     // One row per check: label, motor, value, limit, result, as the library judges it (every shipped config passes
     // since 14 November 2026; the D3 failed `settling` with its economy gearbox before).
-    // Then a row per check the config asks for that was not judged (`marks::not_judged`), with its reason as result.
+    // Then a row per check the config asks for that has no figure (`marks::not_judged`), with its reason as result: not
+    // judged, or answered by the machine's construction (one carriage on one guide cannot run into itself).
     let unjudged = sim_components::marks::not_judged(entry, &cfg, verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
     assert_eq!(checks.len(), 1 + verdicts.len() + unjudged.len());
     assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result", "Limit from", "Note"]);
     for (row, n) in checks[1 + verdicts.len()..].iter().zip(&unjudged) {
-        assert!(row[2].is_empty() && row[4].starts_with("not judged"), "{row:?}");
+        let said = if n.is_answer() { "cannot happen" } else { "not judged" };
+        assert!(row[2].is_empty() && row[4].starts_with(said), "{row:?}");
         assert_eq!(row[0], model.tr.tr(&model.check_key(n.check, n.motor)));
     }
     // The top bar's summary counts them: never "All N checks pass" with a check not judged (it said so before 13
     // December 2026).
     let counts = model.cycle_marks.as_ref().unwrap().counts;
-    assert_eq!(counts.not_judged, unjudged.len(), "{}", entry.id);
-    assert_eq!(counts.text(&model.tr).starts_with("All "), unjudged.is_empty() && counts.fail == 0, "{}", entry.id);
+    let open = sim_components::marks::open(&unjudged);
+    assert_eq!(counts.not_judged, open, "{}", entry.id);
+    assert_eq!(counts.text(&model.tr).starts_with("All "), open == 0 && counts.fail == 0, "{}", entry.id);
     for (row, v) in checks[1..].iter().zip(&verdicts) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(v.check, v.motor)));
         assert!(model.tr.has(&format!("check-{}", v.check)), "no label for {}", v.check);

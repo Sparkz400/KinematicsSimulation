@@ -273,7 +273,7 @@ pub fn make(
         |k: Option<usize>| k.map_or(String::new(), |k| format!("{} ({})", motors[k].id, tr.tr(motors[k].key)));
     let nominal: Vec<_> = judged.iter().filter(|b| b.nominal).map(|b| b.verdict.clone()).collect();
     let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
-    let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
+    let counts = crate::marks::Counts::of(&judged, bands, crate::marks::open(&unjudged));
     // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
     let mut passed = !nominal.is_empty() && counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
     let missing = unjudged.iter().filter(|n| n.is_gap()).count();

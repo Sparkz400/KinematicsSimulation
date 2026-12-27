@@ -709,6 +709,9 @@ cycle_timing = "axis_limits"
 # between them (an obstacle there). The optimiser lowers each lift, traverse and lower of the cycle to this and
 # rounds its corners only where the path keeps it. The lift as configured: 0.3 m above pick and place. Placeholder: no obstacle is known.
 min_clearance_m = 0.3
+# The machine's own parts against each other (check "self-collision"): only a contact fails. Without this key the
+# clearance above would count, which is the height of a lift. [chosen]
+min_own_clearance_m = 0.0
 
 # With effects.base_compliance [estimate]: the stand the gantry stands on, about 150 kg with the machine, swaying
 # at 20 Hz along x and y (k = 150 (2 pi 20)^2 = 2.4e6 N/m) and 50 Hz up and down (1.5e7 N/m); typical for a

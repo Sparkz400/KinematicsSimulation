@@ -952,6 +952,19 @@ impl Mechanism for Tripod {
         out
     }
 
+    /// The base, the platform with what it carries, and of each leg its cylinder with the motor and its rod.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..3).flat_map(|i| [(0, 3 + 2 * i), (3 + 2 * i, 4 + 2 * i), (1, 4 + 2 * i)]));
+        Some((joints, |part, k| match part.id {
+            "base" => Some(0),
+            "platform" => Some(1),
+            "tool" | "payload" => Some(2),
+            "cylinder" | "motor" => Some(3 + 2 * k),
+            "rod" => Some(4 + 2 * k),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["tool", "payload"]
     }
