@@ -143,7 +143,7 @@ belt_span_vibration = false
 torque_saturation = false
 drive_delay = true
 # The DC link voltage rises with what the motors feed back; a chopper and a braking resistor hold it down.
-# Its values in [ratings] are placeholders for this drive's DC link voltage. A motor named in [parts] brings
+# Its values in [ratings] are estimates for this drive's DC link voltage. A motor named in [parts] brings
 # the DC link voltage of its supply, and the braking threshold and the trip level are scaled along with it.
 # Switched off, the voltage stays at drive.bus_voltage_v and the braking checks are estimates.
 dc_link = true
@@ -192,7 +192,7 @@ payload_kg = 30.0 # [chosen] the task
 stiffness_ea_n = 2147500.0
 # [chosen] an eighth of the belt's allowable pull.
 pretension_n = 1000.0
-damping_n_s_m = 400.0
+damping_n_s_m = 400.0 # [estimate]
 # [catalogue] as above.
 mass_kg_m = 0.29
 tooth_pitch_m = 0.005
@@ -225,8 +225,8 @@ preload_n = 200.0
 kind = "induction"
 # A catalogue motor in its place: parts.motor = "1LE1003-0EB4" (Siemens, 1.5 kW, IE3).
 # Name plate [estimate]: 400 V, 50 Hz, 1440 rpm (drive.rated_speed_rad_s), 3.3 A, 10 N m (drive.rated_torque_nm).
-rated_voltage_v = 400.0
-rated_frequency_hz = 50.0
+rated_voltage_v = 400.0 # [chosen] the mains
+rated_frequency_hz = 50.0 # [chosen] the mains
 # Equivalent circuit per phase (star) [estimate]: stator resistance below as resistance_ohm, rotor resistance, the
 # magnetizing and the two leakage inductances. Breakdown torque 27.1 N m at 28 % slip, starting current 15.8 A.
 rotor_resistance_ohm = 3.5
@@ -240,13 +240,13 @@ rated_iron_loss_w = 52.0
 rotor_inertia_kgm2 = 0.0035
 friction_coulomb_nm = 0.05
 friction_viscous_nm_s_rad = 2.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
 friction_breakaway_nm = 0.075
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-ripple_order = 24.0
+ripple_order = 24.0 # [derived] six per electrical period, 4 pole pairs
 cogging_nm = 0.01
 cogging_order = 24.0
 # The stator's phase resistance. The torque constant here is only the servo model's and an estimate of the torque per
@@ -256,7 +256,7 @@ resistance_ohm = 4.5 # [estimate] a motor of this power, no maker's
 inductance_h = 0.039149 # [estimate] a motor of this power, no maker's
 # With effects.field_weakening [estimate]: pole pairs (not published for the 1FK2; the 1FK7 have 4) and the d-axis
 # inductance, as the winding has it, here that of the q axis above (surface magnets).
-pole_pairs = 2.0
+pole_pairs = 2.0 # [derived] 1500 r/min at 50 Hz
 d_inductance_h = 0.01
 # With effects.motor_thermal_nodes [estimate]: the winding's share of the thermal resistance to the surroundings (the
 # rest is the stator and housing's), and its time constant against the housing.
@@ -285,17 +285,17 @@ brake_torque_nm = 20.0 # [estimate] a holding brake of this size
 
 [gearbox]
 ratio = 10.0 # [chosen]
-efficiency = 0.95 # [estimate] a smaller gearbox than the rated one, see above
-backlash_rad = 8.7e-4 # [estimate] a smaller gearbox than the rated one, see above
-stiffness_nm_rad = 1.0e4 # [estimate] a smaller gearbox than the rated one, see above
-damping_nm_s_rad = 0.2 # [estimate] a smaller gearbox than the rated one, see above
+efficiency = 0.98 # [catalogue] PLN115-24-10
+backlash_rad = 8.727e-4 # [catalogue] PLN115-24-10
+stiffness_nm_rad = 75630.4 # [catalogue] PLN115-24-10
+damping_nm_s_rad = 0.2 # [estimate]
 # The gearbox's own inertia at its input, which turns with the rotor. A gearbox named in [parts] brings it.
-inertia_at_input_kgm2 = 1.0e-4 # [estimate] a smaller gearbox than the rated one, see above
+inertia_at_input_kgm2 = 3.256e-4 # [catalogue] PLN115-24-10
 # The torque at which `efficiency` holds: [catalogue] the rated torque, where the makers give "efficiency at full load".
-efficiency_torque_nm = 100.0
+efficiency_torque_nm = 62.0 # [catalogue] PLN115-24-10
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC (thermal_feedback
-# .reference_c). [catalogue] Neugart PLE060, one stage (the NRB060): 0.10 to 0.15 N m, the middle.
-no_load_torque_nm = 0.125
+# .reference_c). [catalogue] Neugart PLN115, one stage, at 3000 r/min.
+no_load_torque_nm = 2.3 # [catalogue] PLN115-24-10
 no_load_speed_rpm = 3000.0
 # With effects.gearbox_lost_motion [estimate]: the band beyond the backlash over which the flanks' stiffness rises from
 # 0 to stiffness_nm_rad, and the hysteresis loop's width at zero torque (twice the flanks' friction torque over the
@@ -303,19 +303,19 @@ no_load_speed_rpm = 3000.0
 lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
-# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
 transmission_error_orders = []
 transmission_error_amplitudes_rad = []
 transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: knees T1, T2 and stiffnesses K2, K3 of a strain wave gear. A planetary gearbox
 # has one stiffness: the knees at the rated torque and K2 = K3 = stiffness_nm_rad, a straight line.
-stiffness_t1_nm = 40.0 # [estimate] a smaller gearbox than the rated one, see above
-stiffness_t2_nm = 40.0 # [estimate] a smaller gearbox than the rated one, see above
-stiffness_k2_nm_rad = 10000.0 # [estimate] a smaller gearbox than the rated one, see above
-stiffness_k3_nm_rad = 10000.0 # [estimate] a smaller gearbox than the rated one, see above
+stiffness_t1_nm = 62.0 # [catalogue] PLN115-24-10
+stiffness_t2_nm = 62.0 # [catalogue] PLN115-24-10
+stiffness_k2_nm_rad = 75630.4 # [catalogue] PLN115-24-10
+stiffness_k3_nm_rad = 75630.4 # [catalogue] PLN115-24-10
 
 [pulley]
-inertia_kgm2 = 2.0e-3 # [estimate] an aluminium pulley of this size
+inertia_kgm2 = 0.0016 # [derived] an aluminium disc: pi/2 x 2700 kg/m3 x (50.9 mm)^4 x 55 mm, the belt and 5 mm
 
 # With effects.hard_stops: a spring and damper at both ends of the stroke that act only beyond it.
 [hard_stop] # [estimate] a rubber or polyurethane stop
@@ -336,8 +336,8 @@ force_x_n = 20.0 # [chosen] the task
 
 # Applied only with effects.temperature on: a cold machine has more friction and a stiffer belt.
 [temperature] # [estimate] a hand-set factor
-friction_scale = 1.5
-belt_stiffness_scale = 1.1
+friction_scale = 1.5 # [chosen] the cold start of this case
+belt_stiffness_scale = 1.1 # [chosen] the cold start of this case
 
 # With effects.part_heating: each gearbox and guide is one thermal mass that warms with its loss power (the signals
 # power.gearbox_*, power.guide_*) through a thermal resistance to the air: its rise settles at resistance times the
@@ -351,10 +351,10 @@ belt_stiffness_scale = 1.1
 [thermal] # [estimate] see above
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 guide_resistance_k_w = 0.5
 guide_time_constant_s = 2400.0
-guide_max_rise_k = 40.0
+guide_max_rise_k = 40.0 # [chosen] 80 degC at the carriage less 40 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback): the config's friction, efficiency and belt stiffness hold
 # at the reference temperature, 20 °C as gearbox makers quote their no-load torque; the machine stands at the ambient
@@ -394,12 +394,9 @@ position_cycle_s = 1.0e-3 # [chosen]
 current_delay_cycles = 1 # [chosen]
 velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 30.0 # [chosen]
-# Velocity loop gain, tuned with `sim-cli margins single-axis --bands` (the open-loop response of the velocity loop,
-# with every [bounds] value at its low and at its high bound) for a phase margin of at least 35 degrees and a gain
-# margin of at least 6 dB in every run, also with effects.motor_friction and guide_friction off (in a cruise friction
-# adds no damping to the loop). Found: at least 48.6 degrees and 10.4 dB (config as it is: 57.9 degrees, 11.2 dB);
-# friction off at least 37.8 degrees and 9.6 dB. 0.08 left 1 degree and 0.3 dB: the loop rang at about 330 Hz and
-# went unstable with the belt at its upper stiffness bound.
+# Velocity loop gain. The margins (`sim-cli margins --machine-file machines/induction-lift.toml`, 26 December 2026) at
+# every pose the cycle stops at stay above the targets of 35 degrees and 6 dB: at least 52.7 degrees and 24.7 dB, with
+# effects.motor_friction and guide_friction off 43.3 degrees and 24.5 dB (in a cruise friction adds no damping to the loop).
 velocity_kp_nm_s_rad = 0.5 # [chosen]
 velocity_tn_s = 0.02 # [chosen]
 velocity_feedforward_factor = 1.0 # [chosen]
@@ -410,11 +407,11 @@ torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] from the model's own friction: the guide's
-# 20 N + 30 N s/m through r / i = 5.093 mm and the gearbox's 0.95, and the motor's 0.05 N m + 2e-4 N m s/rad: 0.1598 N m
-# at 2.5 rad/s (0.0127 m/s), 0.2795 N m at 120 rad/s (0.61 m/s, the lift's top speed); both parts are linear in the speed,
+# 20 N + 30 N s/m through r / i = 5.093 mm and the gearbox's 0.98, and the motor's 0.05 N m + 2e-4 N m s/rad: 0.1564 N m
+# at 2.5 rad/s (0.0127 m/s), 0.2732 N m at 120 rad/s (0.61 m/s, the lift's top speed); both parts are linear in the speed,
 # so the line between is the curve. (The single axis's 0.084 and 0.192 N m stood here until 14 December 2026.)
-friction_feedforward_speed_rad_s = [2.5, 120.0]
-friction_feedforward_torque_nm = [0.1598, 0.2795]
+friction_feedforward_speed_rad_s = [2.5, 120.0] # [chosen]
+friction_feedforward_torque_nm = [0.1564, 0.2732] # [chosen]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "characteristic"
@@ -428,8 +425,8 @@ overmodulation = false
 load_encoder_step = 1.0e-6 # [chosen]
 # Field-oriented current controllers: Kp = sigma L_s / T and Tn = sigma L_s / R_sigma give the time constant T = 0.5 ms;
 # sigma L_s = 0.47 - 0.45^2 / 0.47 = 0.039149 H, R_sigma = 4.5 + (0.45 / 0.47)^2 3.5 = 7.7085 Ohm.
-current_kp_v_a = 78.3 # [estimate] L / T and L / R of the estimated winding
-current_tn_s = 5.0787e-3 # [estimate] L / T and L / R of the estimated winding
+current_kp_v_a = 78.3 # [derived] L / T and L / R of the estimated winding
+current_tn_s = 5.0787e-3 # [derived] L / T and L / R of the estimated winding
 # The DC link voltage. The winding gets sqrt(3/2) times it at most, here 190 V: the model's one winding
 # carries the RMS phase current, and its voltage times that current is the power of all three phases.
 # The 400 V line rectified, 1.35 * 400 V.
@@ -446,12 +443,12 @@ no_load_speed_rad_s = 157.08 # [estimate]
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 157.08
-encoder_counts_per_rev = 1048576.0
-velocity_filter_s = 0.2e-3
-torque_filter_s = 0.2e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+max_speed_rad_s = 157.08 # [derived] the no-load speed, where the torque-speed curve ends
+encoder_counts_per_rev = 1048576.0 # [chosen]
+velocity_filter_s = 0.2e-3 # [chosen]
+torque_filter_s = 0.2e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 # With effects.sensor_noise: standard deviation of the noise on the measured position, in encoder counts,
 # and on the measured current. Pseudo-random from the seed, so every run is the same; each motor has a stream of its own.
 encoder_noise_counts = 1.0 # [estimate] no drive maker prints it
@@ -463,22 +460,22 @@ noise_seed = 1 # [chosen]
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
 # go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
 fault_reaction = "off3"
-off1_ramp_s = 1.0
-off3_ramp_s = 0.1
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
 # A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
 # as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 2.09
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
 # What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
 # standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
 # blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
 # torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
-following_error_window_rad = 1.0
-standstill_window_rad = 0.1
-standstill_time_s = 1.0
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
-torque_band = 0.0
+following_error_window_rad = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+torque_band = 0.0 # [chosen]
 # The axes brake through one braking resistor for all, an S120 line-up's Braking Module: verdicts judges the
 # sum of their braking power against ratings.braking_resistor_continuous_w and _peak_w. Off: each axis has a
 # resistor of its own (an S210). A drive by name sets it.
@@ -492,19 +489,19 @@ belt_max_tension_n = 8590.0
 belt_min_tension_n = 0.0 # [chosen] no slack belt
 # How far the tool may be from its target in the second half of a dwell, when the gripper acts [estimate]: a lift's
 # landing, half a millimetre.
-settling_tolerance_m = 0.0005
-# Placeholders for a planetary gearbox of ratio 10 for an induction motor of this size: no catalogue article has these
+settling_tolerance_m = 0.0005 # [chosen]
+# A planetary gearbox of ratio 10 for an induction motor of this size
 # values (the Siemens NRB in catalog/siemens/gearbox_nrb.csv are for 1FK2 and 1FT2 servo motors; their maximum is 1.6
 # times the rated torque, as here). Until 13 December 2026 this said they were the NRB060's.
-gearbox_rated_torque_nm = 100.0
-gearbox_max_torque_nm = 160.0
-# Placeholders for a drive of this size: the DC link capacitors take braking energy until the voltage
+gearbox_rated_torque_nm = 62.0 # [catalogue] PLN115-24-10
+gearbox_max_torque_nm = 200.0 # [catalogue] PLN115-24-10
+# [estimate] a drive of this size: the DC link capacitors take braking energy until the voltage
 # reaches the threshold, beyond that the braking resistor has to. The threshold has to lie above
 # drive.bus_voltage_v; between the two the capacitors here hold 6.2 J.
-dc_link_capacitance_uf = 220.0
-braking_threshold_v = 770.0
-braking_resistor_continuous_w = 300.0
-braking_resistor_peak_w = 3000.0
+dc_link_capacitance_uf = 220.0 # [estimate]
+braking_threshold_v = 770.0 # [estimate]
+braking_resistor_continuous_w = 300.0 # [estimate]
+braking_resistor_peak_w = 3000.0 # [estimate]
 # With effects.braking_resistor_heating [estimate]: the braking resistor's time constant and its rise at its continuous
 # power. Siemens gives duty cycles (catalog/siemens/braking_s120.csv: peak power 1 s in 68 s), not these.
 # [bounds] time constant 20 ... 300 s, rise 100 ... 300 K
@@ -512,7 +509,7 @@ braking_resistor_time_constant_s = 60.0
 braking_resistor_rated_rise_k = 200.0
 # With effects.dc_link the four values above are also what the simulated DC link is built from, and the
 # drive trips when the voltage passes this one.
-dc_link_overvoltage_v = 820.0  # [placeholder] the S210's trip level (400 V), taken over for this drive
+dc_link_overvoltage_v = 820.0 # [estimate]
 # With effects.dc_link: a disabled drive's DC link discharges through its bleeder and the drive's own consumption
 # with this time constant, down to the bus level the rectifier holds. An estimate: Siemens asks to wait 5 minutes
 # after switching off for the DC link to discharge, taken as 600 V falling to 60 V, 300 s / ln 10.
@@ -523,11 +520,10 @@ dc_link_discharge_time_constant_s = 130.0 # [estimate] the 5 min a drive's manua
 line_module_rated_power_w = 16000.0 # [catalogue] 6SL3130-7TE21-6AA4
 line_module_max_power_w = 35000.0 # [catalogue] 6SL3130-7TE21-6AA4
 line_module_efficiency = 0.98 # [estimate] the catalogue's 0.28 kW of loss at rated power; at small powers a guess
-# Placeholders for the same gearbox, no catalogue article: highest speed at its input, and the radial load its output
-# shaft may take from the belt.
-gearbox_max_input_speed_rpm = 13000.0
-shaft_max_radial_load_n = 4000.0
-# Placeholders for a ball guide of this size: the highest load, and the dynamic load rating C of the
+# Highest speed at the gearbox's input, and the radial load its output shaft may take from the belt.
+gearbox_max_input_speed_rpm = 8500.0 # [catalogue] PLN115-24-10
+shaft_max_radial_load_n = 6000.0 # [catalogue] PLN115-24-10, in the middle of the shaft
+# A ball guide of this size: the highest load, and the dynamic load rating C of the
 # life estimate L10 = (C / P)^3 * 50 km.
 # [catalogue] two carriages HIWIN HGH20CA (catalog/hiwin/linear_guides.csv): together C =
 # 2 x 27.1 kN for the life L10 = (C / P)^3 * 50 km, and C0 = 2 x 36.68 kN over a static safety of 2 as the highest load.
@@ -541,10 +537,10 @@ required_life_h = 20000.0
 # 90 to 99.95.
 bearing_reliability_percent = 90.0
 # Dynamic load rating C of the bearing that takes the belt's pull on a pulley shaft (here the gearbox output),
-# for its rating life (C / P)^3 * 10^6 / (60 n) h. Placeholder for the same gearbox's output bearing, no catalogue
+# for its rating life (C / P)^3 * 10^6 / (60 n) h. [estimate] for the gearbox's output bearing, no catalogue
 # article. (The Siemens NRB120 of this ratio, whose 1500 N of average radial force for 30000 h at 100 r/min give
 # C = 8469 N, would last some 4700 h here, at twice and more the pull of the belt axes.)
-pulley_bearing_load_rating_n = 30000.0
+pulley_bearing_load_rating_n = 30000.0 # [estimate]
 # The life modification factor a_ISO of ISO 281:2007 on that bearing's life, L_nm = a1 * a_ISO * L10, from the viscosity
 # ratio kappa = nu / nu1 (nu1 from the mean diameter and the pulley's mean speed by the standard's formula), the
 # contamination factor e_C and the fatigue load limit C_u. Without all four a_ISO is 1.
@@ -552,14 +548,14 @@ pulley_bearing_load_rating_n = 30000.0
 # about 50 degC; and e_C of a bearing sealed and greased for life (ISO 281:2007, Table 13: 0.8 to 0.6).
 bearing_lubricant_viscosity_mm2_s = 60.0
 bearing_contamination_factor = 0.7
-# Placeholders, the belt axes' values (a deep-groove ball bearing like a 6004 under a bearing of C = 8469 N: C_u =
+# [estimate] the belt axes' values (a deep-groove ball bearing like a 6004 under a bearing of C = 8469 N: C_u =
 # 0.5 * 8469 N / 22 = 193 N, mean diameter 31 mm), not scaled to the bearing above.
-pulley_bearing_fatigue_limit_n = 193.0
-pulley_bearing_mean_diameter_mm = 31.0
+pulley_bearing_fatigue_limit_n = 193.0 # [estimate]
+pulley_bearing_mean_diameter_mm = 31.0 # [estimate]
 # The output speed at which the planet bearings last 20000 h at the rated torque, for the gearbox life
-# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3). Placeholder: 175 r/min, the Siemens NRB060's with ratio 5 (Table 7-15 of
+# 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3). [estimate] 175 r/min, the Siemens NRB060's with ratio 5 (Table 7-15 of
 # its configuration manual), not this gearbox's. A gearbox named in [parts] does not set it.
-gearbox_reference_speed_rpm = 175.0
+gearbox_reference_speed_rpm = 175.0 # [estimate]
 # The fatigue of the gearbox's gearing above its rated torque, by Palmgren and Miner's damage sum over the cycle's
 # output torque (Siemens' own method is in its gearbox manual, which is not in this repository), on a Woehler line
 # through Siemens' two figures: gearbox_max_torque_nm (M2max) for at most 30000 output revolutions (equipment manual
@@ -581,13 +577,13 @@ belt_teeth_in_mesh = 12.0
 # With effects.belt_span_vibration: how close a span's first sideways mode may come to what the drive excites, as a
 # share of the mode, at steady speed. An estimate: belt makers ask to keep the two apart without a figure; 10 % is the
 # separation usually kept from a resonance.
-belt_span_resonance_band = 0.1 # [estimate] the distance usually kept from a resonance
+belt_span_resonance_band = 0.1 # [chosen] the distance usually kept from a resonance
 # The drive's rated and maximum output current, against which the cycle's RMS and peak motor current are judged
-# (checks drive-current and drive-peak-current). A drive named in [parts] sets them. Placeholders here: the values
-# of the S210 converter 6SL3210-5HE11-0UF0 (3 A, 10.9 A), which carries this placeholder motor's rated (2.8 A) and
+# (checks drive-current and drive-peak-current). A drive named in [parts] sets them. [estimate] in the range of the values
+# of the S210 converter 6SL3210-5HE11-0UF0 (3 A, 10.9 A), which carries this motor's rated (2.8 A) and
 # maximum current (9.5 A).
-drive_rated_current_a = 4.1
-drive_max_current_a = 8.2
+drive_rated_current_a = 4.1 # [estimate]
+drive_max_current_a = 8.2 # [estimate]
 # With effects.drive_overload [estimate]: the base load current the drive falls back to when its thermal image trips
 # (0.85 of the rated current, as the S120 Motor Modules up to 30 A have it; a drive by name sets it), the time constant
 # of the image, and how long the drive gives its maximum current from the rated load.
@@ -668,25 +664,25 @@ min_clearance_m = 0.0
 # axis at 25 Hz (k = 100 (2 pi 25)^2 = 2.5e6 N/m); typical, not measured.
 [base]
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 100.0
-inertia_x_kgm2 = 10.0
-inertia_y_kgm2 = 10.0
-inertia_z_kgm2 = 10.0
+inertia_x_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
 # 0: rigid in that direction (no state).
 stiffness_x_n_m = 2.5e6
-stiffness_y_n_m = 0.0
-stiffness_z_n_m = 0.0
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+stiffness_y_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_z_n_m = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 damping_ratio_x = 0.02
-damping_ratio_y = 0.02
-damping_ratio_z = 0.02
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
+damping_ratio_y = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_z = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
 
 # effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
 # go. [estimate] a spring-applied brake closes in some 10 to 60 ms and opens in some 30 to 150 ms.
@@ -737,8 +733,6 @@ motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [0.5e-4, 2.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.005, 0.02]
-gearbox.efficiency = [0.90, 0.97]
-gearbox.stiffness_nm_rad = [0.7e4, 1.3e4]
 gearbox.damping_nm_s_rad = [0.1, 0.4]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
 thermal.gearbox_time_constant_s = [600.0, 2400.0]
@@ -757,10 +751,53 @@ thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 1.0e-3]
 # 1.5 times the Coulomb level as the comment at the value says (0.03 until 13 December 2026, below the Coulomb level).
 motor.friction_breakaway_nm = [0.05, 0.1]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
-gearbox.no_load_torque_nm = [0.10, 0.15]
 gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+mass.carriage_kg = [13.4, 30.0]
+belt.tooth_mesh_stiffness_n_m = [2.5e6, 1e7]
+belt.damping_time_s = [0.000125, 0.0005]
+friction_x.stribeck_m_s = [0.005, 0.02]
+friction_x.bristle_stiffness_n_m = [2.5e5, 1e6]
+friction_x.bristle_damping_n_s_m = [750.0, 3000.0]
+friction_x.preload_n = [100.0, 400.0]
+motor.stator_leakage_inductance_h = [0.01, 0.04]
+motor.rotor_leakage_inductance_h = [0.01, 0.04]
+motor.rotor_inertia_kgm2 = [0.00175, 0.007]
+motor.cogging_order = [24.0, 72.0]
+motor.torque_constant_nm_a = [2.4, 3.75]
+motor.resistance_ohm = [3.375, 6.075]
+motor.inductance_h = [0.01957, 0.0783]
+motor.stall_current_a = [2.64, 4.125]
+motor.rated_current_a = [2.64, 4.125]
+motor.thermal_time_constant_s = [750.0, 3000.0]
+motor.rated_temperature_rise_k = [60.0, 100.0]
+motor.max_current_a = [6.56, 10.25]
+motor.torque_constant_at_max_current_nm_a = [2.4, 3.75]
+motor.brake_torque_nm = [16.0, 28.0]
+hard_stop.stiffness_n_m = [5e5, 2e6]
+hard_stop.damping_n_s_m = [2500.0, 1e4]
+cable_chain.mass_kg_m = [0.3, 0.8]
+cable_chain.length_at_zero_m = [0.2, 0.4]
+cable_chain.drag_n = [1.5, 6.0]
+drive.peak_torque_nm = [20.0, 31.25]
+drive.rated_torque_nm = [8.0, 12.5]
+drive.rated_speed_rad_s = [120.6, 188.5]
+drive.no_load_speed_rad_s = [125.7, 188.5]
+drive.encoder_noise_counts = [0.25, 4.0]
+drive.current_noise_a = [0.0025, 0.04]
+ratings.dc_link_capacitance_uf = [110.0, 440.0]
+ratings.braking_threshold_v = [750.0, 790.0]
+ratings.braking_resistor_continuous_w = [240.0, 375.0]
+ratings.braking_resistor_peak_w = [2400.0, 3750.0]
+ratings.dc_link_overvoltage_v = [800.0, 850.0]
+ratings.pulley_bearing_load_rating_n = [1.8e4, 6e4]
+ratings.pulley_bearing_fatigue_limit_n = [149.0, 238.5]
+ratings.pulley_bearing_mean_diameter_mm = [26.38, 36.94]
+ratings.gearbox_reference_speed_rpm = [117.2, 262.5]
+ratings.drive_rated_current_a = [3.28, 5.125]
+ratings.drive_max_current_a = [6.56, 10.25]
+gearbox.stiffness_nm_rad = [60504.0, 90756.0]
 
 [start]
 pose = [0.1] # [chosen] where the cycle starts

@@ -20,7 +20,7 @@ highlight = ["motor", "gearbox"]
 cycle = true
 set = { "gearbox.ratio" = 3.0 }
 show = ["motor-speed", "peak-torque"]
-claim = [{ measure = "peak-torque", against = 1, least = 1.4, most = 1.6 }]
+claim = [{ measure = "peak-torque", against = 1, least = 1.15, most = 1.35 }]
 
 [[step]]
 highlight = ["gearbox"]

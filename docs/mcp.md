@@ -87,11 +87,13 @@ environment) and no `args` does the same.
 | `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
+| `cell_of_robots` | Several robots in one space, from sessions: the smallest distance between two of them with the time and the bodies, and how long each waits for a shared zone |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop within the bounds (ISO 13855, edition 2010 or 2024); no safety proof |
 | `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
 | `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
 | `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2023); no safety proof |
+| `contact_limits` | How fast the tool may hit a person per body region, where the cycle is faster, and the time it would take held to it; an estimate, no replacement for the measurement |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
 | `supply_networks` | The mains and the 24 V network over time: dip, outage, all axes at once, supply, fuses, cables, short circuits and whether the brakes open |
 | `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |
@@ -110,7 +112,8 @@ environment) and no `args` does the same.
 | `run_with_faults` | Runs the cycle (or a path) and says what each fault did: its severity now, whether the run reached its start, and whether a drive's monitoring tripped after it (which monitor, which motor, how long after) |
 | `find_part` | Every catalogue part of one kind (coupling, brake, pinion, rack, valve, cup, ejector, bearing, chain) in place of the session's on its cycle, the passing ones first, the lightest at the top; why the machine does not take one, and what is estimated |
 | `write_report` | The sizing report as HTML or PDF, into the output folder under a file name ending in `.html` or `.pdf`; `no_check_failed` (until 14 December 2026 `every_check_passed`, which it never said: a check not judged is no failure) |
-| `export_cad` | The machine's bodies as STEP or GLB, into the output folder |
+| `export_cad` | The machine's bodies as STEP, GLB or 3MF, into the output folder |
+| `export_for` | The machine, its cycle or its results for Excel, MuJoCo, ROS 2, KUKA KRL, ABB RAPID or G-code, by the file's ending, into the output folder |
 | `linear_model` | The mechanics as a linear model for MATLAB (.m) or Python (.py), into the output folder |
 | `error_budget` | What the tool's error is made of at the worst stop and in the worst moment of a move, and what one change would bring |
 | `learn_cycle` | A repeated cycle's error learnt away pass by pass, the checks judged with the correction |
@@ -189,48 +192,43 @@ The model calls `create_session {"name": "heavier", "machine": "t-gantry"}` and 
 `set_config_values {"session": "heavier", "values": {"mass.paylod_kg": 3.5}}` with a typo. The server refuses:
 
 ```text
-Error executing tool set_config_values: nothing was changed. mass.paylod_kg: Configuration value is missing:
-mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
+Error executing tool set_config_values: nothing was changed. mass.paylod_kg: Configuration has a value this
+machine does not know: mass.paylod_kg (did you mean mass.payload_kg, mass.z_axis_kg, mass.carriage_kg?)
 ```
 
 It retries with `mass.payload_kg`, then calls `analyze_cycle {"session": "heavier"}`:
 
 ```json
-{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.6213, "rms_torque_nm": 0.1871,
-             "peak_speed_rad_s": 201.6, "utilisation": 0.1640, "thermal_utilisation": 0.1473,
-             "winding_rise_k": 1.57, "rms_current_a": 0.4161, "energy_in_j": 95.9, "energy_regenerated_j": 12.5},
-            {"motor": "b", "peak_torque_nm": 0.4592, "thermal_utilisation": 0.1319, "...": "..."}],
+{"motors": [{"motor": "a", "cycle_s": 6.08, "peak_torque_nm": 0.8469, "rms_torque_nm": 0.3014,
+             "peak_speed_rad_s": 201.5, "utilisation": 0.2260, "thermal_utilisation": 0.2373,
+             "winding_rise_k": 4.13, "rms_current_a": 0.2829, "energy_in_j": 242.4, "energy_regenerated_j": 2.492},
+            {"motor": "b", "peak_torque_nm": 0.6979, "thermal_utilisation": 0.2148, "...": "..."}],
  "notes": "utilisation and thermal_utilisation above 1 fail. ... Only one machine (a ball screw bench) was measured; ..."}
 ```
 
 and `check_sizing {"session": "heavier", "bands": true, "top": 3}`:
 
 ```json
-{"passed": false, "failed": [], "worst_case_failed": [], "not_judged": [{"check": "self-collision", "motor": "", "reason": "..."}],
- "on_estimates": ["belt-tension", "belt-tooth-load", "...", "dc-link-energy", "..."],
- "rows": [{"check": "dc-link-energy", "motor": "a", "meaning": "Largest braking into the DC link [J]",
-           "value": 6.205, "limit": 6.205, "ok": true, "low": 6.205, "high": 6.205, "worst_ok": true,
-           "unit": "J", "source": "placeholder", "note": "link-full", "margin_share": 0.0},
-          {"check": "dc-link-overvoltage", "motor": "a", "meaning": "Highest DC link voltage [V]",
-           "value": 224.7, "limit": 257.6, "ok": true, "worst_ok": true, "unit": "V", "source": "estimate",
-           "margin_share": 0.1277, "...": "..."}],
- "row_count": 40, "rows_left_out": 37,
+{"passed": false, "failed": [], "worst_case_failed": ["settling", "pulley-bearing-life", "pulley-bearing-life"],
+ "rows": [{"check": "settling", "motor": "", "meaning": "Off target while dwelling [m]",
+           "value": 9.834e-05, "limit": 0.0001, "ok": true, "low": 8.58e-05, "high": 0.0001171, "worst_ok": false,
+           "unit": "m", "source": "fixed", "note": "fails-within-bounds", "margin_share": 0.0166},
+          {"check": "pulley-bearing-life", "motor": "b", "meaning": "Pulley shaft bearing, modified rating life [h]",
+           "value": 33095, "limit": 20000, "ok": true, "low": 8487, "high": 110942, "worst_ok": false,
+           "unit": "h", "source": "catalogue", "note": "fails-within-bounds", "...": "..."}, "..."],
+ "row_count": 39, "rows_left_out": 36,
  "notes": "margin_share: share of the limit left (negative: exceeded by). ... worst_ok judges each estimate alone at its bounds, one at a time (not the worst corner of all at once). ..."}
 ```
 
-> **Model:** No check fails: with 3.5 kg each of the 40 checks judged passes, also with each estimated value alone at
-> its bounds (one at a time, not the worst corner of all of them at once; `sim-cli verdicts --bands --worst` searches
-> that). `passed` is false because one check, `self-collision`, was not judged; and the braking energy's limit is a
-> placeholder. The motors are
-> lightly loaded (motor A at 17 % of its torque-speed curve and 15 % thermally); the rows closest to their limits are
-> the DC link's (the braking fills the link and the resistor takes the rest; voltage 13 % below its limit), not the
-> motors.
-> These numbers rest on estimated friction, damping and stiffness (this default config is a placeholder machine, not
-> a product), so treat them as a comparison with the 2 kg case rather than as a guarantee.
+> **Model:** The motors pass with room to spare: motor A is at 23 % of its torque-speed curve and 24 % thermally. No check
+> fails, but two are not safe. In the dwells the tool is up to 98 µm off its target, with 100 µm allowed, and with one of the
+> estimated values at its bound it is 117 µm. The pulley shafts' bearings last 33 000 h of the 20 000 h asked for, and
+> 8 500 h in their worst case.
+> These numbers rest on estimated friction, damping and stiffness, so measure those before you rely on the 3.5 kg.
 
-Asked for a smaller motor, it calls `find_motor {"session": "heavier", "series": "1FK2", "top": 2}`: all 28 candidates
-of the series pass, the lightest first, 1FK2203-2AK with the drive 6SL3210-5HE10-4UF0 (1.16 kg, tightest check
-`gearbox-radial-load` at 0.43, three of its values `estimated`).
+Asked for a smaller motor, it calls `find_motor {"session": "heavier", "series": "1FK2", "top": 2}`: 26 of the 28 candidates
+of the series pass, the lightest first, 1FK2203-2AK with the drive 6SL3210-5HE10-4UF0 (1.53 kg with its brake, tightest check
+`settling` at 0.996, three of its values `estimated`).
 
 ### Tests
 
@@ -256,7 +254,7 @@ An agent with a shell (Claude Code, Cursor, Codex) can run `sim-cli` from a [rel
 - **Exit codes:** 0 when the command ran and everything it judged passes; 1 when it ran and printed a failing row
   (`verdicts`, `margins`, `stop`, `accuracy`, `report`): the table is whole, read it for which check says `FAIL`, and
   do not treat the 1 as a crash; 2 for a refused option, config, key or value, with one line on the error stream saying
-  what (`Configuration value is missing: mass.paylod_kg`, `This command has no such option: --band`). A result that is
+  what (`Configuration has a value this machine does not know: mass.paylod_kg`, `This command has no such option: --band`). A result that is
   `inf` or `nan` comes with a note on the error stream: the loop is unstable, `sim-cli margins MACHINE` measures it.
 - **Values:** `--set path=value` (repeatable, dotted path as in the [config reference](config-reference.md), a misspelt
   key is refused), `--config FILE` for a whole config, `--motor ARTICLE`, `--gearbox`, `--drive` for catalogue parts.
@@ -359,8 +357,8 @@ gearbox.ratio,5.0,4.0,6.0,+0.1551,-0.0981,+0.1568,-0.0943
 $ sim-cli analyze t-gantry --path corner.path --out path.csv
 $ cut -d, -f1-3,16-18 path.csv
 motor,cycle_s,peak_torque_nm,path_error_peak_m,path_error_rms_m,tracking_error_peak_m
-a,2.128000,0.539364,1.386e-4,4.689e-5,1.861e-4
-b,2.128000,0.300413,1.386e-4,4.689e-5,1.861e-4
+a,2.128000,0.597417,1.626e-4,9.360e-5,1.930e-4
+b,2.128000,0.278093,1.626e-4,9.360e-5,1.930e-4
 
 $ sim-cli fmu t-gantry --out t.fmu --binary target/release/sim_fmi.dll
 ```

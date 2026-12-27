@@ -13,7 +13,7 @@ fn the_spatial_cable_robot_passes_the_standard_suite() {
 
 /// The planar robot without its cables' own mass: the hand calculations below are those of massless cables.
 fn planar() -> CableRobot {
-    let mut cfg = sim_core::testkit::by_hand(PLANAR.config());
+    let mut cfg = hand_config(&PLANAR);
     cfg.set_text("cable.mass_per_m_kg = 0.0").unwrap();
     CableRobot::new(&cfg).unwrap()
 }
@@ -885,71 +885,73 @@ fn the_planar_machine_friction_feedforward_takes_the_friction_off_the_integrator
 /// RMS torques stay within 0.03 %, the energies rise by a tenth, because the back-EMF constant is now 1.1807 V s/rad
 /// where the torque constant, 1.0753 N m/A, stood in for it (1.098 times); with `drive.back_emf_constant_v_s_rad` 0 the
 /// planar machine's motor 1 draws 55.53 J (55.18 J before, the rest is the winding's 2.661 against 2.0 ohm).
+/// Recorded again on 27 December 2026 with the rotors' holding brakes (2.6e-4 for 1.7e-4 kg m^2): the peak torques rise
+/// by up to a fifth.
 #[test]
 fn the_default_cycles_keep_their_figures() {
     const PLANAR_BEFORE: [f64; 22] = [
-        1.0340659070140528,
-        0.6509383568304623,
-        60.84038344890337,
-        41.19021303691174,
-        1.648893114289218,
-        0.7731799320539706,
-        238.37525619970594,
-        130.89993882329878,
-        0.9688864211690605,
-        0.5070831366017776,
-        49.00634021878711,
-        31.075013294139875,
-        1.1529364357082696,
-        0.6349614229449133,
-        212.64052775010472,
-        108.24727723355377,
-        0.0005982814001453321,
-        0.00014518054736447353,
-        0.0006627632342178054,
+        1.1815185704887061,
+        0.6661205375860288,
+        60.88442511214192,
+        41.12872189028478,
+        1.879230603468649,
+        0.8470000975266526,
+        247.53858352907537,
+        139.44199778941794,
+        1.1127582349303426,
+        0.5279043394265598,
+        49.065412154471005,
+        31.023182228012708,
+        1.3839037162902408,
+        0.7215496170177428,
+        227.12853241401768,
+        122.12664743043659,
+        0.0006046580099564735,
+        0.0001449995524913549,
+        0.0006664626817036467,
         0.0,
         0.0,
         0.0,
     ];
     const SPATIAL_BEFORE: [f64; 38] = [
-        2.451984709492523,
-        1.5486154500323346,
-        187.578834999802,
-        125.91187453311514,
-        2.109626875181948,
-        1.6392307182082364,
-        31.37916677936645,
-        17.099535168766934,
-        1.6846539779600076,
-        1.2399046450564781,
-        52.54406175869624,
-        44.17102023277744,
-        2.0716855703988077,
-        1.6560766946074057,
-        98.51124439113056,
-        72.02568027397643,
-        1.7878881316292397,
-        1.1632167896724193,
-        56.66947278134447,
-        34.92192120874253,
-        1.953795928122355,
-        1.4520556669551532,
-        92.82778884747019,
-        60.960513881051064,
-        2.297716795728986,
-        1.398894028406099,
-        163.8081092832515,
-        116.71037340434395,
-        1.7184204903337212,
-        1.4048523434907512,
-        28.93240037110716,
-        16.096242556624205,
-        0.0002039979035284001,
-        6.606947262586667e-5,
-        0.00021462210356705077,
-        0.00144695640261422,
-        0.00038670911698104887,
-        0.0015514906149097208,
+        2.6497177219550685,
+        1.57780912128028,
+        187.84260451353956,
+        125.82144185105538,
+        2.123759684234432,
+        1.639046407588276,
+        31.375418676890565,
+        17.098093777682056,
+        1.7538443457874773,
+        1.2415205981865558,
+        52.534740874674206,
+        44.14698939040404,
+        2.138076622620207,
+        1.6606459623847856,
+        98.55560755503456,
+        72.0120473902953,
+        1.855615433148021,
+        1.1669637537577906,
+        56.693734117217296,
+        34.914069383014365,
+        2.043670241918252,
+        1.459968632602123,
+        92.85121042646878,
+        60.897034425019385,
+        2.306793998614766,
+        1.4054377417226935,
+        163.74060665681557,
+        116.57194707670922,
+        1.7741997640984728,
+        1.4059982541403062,
+        28.93120513433417,
+        16.083076621354664,
+        0.00020605548867795478,
+        6.610779349046928e-5,
+        0.00021760974169837043,
+        0.0014563339487552098,
+        0.0003854518584300332,
+        0.001525394747716462,
     ];
     let (planar, spatial) = (cycle_figures(&PLANAR), cycle_figures(&SPATIAL));
     let tol = 1e-3;
@@ -964,7 +966,7 @@ fn the_default_cycles_keep_their_figures() {
 /// (17 November 2026, both with that speed): the band cost 1.9 % of the cycle, 5.6 % on cable-spatial (1.143 s to 1.207 s).
 #[test]
 fn the_time_optimal_cycle_keeps_the_cables_in_their_band() {
-    let mut cfg = PLANAR.config();
+    let mut cfg = hand_config(&PLANAR);
     cfg.set_text("profile.cycle_timing = \"time_optimal\"").unwrap();
     let mut sim = sim_components::Sim::new(&PLANAR, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
@@ -977,7 +979,7 @@ fn the_time_optimal_cycle_keeps_the_cables_in_their_band() {
 /// The default cycle's key figures: per motor its peak and RMS torque and the energy it drew and fed back, then the
 /// tool's path error (peak, RMS), tracking error, and the same of its turn.
 fn cycle_figures(entry: &MachineEntry) -> Vec<f64> {
-    let cfg = sim_core::testkit::by_hand(entry.config());
+    let cfg = hand_config(entry);
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let mut out: Vec<f64> =

@@ -9,7 +9,7 @@ substeps = 4
 step_tolerance = 3.0e-3
 
 [table]
-inertia_kgm2 = 3.0 # [estimate] a steel plate of this size
+inertia_kgm2 = 3.0 # [derived] a steel plate of 600 mm and 30 mm, 66.6 kg: m r^2 / 2
 payload_inertia_kgm2 = 1.5 # [chosen]
 # For the 3D view.
 radius_m = 0.4 # [chosen]
@@ -20,25 +20,25 @@ gear = "strain-wave"
 [joint]
 friction_coulomb_nm = 2.0
 friction_viscous_nm_s_rad = 0.5
-friction_smoothing_rad_s = 0.01
+friction_smoothing_rad_s = 0.01 # [chosen] numerical: friction and process forces fade in below it
 # The table's stops (an indexer may turn endlessly; these leave the cycle's 0 to 180 degrees room).
-min_angle_deg = -150.0
-max_angle_deg = 240.0
+min_angle_deg = -150.0 # [chosen]
+max_angle_deg = 240.0 # [chosen]
 stop_stiffness_nm_rad = 1000000.0
 stop_damping_nm_s_rad = 100.0
 
-# The gear's stiffness, backlash, efficiency and inertia, as for every gearbox. [estimate] a strain wave gear of size 32,
+# The gear's stiffness, backlash, efficiency and inertia, as for every gearbox. [catalogue] a strain wave gear CSF-32-100,
 # as the arm's: with size 25 (40000 N m/rad) the table twisted 0.57 mrad behind its setpoint while indexing.
 [gearbox]
 ratio = 100.0
-efficiency = 0.75
-backlash_rad = 0.0
-stiffness_nm_rad = 67000.0
-damping_nm_s_rad = 30.0
-inertia_at_input_kgm2 = 1.4e-4
+efficiency = 0.767 # [catalogue] CSF-32-100
+backlash_rad = 0.0 # [catalogue] none: the teeth are in mesh preloaded
+stiffness_nm_rad = 67000.0 # [catalogue] CSF-32-100
+damping_nm_s_rad = 30.0 # [estimate]
+inertia_at_input_kgm2 = 0.000169 # [catalogue] CSF-32-100
 # The torque at which `efficiency` holds: the strain wave gear's rated torque, as Harmonic Drive gives its efficiency
-# ([estimate] as strain_wave.rated_torque_nm).
-efficiency_torque_nm = 137.0
+# (as strain_wave.rated_torque_nm).
+efficiency_torque_nm = 137.0 # [catalogue] CSF-32-100
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC. [catalogue] read
 # off Harmonic Drive's chart (CSF/CSG engineering data, "No Load Running Torque", housed unit, grease SK-1A/SK-2,
 # ratio 100, size 32, 2000 r/min, 20 degC): about 50 N cm, to about 20 %. The chart's fall from 20 to 40 degC (a
@@ -47,48 +47,48 @@ no_load_torque_nm = 0.5
 no_load_speed_rpm = 2000.0
 # With effects.gearbox_lost_motion: no backlash and no band (the flexspline's teeth are in mesh preloaded);
 # [catalogue] the hysteresis loss, Harmonic Drive's Table 44 (size 32, ratio 50 and up): 2.9e-4 rad (1 arcmin).
-lost_motion_band_rad = 0.0 # [estimate] none
-hysteresis_rad = 2.909e-4
+lost_motion_band_rad = 0.0 # [catalogue] none: the teeth are in mesh preloaded
+hysteresis_rad = 0.00029 # [catalogue] CSF-32-100
 # With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
-# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
 transmission_error_orders = []
 transmission_error_amplitudes_rad = []
 transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: [catalogue] Harmonic Drive's Table 43 (ratio 80 and up, size 32): K1 is
 # stiffness_nm_rad up to T1, K2 up to T2, K3 beyond.
-stiffness_t1_nm = 29.0
-stiffness_t2_nm = 108.0
-stiffness_k2_nm_rad = 110000.0
-stiffness_k3_nm_rad = 120000.0
+stiffness_t1_nm = 29.0 # [catalogue] CSF-32-100
+stiffness_t2_nm = 108.0 # [catalogue] CSF-32-100
+stiffness_k2_nm_rad = 110000.0 # [catalogue] CSF-32-100
+stiffness_k3_nm_rad = 120000.0 # [catalogue] CSF-32-100
 
 # With gear = "strain-wave": the life by Harmonic Drive's method (transmission::StrainWave). [estimate]
 [strain_wave]
-rated_torque_nm = 137.0
-rated_input_speed_rpm = 2000.0
+rated_torque_nm = 137.0 # [catalogue] CSF-32-100
+rated_input_speed_rpm = 2000.0 # [catalogue] the speed the rated torque holds for
 rated_life_h = 7000.0 # [catalogue] CSF-32-100
 
 # With gear = "worm": the efficiency from lead angle and friction (transmission::WormGear). [estimate]
 [worm]
-lead_angle_deg = 8.0
+lead_angle_deg = 8.0 # [chosen]
 friction_coefficient = 0.04
-pressure_angle_deg = 20.0
+pressure_angle_deg = 20.0 # [chosen]
 # The worm motor's axis (x, y, z, fixed to the base, across the table's axis): its rotor's spin in the frame's momentum.
 # [estimate] along x, as the picture draws the motor.
-motor_axis = [1.0, 0.0, 0.0]
+motor_axis = [1.0, 0.0, 0.0] # [chosen]
 
 [motor]
-# [catalogue] 1FK2105-4AF, D 32: rotor 1.7 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
-rotor_inertia_kgm2 = 1.7e-4
+# [catalogue] 1FK2105-4AF, D 32: rotor with its brake 2.6 kg cm2 (as on the delta picker, as is everything in [motor] and [drive])
+rotor_inertia_kgm2 = 2.60e-4 # [catalogue] 1FK2105-4AF with holding brake (catalog/siemens/motors_s210.csv)
 # [estimate]
 friction_coulomb_nm = 0.05
 friction_viscous_nm_s_rad = 2.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
 friction_breakaway_nm = 0.075
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-ripple_order = 24.0
+ripple_order = 24.0 # [derived] six per electrical period, 4 pole pairs
 cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
@@ -122,13 +122,13 @@ start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # [estimate]
-brake_torque_nm = 8.0
+brake_torque_nm = 8.0 # [catalogue] 1FK2105: the highest permissible holding torque M4 of its brake at 120 degC (Siemens, S-1FK2 configuration manual)
 
 # [estimate] 3 rad/s is 2865 r/min of the motor.
 [axis.c]
-max_velocity_rad_s = 3.0
-max_acceleration_rad_s2 = 15.0
-max_jerk_rad_s3 = 1000.0
+max_velocity_rad_s = 3.0 # [chosen]
+max_acceleration_rad_s2 = 15.0 # [chosen]
+max_jerk_rad_s3 = 1000.0 # [chosen]
 
 # One drive per motor, all with the same settings. Cycle times must be whole multiples of sim.dt_s.
 [drive]
@@ -138,19 +138,19 @@ position_cycle_s = 1.0e-3 # [chosen]
 current_delay_cycles = 1 # [chosen]
 velocity_delay_cycles = 1 # [chosen]
 kv_1_s = 50.0 # [chosen]
-# [estimate] scaled from the delta picker's 0.25 by the inertia at the motor.
-velocity_kp_nm_s_rad = 0.15
-velocity_tn_s = 0.03
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+# Scaled from the delta picker's 0.25 by the inertia at the motor.
+velocity_kp_nm_s_rad = 0.15 # [chosen]
+velocity_tn_s = 0.03 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia", one
 # moment of inertia per motor (the rigid model's at the start pose) times its acceleration setpoint, as a drive's
 # speed/torque precontrol with the load inertia set (S120 p1498): no gravity, no coupling.
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "machine"
@@ -178,52 +178,53 @@ no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-E
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 560.1
+max_speed_rad_s = 560.1 # [derived] the no-load speed, where the torque-speed curve ends
 # [estimate] a 22-bit encoder
-encoder_counts_per_rev = 4194304.0
-velocity_filter_s = 0.1e-3
-torque_filter_s = 0.1e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (catalog/siemens/encoders_1fk2_1ft2.csv)
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 encoder_noise_counts = 4.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
 # go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
 fault_reaction = "off3"
-off1_ramp_s = 1.0
-off3_ramp_s = 0.1
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
 # A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
 # as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 2.09
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
 # What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
 # standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
 # blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
 # torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
-following_error_window_rad = 1.0
-standstill_window_rad = 0.1
-standstill_time_s = 1.0
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
-torque_band = 0.0
+following_error_window_rad = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+torque_band = 0.0 # [chosen]
 # Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
 braking_module = false
 
 [ratings]
 # The table's angle is in rad: settling_tolerance_rad judges it (settling_tolerance_m, the axes in m, has none here).
 # [estimate] 0.2 mrad.
-settling_tolerance_m = 0.0002
-settling_tolerance_rad = 0.0002
+settling_tolerance_m = 0.0002 # [chosen]
+settling_tolerance_rad = 0.0002 # [chosen]
 # [estimate] the gear's limit for the average torque, its repeated peak torque and its input speed (size 32).
-gearbox_rated_torque_nm = 216.0
-gearbox_max_torque_nm = 333.0
-gearbox_max_input_speed_rpm = 7000.0
-# The DC link of the S210 converter. [estimate] as for the delta picker.
-dc_link_capacitance_uf = 66.0
-braking_threshold_v = 770.0
+gearbox_rated_torque_nm = 216.0 # [catalogue] CSF-32-100
+gearbox_max_torque_nm = 333.0 # [catalogue] CSF-32-100
+gearbox_max_input_speed_rpm = 4800.0 # [catalogue] CSF-32-100
+# The DC link of the S210 converter. Siemens prints no capacitance: [estimate] in proportion to the rated power, from
+# the 139 uF measured on a 6SL5310-1BE10-8DF0 of 0.75 kW (catalog/siemens/dc_link_measured.csv), 185 uF per kW.
+dc_link_capacitance_uf = 278.0 # [estimate] 1.5 kW
+braking_threshold_v = 770.0 # [estimate] the Braking Module's; the Basic Line Modules' 774 V
 # [catalogue] internal braking resistor and trip level of the S210 (catalog/siemens/braking_s210.csv)
 braking_resistor_continuous_w = 100.0
 braking_resistor_peak_w = 5700.0
@@ -273,24 +274,24 @@ payload = true
 # (k = 20 (2 pi 30)^2 = 7.1e5 N m/rad); typical, not measured.
 [base]
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 100.0
-inertia_x_kgm2 = 10.0
-inertia_y_kgm2 = 10.0
+inertia_x_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
 inertia_z_kgm2 = 20.0
 # 0: rigid in that direction (no state).
-stiffness_x_n_m = 0.0
-stiffness_y_n_m = 0.0
-stiffness_z_n_m = 0.0
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
+stiffness_x_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_y_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_z_n_m = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 tilt_stiffness_z_nm_rad = 7.1e5
-damping_ratio_x = 0.02
-damping_ratio_y = 0.02
-damping_ratio_z = 0.02
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
+damping_ratio_x = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_y = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_z = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
 damping_ratio_rz = 0.02
 
 # effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
@@ -320,24 +321,20 @@ motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
-table.inertia_kgm2 = [2.5, 3.5]
 joint.friction_coulomb_nm = [1.0, 4.0]
 joint.friction_viscous_nm_s_rad = [0.25, 1.0]
-gearbox.efficiency = [0.65, 0.85]
-gearbox.stiffness_nm_rad = [50000.0, 80000.0]
+gearbox.efficiency = [0.667, 0.847]
+gearbox.stiffness_nm_rad = [53600.0, 80400.0]
 # The catalogue's K2 and K3 are reference values, the least about 80 % of them
 # (catalog/harmonicdrive/gearbox_csf.meta.toml); [estimate] as far above.
 gearbox.stiffness_k2_nm_rad = [88000.0, 132000.0]
 gearbox.stiffness_k3_nm_rad = [96000.0, 144000.0]
 gearbox.damping_nm_s_rad = [15.0, 60.0]
-gearbox.inertia_at_input_kgm2 = [1.0e-4, 1.8e-4]
-gearbox.backlash_rad = [0.0, 2.909e-4]
 motor.friction_coulomb_nm = [0.025, 0.1]
 motor.friction_viscous_nm_s_rad = [1.0e-4, 4.0e-4]
 motor.ripple_fraction = [0.01, 0.04]
 motor.cogging_nm = [0.01, 0.04]
 motor.resistance_ohm = [2.422, 3.114]
-strain_wave.rated_torque_nm = [120.0, 150.0]
 thermal.gearbox_resistance_k_w = [0.8, 3.0]
 thermal.gearbox_time_constant_s = [600.0, 2400.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
@@ -348,3 +345,13 @@ thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
 motor.friction_breakaway_nm = [0.05, 0.1]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
 gearbox.no_load_torque_nm = [0.4, 0.6]
+ratings.dc_link_capacitance_uf = [139.0, 556.0]
+ratings.braking_threshold_v = [750.0, 790.0]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+joint.stop_stiffness_nm_rad = [5e5, 2e6]
+joint.stop_damping_nm_s_rad = [50.0, 200.0]
+worm.friction_coefficient = [0.02, 0.08]
+motor.cogging_order = [24.0, 72.0]
+drive.encoder_noise_counts = [1.0, 16.0]
+drive.current_noise_a = [0.0025, 0.04]

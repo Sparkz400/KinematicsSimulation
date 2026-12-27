@@ -7,6 +7,8 @@ use sim_machines::find;
 fn config(edits: &[&str]) -> (&'static MachineEntry, Config) {
     let entry = find("single-axis").unwrap();
     let mut cfg = machine_single_axis::lossless_config();
+    // The shipped bounds lie around the shipped parts, not around the hand calculations' (a supply of 155 V, not 540 V).
+    cfg.set("bounds", toml::Value::Table(toml::Table::new())).unwrap();
     for e in edits {
         sim_components::set_config_text(entry, &mut cfg, e).unwrap();
     }

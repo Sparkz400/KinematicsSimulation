@@ -241,9 +241,14 @@ impl Arm {
 
     /// The flange where the arm has it unbroken, its bent links as they are: what the inverse kinematics solves for.
     pub(super) fn whole_tip(&self, q: &[f64]) -> (M3, V3) {
+        self.whole_tip_by(q, |chain, full| chain.tip(full))
+    }
+
+    /// `whole_tip` by `tip`, which gives a chain's at its joints.
+    pub(super) fn whole_tip_by(&self, q: &[f64], tip: impl FnOnce(&Chain, &[f64]) -> (M3, V3)) -> (M3, V3) {
         match self.failures.as_ref().and_then(|f| f.whole.as_ref()) {
-            Some(w) => w.chain.tip(&self.full(q)),
-            None => self.tip(q),
+            Some(w) => tip(&w.chain, &self.full(q)),
+            None => self.tip_by(q, tip),
         }
     }
 

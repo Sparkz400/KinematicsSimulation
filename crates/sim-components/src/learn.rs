@@ -392,6 +392,7 @@ fn answers(entry: &MachineEntry, cfg: &Config, pose: &[f64], source: Source) -> 
                 last = now;
                 (0..per).for_each(|_| sim.step());
             }
+            sim.check()?;
             Ok(impulses.into_iter().map(|impulse| Answer { impulse, cycle }).collect())
         })
         .collect::<Result<_, ConfigError>>()?;
@@ -506,6 +507,7 @@ impl Runner {
 
     fn step(&mut self) -> Result<(), ConfigError> {
         self.sim.step();
+        self.sim.check()?;
         if self.sim.step.is_multiple_of(4096) {
             check_cancelled();
         }
@@ -690,7 +692,7 @@ pub fn analysed(
 ) -> Result<crate::analysis::CycleLoad, ConfigError> {
     let mut sim = Sim::new(entry, cfg)?;
     sim.learned = Some(Playing::new(learned.table.clone()));
-    crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| ConfigError::Part(e.key, String::new()))
+    crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))
 }
 
 #[cfg(test)]

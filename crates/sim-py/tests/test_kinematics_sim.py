@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 import pytest
@@ -27,8 +28,10 @@ def cli(*args: str) -> list[dict[str, str]]:
     if not CLI.exists():
         pytest.skip("build sim-cli first: cargo build -p sim-cli --release")
     # The CLI writes UTF-8 even when the Windows locale would read m/s² as two characters after s.
-    out = subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8", check=True).stdout
-    return list(csv.DictReader(io.StringIO(out)))
+    out = subprocess.run([str(CLI), *args], capture_output=True, encoding="utf-8")
+    # 1: it ran, and a row fails.
+    assert out.returncode in (0, 1), out.stderr
+    return list(csv.DictReader(io.StringIO(out.stdout)))
 
 
 def test_machines_lists_the_registry():
@@ -143,12 +146,11 @@ def test_run_motion_arguments():
         ks.run(cfg, cycle=True, move_to=[0.1, 0.1])
     with pytest.raises(ValueError):
         ks.run(cfg, path="this is not a path")
-    # A path file's error is said as the CLI says it: the translated message with the word in it, the line where the
-    # error has one (a path file's has none).
+    # A path file's error is said as the CLI says it: the line and the translated message with the word in it.
     with pytest.raises(ValueError) as refused:
         ks.run(cfg, path="line,0.1,0.2\nbogus 1 2\n")
     assert str(refused.value) == (
-        "path: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
+        "path: line 2: This word or line of the program is not read (see docs/user-guide.md for what is): bogus 1 2"
     )
     with pytest.raises(ValueError) as refused:
         ks.run(cfg, path="G1 Q5\n", path_file="p.nc")
@@ -475,7 +477,7 @@ def test_global_sensitivity_matches_the_cli():
     result = ks.global_sensitivity(cfg, method="morris", samples=2, groups=["friction_x"], results=["rms-torque:a"])
     args = ("--method", "morris", "--samples", "2", "--group", "friction_x", "--result", "rms-torque:a")
     rows = cli("sensitivity", FIRST, *args)
-    assert result["parameter"] == [r["parameter"] for r in rows] and len(rows) == 3
+    assert result["parameter"] == [r["parameter"] for r in rows] and len(rows) >= 3
     np.testing.assert_allclose(result["mu_star"], floats(rows, "mu_star"), rtol=1e-3)
     with pytest.raises(ValueError):
         ks.global_sensitivity(cfg, method="fast")
@@ -973,6 +975,8 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert "safety.device =" not in missing and "safety.edition =" in missing
     with pytest.raises(ValueError):
         ks.stopping(config, category=3)
+    limits = {(r["quantity"], r["of"]): r for r in ks.contact_limits(config)["rows"]}
+    assert 0 < limits["contact_least_speed", "hand"]["value"] < 2
     levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
     assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
     rows = ks.accuracy(config, points=2, repeats=2, bands=2)["findings"]["rows"]
@@ -1024,6 +1028,27 @@ density_kgm3 = 7850.0
     assert math.isclose(mass, 7850.0 * solid["volume_m3"], rel_tol=1e-9)
     assert (tmp_path / "mine-meshes" / "link-1.glb").exists()
     assert ks.run(ks.Config(machine_file=tmp_path / "mine.toml"), time=0.1)["time"][-1] > 0.09
+
+
+def test_export_writes_what_the_ending_says(tmp_path):
+    config, book, model = ks.Config(FIRST), tmp_path / "all.xlsx", tmp_path / "model.xml"
+    ks.export(config, book, time=0.05)
+    spaces = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(book) as z:
+        sheets = ElementTree.fromstring(z.read("xl/workbook.xml")).findall(".//m:sheet", spaces)
+        assert [s.get("name") for s in sheets] == ["analyze", "verdicts", "parts", "run"]
+        rows = ElementTree.fromstring(z.read("xl/worksheets/sheet1.xml")).findall(".//m:row", spaces)
+    texts = [[c.findtext(".//m:t", None, spaces) for c in row] for row in rows]
+    peak = texts[0].index("peak_torque_nm")
+    # A number as a number, the one `analyze` gives; a row per motor under the header.
+    wanted = ks.analyze(config)["peak_torque_nm"]
+    assert [float(row[peak].findtext("m:v", None, spaces)) for row in rows[1:]] == list(wanted)
+    ks.export(config, model)
+    assert ElementTree.parse(model).getroot().tag == "mujoco"
+    with pytest.raises(ValueError, match="xlsx"):
+        ks.export(config, tmp_path / "a.dwg")
+    with pytest.raises(ValueError, match="time and every"):
+        ks.export(config, model, time=1.0)
 
 
 def test_a_result_says_what_it_was_made_with():

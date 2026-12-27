@@ -117,6 +117,24 @@ fn a_failing_verdict_exits_with_1_and_a_diverged_result_is_named() {
     assert_eq!(cli(&["verdicts", entry.id, "--no-such-option"]).status.code(), Some(2));
 }
 
+/// `analyze` of a run that ends in a trip says so and exits with 1: its figures are those up to the trip. A braking
+/// resistor of 5 W takes next to nothing of the braking energy, and the link trips 0.1 V above the resistor's threshold.
+#[test]
+fn analyze_says_that_the_drives_tripped() {
+    let keys = ["ratings.dc_link_overvoltage_v", "ratings.braking_threshold_v", "ratings.braking_resistor_peak_w"];
+    let entry = MACHINES[0];
+    assert!(keys.iter().all(|key| entry.config().get(key).is_ok()), "the list's first machine rates its DC link");
+    let fine = cli(&["analyze", entry.id]);
+    assert_eq!(fine.status.code(), Some(0), "{}", text(&fine.stderr));
+    let sets: Vec<String> =
+        keys.iter().zip(["540.2", "540.1", "5"]).map(|(key, value)| format!("{key}={value}")).collect();
+    let mut args = vec!["analyze", entry.id];
+    sets.iter().for_each(|set| args.extend(["--set", set]));
+    let tripped = cli(&args);
+    assert_eq!(tripped.status.code(), Some(1), "{}", text(&tripped.stderr));
+    assert!(text(&tripped.stderr).contains("switched off after"), "{}", text(&tripped.stderr));
+}
+
 /// The full campaign keeps unavailable sensor faults and reports the
 /// individual brake and clock faults. No scenario issues a safety release.
 #[test]
@@ -349,7 +367,7 @@ fn config_errors_say_what_was_meant() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(
         text(&out.stderr).trim(),
-        format!("Configuration value is missing: {typo} (did you mean {key}?)"),
+        format!("Configuration has a value this machine does not know: {typo} (did you mean {key}?)"),
         "{}",
         text(&out.stderr)
     );
@@ -427,7 +445,10 @@ fn set_adds_the_keys_a_config_file_may_have() {
     ] {
         let out = cli(&["margins", entry.id, "--set", &format!("{typo}=1")]);
         assert_eq!(out.status.code(), Some(2));
-        assert_eq!(text(&out.stderr).trim(), format!("Configuration value is missing: {typo} (did you mean {meant}?)"));
+        assert_eq!(
+            text(&out.stderr).trim(),
+            format!("Configuration has a value this machine does not know: {typo} (did you mean {meant}?)")
+        );
     }
 }
 
@@ -815,7 +836,9 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             .filter(|(p, _)| p.starts_with("drive.") && p.ends_with("velocity_kp_nm_s_rad"))
             .map(|(p, _)| {
                 let shipped = cfg.f64(p).unwrap();
-                format!("{p}={}", if 7.5 * shipped < 0.3 { 0.3 } else { 12.0 * shipped })
+                // (The crane's hoist is stable by 6 degrees at 12 times its gain.)
+                let times = if cfg.get("crane.hook_block_friction_coefficient").is_ok() { 16.0 } else { 12.0 };
+                format!("{p}={}", if 7.5 * shipped < 0.3 { 0.3 } else { times * shipped })
             })
             .collect();
         // With the gearboxes elastic, as every machine with the switch ships it but one: that one's gains are set for its
@@ -931,14 +954,14 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
         // quicker, or slower and gentler. The planar delta's lines within the axis limits take its gearbox 1 to 248 N m of
         // its 192 N m, the faster plan keeps 0.8 * 192 = 153.6 N m in its rigid model: 0.588 s against 0.581 s, motor 1
         // at 10.85 N m against 12.87 N m (the deltas' and the arm's other lines are quicker as before).
-        let judged = |time_optimal: bool| {
-            let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
+        let judged = |cfg: &sim_core::Config, time_optimal: bool| {
+            let mut sim = sim_components::Sim::new(entry, cfg).unwrap();
             let pieces = sim_components::path::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
             let points = sim.plan_path(&pieces, time_optimal).unwrap();
             let load = sim_components::analysis::analyse_trajectory(&mut sim, points).unwrap();
-            sim_components::analysis::verdicts(&cfg, &load).unwrap()
+            sim_components::analysis::verdicts(cfg, &load).unwrap()
         };
-        let within = judged(false);
+        let within = judged(&cfg, false);
         let reserve = cfg.f64("profile.torque_reserve").unwrap();
         let gears_bind =
             within.iter().any(|v| matches!(v.check, "gearbox-peak" | "pulley-torque") && v.value > reserve * v.limit);
@@ -964,7 +987,14 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
         let slowed = within
             .iter()
             .filter(over_the_cycle)
-            .any(|v| !v.ok || (!v.check.ends_with("life") && v.value > v.limit / 1.12));
+            .any(|v| !v.ok || (!v.check.ends_with("life") && v.value > v.limit / 1.12))
+            // Or where the plan without them fails one: the miniload's travel gearing lasts 363 h at 10.94 s, and as the
+            // search lowers its whole torque, not its peaks alone, the plan that lasts takes 12.46 s against 11.78 s.
+            || {
+                let mut free = cfg.clone();
+                free.set_text("profile.time_optimal_cycle_limits = false").unwrap();
+                judged(&free, true).iter().filter(over_the_cycle).any(|v| !v.ok)
+            };
         if slackest < floor {
             assert!(
                 kept > floor,
@@ -972,13 +1002,13 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
                 entry.id
             );
         } else if slowed {
-            let kept = judged(true);
+            let kept = judged(&cfg, true);
             let failed: Vec<_> = kept.iter().filter(over_the_cycle).filter(|v| !v.ok).collect();
             assert!(failed.is_empty(), "{}: the faster plan fails {failed:?}", entry.id);
         } else if within.iter().any(|v| v.check == "belt-sag" && v.value > reserve * v.limit) {
             // A belt conveyor's sag likewise: 0.89 % of the 1 % allowed within the axis limits, the faster plan keeps 0.8 % in
             // its rigid model (5.99 s against 5.15 s; 3.30 s with 1.25 % allowed).
-            assert!(judged(true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
+            assert!(judged(&cfg, true).iter().all(|v| v.check != "belt-sag" || v.ok), "{}: the belt sags", entry.id);
         } else if gears_bind {
             assert!(
                 fast < slow || hard < gentle,
@@ -986,8 +1016,9 @@ fn a_path_file_is_planned_run_and_analysed_for_every_machine() {
                 entry.id
             );
         } else {
+            // (Mostly by more torque; the Geneva drive's pin is as quick with 0.4 % less.)
             assert!(
-                fast < slow && hard > gentle,
+                fast < slow && hard > 0.99 * gentle,
                 "{}: {fast} s and {hard} N m against {slow} s and {gentle} N m",
                 entry.id
             );
@@ -1657,6 +1688,14 @@ fn a_run_can_stop_the_machine_and_stop_finds_the_worst_moment() {
     assert!(worst[2].parse::<f64>().unwrap() == longest && longest > 0.01, "{worst:?}");
     let said = text(&out.stderr);
     assert!(said.contains("stopping-distance") && said.contains("FAIL") && said.contains("stop-dc-link"), "{said}");
+    // The brake's work is the last column and unjudged, its delay counted with the switch off; both are said.
+    assert!(text(&out.stdout).lines().next().unwrap().ends_with(",m_brake_work[J]"), "{}", text(&out.stdout));
+    assert!(said.contains("ratings.brake_max_work_j") && said.contains("brake.engage_delay_s = 0.03"), "{said}");
+    let set = ["--points", "0", "--set", "effects.brake_delay=true", "--set", "ratings.brake_max_work_j=0.001"];
+    let judged = cli(&[&["stop", entry.id][..], &set].concat());
+    let said = text(&judged.stderr);
+    assert_eq!(judged.status.code(), Some(1), "{said}");
+    assert!(said.contains("brake-work (m): ") && !said.contains("brake.engage_delay_s"), "{said}");
 }
 
 /// Runs the command line and gives up after a minute: for mistakes that used to make it run for ever.
@@ -1690,6 +1729,111 @@ fn refused(args: &[&str], word: &str) {
         text(&de.stderr)
     );
     assert!(text(&en.stderr) != text(&de.stderr) && en.stdout.is_empty(), "{args:?}: {}", text(&en.stderr));
+}
+
+/// What first use gets wrong is refused with exit code 2 and with what to write instead. A word too many was ignored
+/// (`verdicts A B` judged A and exited 0), a report under any other ending was HTML, and the rest named no way on.
+#[test]
+fn first_mistakes_are_refused_with_what_was_meant() {
+    let id = one_belt_axis().id;
+    let axis = one_belt_axis().config();
+    let axis = (one_belt_axis().build)(&axis).unwrap().axes()[0].id;
+    refused(&["verdicts", id, MACHINES[0].id], MACHINES[0].id);
+    refused(&["run", id, "cycle"], "--cycle?");
+    refused(&["list", "foo"], "sim-cli help list");
+    refused(&["verdicts", "--machine-file", "machines/x.toml", id], id);
+    // The machine by its name: in capitals, one letter off, or shipped as a file.
+    let file = "hydraulic-axis";
+    refused(&["run", &id.to_uppercase()], &format!("{id}?"));
+    refused(&["run", &id[1..]], &format!("{id}?"));
+    refused(&["run", file], &format!("--machine-file machines/{file}.toml"));
+    refused(&["run"], "--machine-file");
+    // How many values, and which number is which axis.
+    refused(&["run", id, "--move", "0.1,0.2"], &format!("(2 ≠ 1: {axis})"));
+    refused(&["step", id, "--axis", "foo"], &format!("--axis-index 0 = {axis}"));
+    refused(&["run", id, "--set", "mass.payload_kg"], "--set mass.payload_kg=3");
+    refused(&["search", id, "--rank-by", "foo"], "foo");
+    // An effect and a fault it has not got: the ones it has.
+    refused(&["compare", id, "--effect", "foo"], "guide_friction");
+    refused(&["faults", id, "--fault", "foo"], "guide:friction");
+    refused(&["report", id], "--out");
+    for (command, option, file) in [
+        ("report", "--out", "x.docx"),
+        ("report", "--out", "x"),
+        ("workspace", "--report", "x.txt"),
+        ("verdicts", "--out", "x.pdf"),
+        ("run", "--out", "x.ods"),
+    ] {
+        refused(&[command, id, option, file], &format!("{option} {file} (."));
+        assert!(!std::path::Path::new(file).exists(), "{file}");
+    }
+    // `--size` takes a value for every command but `line`.
+    let step = |args: &[&str]| cli(&[&["step"], args].concat()).stdout;
+    let answer = step(&[id, "--size=0.01"]);
+    assert!(!answer.is_empty() && answer == step(&["--size", "0.01", id]));
+}
+
+/// `export` by the file's ending: a workbook with the tables of four commands, one command's own table as a workbook, and
+/// the options and endings it does not take.
+#[test]
+fn export_writes_what_the_ending_says() {
+    let id = one_belt_axis().id;
+    let path = |name: &str| format!("{}/{name}", env!("CARGO_TARGET_TMPDIR"));
+    let sheets = |path: &str| {
+        let files = sim_core::zip::unzip(&std::fs::read(path).unwrap()).unwrap();
+        let book = &files.iter().find(|(n, _)| n == "xl/workbook.xml").unwrap().1;
+        let book = String::from_utf8(book.clone()).unwrap();
+        book.split("<sheet name=\"").skip(1).map(|s| s.split('"').next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let (all, one, model) = (path("export-all.xlsx"), path("export-one.xlsx"), path("export.xml"));
+    assert!(cli(&["export", id, "--out", &all, "--time", "0.05"]).status.success());
+    assert_eq!(sheets(&all), ["analyze", "verdicts", "parts", "run"]);
+    assert!(cli(&["analyze", id, "--out", &one]).status.success());
+    assert_eq!(sheets(&one), ["analyze"]);
+    assert!(cli(&["export", id, "--out", &model]).status.success());
+    assert!(std::fs::read_to_string(&model).unwrap().contains("<mujoco"));
+    refused(&["export", id], "--out");
+    refused(&["export", id, "--out", "x.dwg"], ".xlsx, .3mf, .xml");
+    refused(&["export", id, "--out", &model, "--time", "1"], "--time");
+}
+
+/// The errors of a config or trajectory file name the file and, where there is one, the line; a machine file given as a
+/// config is said to be one; a table as Excel writes it in German (`;` and a decimal comma) is read as the other.
+#[test]
+fn errors_in_files_name_the_file_and_the_line() {
+    let entry = one_belt_axis();
+    let file = |name: &str, content: &str| {
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        std::fs::write(&path, content).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let config = |name: &str, content: &str, word: &str| {
+        let path = file(name, content);
+        refused(&["run", entry.id, "--config", &path], &path);
+        refused(&["run", entry.id, "--config", &path], word);
+    };
+    config("empty.toml", "", "format_version = 1");
+    config("unclosed.toml", "format_version = 1\n[mass\n", "line 2");
+    let whole = entry.default_config;
+    let line = whole.lines().position(|l| l.starts_with("carriage_kg")).unwrap() + 1;
+    let misspelt = whole.replace("\ncarriage_kg", "\ncariage_kg");
+    config("misspelt.toml", &misspelt, &format!("misspelt.toml:{line}: mass.cariage_kg ("));
+    let long = file("long.toml", &format!("format_version = 1\na = \"{}\n", "x".repeat(5000)));
+    assert!(cli(&["run", entry.id, "--config", &long]).stderr.len() < 1000);
+    let machine = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
+    refused(&["run", entry.id, "--config", machine], "--machine-file");
+
+    let run = |path: &str| cli(&["run", entry.id, "--trajectory", path, "--time", "0.2"]);
+    let english = run(&file("comma.csv", "t,x\n0,0.1\n0.5,0.15\n1,0.15\n"));
+    let german = run(&file("semicolon.csv", "\u{feff}t;x\r\n0;0,1\r\n0,5;0,15\r\n1;0,15\r\n"));
+    assert!(english.status.success() && !english.stdout.is_empty(), "{}", text(&english.stderr));
+    assert_eq!(text(&english.stdout), text(&german.stdout), "{}", text(&german.stderr));
+    refused(
+        &["run", entry.id, "--trajectory", &file("blanks.csv", "t x\n0.0 0.1\n0.5 0.2\n")],
+        "blanks.csv:2: 0.0 0.1",
+    );
+    refused(&["run", entry.id, "--trajectory", &file("two.csv", "0,0.1,0.1\n1,0.2,0.2\n")], "(2 ≠ 1");
+    refused(&["run", entry.id, "--trajectory", &file("none.csv", "t,x\n")], "none.csv");
 }
 
 /// A misspelt option was ignored (`run MACHINE --cylce` simulated a standing machine and exited 0), of two
@@ -1767,17 +1911,22 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
             .to_string()
     };
     let (moved, gentle) = (file("move"), file("gentle"));
-    // A belt of 0.7 times the config's over the config's cycle (one move out to 0.9 m left it to chance: a drive's cycle
-    // more or less at the breakaway shifts the ringing, and the fit gave 0.69 +- 0.009 or 0.72 +- 0.08, 24 December
-    // 2026); and 2 mm at 1 m/s³ and 0.2 m/s², with the
+    // A belt of 0.71 times the config's over one move at 20 m/s² and 1000 m/s³ (0.704 +- 0.009, 27 December 2026; the
+    // config's own gentler ramps leave it to when the gearbox's play is taken up, and most of them are refused); and 2 mm at 1 m/s³ and 0.2 m/s², with the
     // sensors' noise: it rings at that noise (2.02 mN m RMS, of which the replay leaves 1.98: a power ratio of 1.04
     // against `MOVE_RINGING_RATIO` 1.25). Without noise its 0.41 mN m ring above the 0.09 the replay leaves, and the
     // refusal hung on the curvature of the sum of squares alone, which CI's Linux runner found (left Some(0)).
+    let steep = ["--set", "axis.x.max_jerk_m_s3=1000", "--set", "axis.x.max_acceleration_m_s2=20"];
     let slow = ["--set", "axis.x.max_jerk_m_s3=1", "--set", "axis.x.max_acceleration_m_s2=0.2"];
     assert!(
-        cli(&["run", entry.id, "--cycle", "--time", "2.5", "--out", &moved, "--set", "belt.stiffness_ea_n=3.5e5"])
-            .status
-            .success()
+        cli(&[
+            &["run", entry.id, "--move", "0.9", "--time", "1.3", "--out", &moved, "--set", "belt.stiffness_ea_n=3.2e5"]
+                [..],
+            &steep[..]
+        ]
+        .concat())
+        .status
+        .success()
     );
     assert!(
         cli(&[
@@ -1802,15 +1951,19 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
         .success()
     );
 
-    let out = cli(&["fit", entry.id, "--trace", &moved, "--stiffness"]);
+    let out = cli(&[&["fit", entry.id, "--trace", &moved, "--stiffness"][..], &steep[..]].concat());
     assert!(out.status.success(), "{}", text(&out.stderr));
     let measured = sim_components::trace::Trace::parse(
         &std::fs::read_to_string(&moved).unwrap(),
         (entry.build)(&entry.config()).unwrap().motors(),
     )
     .unwrap();
+    let mut config = entry.config();
+    steep.iter().filter(|s| s.contains('=')).for_each(|s| config.set_text(s).unwrap());
     let shared =
-        sim_components::identify::fit_move_stiffness(entry, &entry.config(), &measured, "belt.stiffness_ea_n").unwrap();
+        sim_components::identify::fit_move_stiffness(entry, &config, &measured, "belt.stiffness_ea_n").unwrap();
+    let truth = 3.2e5 / config.f64("belt.stiffness_ea_n").unwrap();
+    assert!((shared.factor - truth).abs() < 3.0 * shared.error, "{shared:?} against {truth}");
     let rows: Vec<String> =
         text(&out.stdout).lines().filter(|l| l.contains("belt.stiffness_ea_n")).map(String::from).collect();
     assert_eq!(
@@ -1983,7 +2136,9 @@ fn fit_write_puts_the_fitted_stiffness_and_its_band_in_a_config_file() {
     let (cycle, written) = (scratch(entry, "write-cycle.csv"), scratch(entry, "write.toml"));
     let flags = ["--set", "effects.payload=false"];
     let run = cli(&[
-        &["run", entry.id, "--cycle", "--time", "3", "--out", &cycle, "--set", "belt.stiffness_ea_n=3.5e5"][..],
+        // Steep moves: the config's own ramps leave the ring to when the gearbox's play is taken up.
+        &["run", entry.id, "--cycle", "--time", "3", "--out", &cycle, "--set", "belt.stiffness_ea_n=3.2e5"][..],
+        &["--set", "axis.x.max_jerk_m_s3=1000", "--set", "axis.x.max_acceleration_m_s2=20"],
         &flags[..],
     ]
     .concat());
@@ -2339,9 +2494,9 @@ fn compare(entry: &'static sim_core::MachineEntry) {
         let (peak, rms) = found.difference(t);
         let written = std::fs::read_to_string(&differences).unwrap();
         assert_eq!(written.lines().nth(1).unwrap(), format!("{torque},{torque_unit},{peak:.6e},{rms:.6e}"));
-        // An effect the config does not have is refused by name.
+        // An effect the config does not have is refused by name, with those it has.
         let out = cli(&["compare", entry.id, "--effect", "no_such_effect"]);
-        assert!(!out.status.success() && text(&out.stderr).contains("effects.no_such_effect"), "{}", text(&out.stderr));
+        assert!(!out.status.success() && text(&out.stderr).contains("no_such_effect ("), "{}", text(&out.stderr));
     }
 }
 
@@ -2629,44 +2784,48 @@ fn a_machine_file_is_run_judged_and_checked() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+per_machine!(report_lists_every_verdict_and_the_source_of_each_input, report_lists_every_verdict);
+
 /// `report` writes the sizing report as HTML or PDF: the verdicts are those `verdicts` prints, and each input says where
 /// it comes from.
-#[test]
-fn report_lists_every_verdict_and_the_source_of_each_input() {
+fn report_lists_every_verdict(entry: &'static sim_core::MachineEntry) {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-    on_every_machine(|entry| {
-        let html = dir.join(format!("{}-report.html", entry.id));
-        let out = cli(&["report", entry.id, "--out", html.to_str().unwrap()]);
-        let html = std::fs::read_to_string(html).unwrap();
-        let verdicts = cli(&["verdicts", entry.id]);
-        // The report passes or fails as the verdicts do: the same exit code.
-        assert_eq!(out.status.code(), verdicts.status.code(), "{}: {}", entry.id, text(&out.stderr));
-        assert_judged(&verdicts);
-        let rows: Vec<Vec<String>> =
-            text(&verdicts.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect();
-        assert!(!rows.is_empty());
-        for row in &rows {
-            // Value, limit and result as `verdicts` has them, in that order, in the row of the report; a life above
-            // `marks::LIFE_CAP_H` as such, not as a figure.
-            let cap = sim_components::marks::LIFE_CAP_H;
-            let capped = row[0].ends_with("-life") && row[2].parse::<f64>().unwrap() > cap;
-            let value = if capped { format!("&gt; {cap:e}") } else { row[2].clone() };
-            let cells = format!("<td>{value}</td><td>{}</td><td>", row[3]);
-            assert!(html.contains(&cells), "{}: {cells} missing", entry.id);
-        }
-        let failed = rows.iter().filter(|r| r[4] == "FAIL").count();
-        assert_eq!(html.matches("<tr class=\"fail\">").count(), failed, "{}", entry.id);
-        // The plots as the library draws them: torque and speed over the cycle, and since 14 November per motor its
-        // operating points over its torque-speed chart, its torque split and its utilisation, and the tool's error with
-        // its histogram where the machine has one (three plots before).
-        let cfg = entry.config();
-        let tr = sim_machines::translations("en", entry);
-        let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
-        let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
-        let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
-        assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);
-        assert!(!html.contains("<td>check-"), "{}: a check without its label", entry.id);
-    });
+    let html = dir.join(format!("{}-report.html", entry.id));
+    let out = cli(&["report", entry.id, "--out", html.to_str().unwrap()]);
+    let html = std::fs::read_to_string(html).unwrap();
+    let verdicts = cli(&["verdicts", entry.id]);
+    // The report passes or fails as the verdicts do: the same exit code.
+    assert_eq!(out.status.code(), verdicts.status.code(), "{}: {}", entry.id, text(&out.stderr));
+    assert_judged(&verdicts);
+    let rows: Vec<Vec<String>> =
+        text(&verdicts.stdout).lines().skip(1).map(|l| l.split(',').map(String::from).collect()).collect();
+    assert!(!rows.is_empty());
+    for row in &rows {
+        // Value, limit and result as `verdicts` has them, in that order, in the row of the report; a life above
+        // `marks::LIFE_CAP_H` as such, not as a figure.
+        let cap = sim_components::marks::LIFE_CAP_H;
+        let capped = row[0].ends_with("-life") && row[2].parse::<f64>().unwrap() > cap;
+        let value = if capped { format!("&gt; {cap:e}") } else { row[2].clone() };
+        let cells = format!("<td>{value}</td><td>{}</td><td>", row[3]);
+        assert!(html.contains(&cells), "{}: {cells} missing", entry.id);
+    }
+    let failed = rows.iter().filter(|r| r[4] == "FAIL").count();
+    assert_eq!(html.matches("<tr class=\"fail\">").count(), failed, "{}", entry.id);
+    // The plots as the library draws them: torque and speed over the cycle, and since 14 November per motor its
+    // operating points over its torque-speed chart, its torque split and its utilisation, and the tool's error with
+    // its histogram where the machine has one (three plots before).
+    let cfg = entry.config();
+    let tr = sim_machines::translations("en", entry);
+    let made = sim_components::report::make(entry, entry.default_config, "", &cfg, &cfg, [false; 2], &tr).unwrap();
+    let plots = made.blocks.iter().filter(|b| matches!(b, sim_components::report::Block::Plot(_))).count();
+    let motors = sim_components::Sim::new(entry, &cfg).unwrap().machine.motors().len();
+    assert!(plots >= 2 + motors && html.matches("<svg").count() == plots, "{}: {plots} plots", entry.id);
+    assert!(!html.contains("<td>check-"), "{}: a check without its label", entry.id);
+}
+
+#[test]
+fn a_report_as_a_pdf_in_german() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     // A PDF, in German, with a value set on top.
     let (id, pdf) = (MACHINES[0].id, dir.join("report.pdf"));
     let out = cli(&["report", id, "--set", "mass.payload_kg=2.5", "--lang", "de", "--out", pdf.to_str().unwrap()]);
@@ -2679,14 +2838,15 @@ fn report_lists_every_verdict_and_the_source_of_each_input() {
     assert!(!unknown.status.success(), "a report needs --out");
 }
 
-/// The report said "every check passes" while checks it asks for were not judged (the screw axis's self-collision: no
-/// two parts to compare). It says no check fails and how many were not judged; the exit code stays 0 for them.
+/// The report said "every check passes" while checks it asks for were not judged (a gearbox's life without its
+/// reference speed). It says no check fails and how many were not judged; the exit code stays 0 for them.
 #[test]
 fn report_says_no_check_fails_and_how_many_were_not_judged() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let (html, gap) = (dir.join("not-judged-report.html"), dir.join("not-judged-axis.toml"));
     // The belt axis's file without its gearbox's reference speed: its gearbox life is a gap. As shipped, its
-    // self-collision is listed as not judged by `verdicts` (no two own parts) but is no gap: the report signs off every check.
+    // self-collision is answered by its construction (one carriage on one guide) and is no gap: the report signs off every
+    // check.
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../machines/single-axis.toml");
     let original = std::fs::read_to_string(file).unwrap();
     let without: Vec<&str> = original.lines().filter(|l| !l.starts_with("gearbox_reference_speed_rpm")).collect();
@@ -2722,10 +2882,10 @@ fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
 
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
 /// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 451250 N, l the
-/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 451250) (as the machine's own
-/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194639e6 N/m,
-/// sqrt(k / m) / (2 pi) = 116.1329 Hz; at x = 0.5 m, k = 9.262564e5 N/m, 62.5331 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
-/// k = 7.040660e5 N/m, 54.5194 Hz. Damping ratio 200 N s/m / (2 m w): 0.022841, 0.042419, 0.048654. (EA / L of the
+/// unstretched belt of each section under the 250 N pretension, l = L / (1 + 250 / 451250) (as the machine's own
+/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194286e6 N/m,
+/// sqrt(k / m) / (2 pi) = 116.1265 Hz; at x = 0.5 m, k = 9.261538e5 N/m, 62.5297 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
+/// k = 7.039880e5 N/m, 54.5164 Hz. Damping ratio 200 N s/m / (2 m w): 0.022842, 0.042421, 0.048657. (EA / L of the
 /// stretched length gives 116.0943, 62.5123 and 54.5013 Hz.)
 #[test]
 fn modes_write_the_resonances_over_the_stroke() {
@@ -2739,7 +2899,7 @@ fn modes_write_the_resonances_over_the_stroke() {
     let rows: Vec<Vec<f64>> =
         text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
     for (row, by_hand) in
-        rows.iter().zip([[0.0, 116.1329, 0.022841], [0.5, 62.5331, 0.042419], [1.0, 54.5194, 0.048654]])
+        rows.iter().zip([[0.0, 116.1265, 0.022842], [0.5, 62.5297, 0.042421], [1.0, 54.5164, 0.048657]])
     {
         // To the table's rounding: 4 decimals in Hz, 5 in the damping ratio.
         assert!(
@@ -2906,8 +3066,8 @@ fn the_mode_shapes_and_the_workspace_map_are_written_as_csv() {
         .unwrap();
     let out = cli(&["workspace", entry.id, "--points", "5"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    let peak: Vec<f64> = (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-    let slice = workspace_slice(sim.machine.as_ref(), middle(&sim).unwrap(), 5, &peak).unwrap();
+    let limits = sim_components::ability::limits(&sim);
+    let slice = workspace_slice(sim.machine.as_ref(), middle(&sim).unwrap(), 5, &limits).unwrap();
     let lines: Vec<String> = text(&out.stdout).lines().map(String::from).collect();
     assert_eq!((lines[0].as_str(), lines.len()), ("x,y,condition,goes,acceleration_m_s2", 26));
     let centre: Vec<&str> = lines[1 + 12].split(',').collect();
@@ -2949,7 +3109,7 @@ fn the_workspace_map_names_the_machines_own_axes() {
 }
 
 /// The workspace map of every registered machine as `workspace` makes it (the middle of the third axis, each motor's
-/// peak torque): machines with more than three axes
+/// limits): machines with more than three axes
 /// panicked when the map was probed with a pose of three. Out of reach the acceleration is NaN and only there.
 #[test]
 fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
@@ -2958,10 +3118,11 @@ fn every_machine_with_a_workspace_map_draws_it_whatever_its_number_of_axes() {
         let sim = sim_components::Sim::new(entry, &entry.config()).unwrap();
         let axes = sim.machine.axes();
         let Some(third) = axes.get(2) else { continue };
-        let peak: Vec<f64> =
-            (0..sim.machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
+        let limits = sim_components::ability::limits(&sim);
         let z = (third.min + third.max) / 2.0;
-        let Some(slice) = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, 3, &peak) else { continue };
+        let Some(slice) = sim_components::shapes::workspace_slice(sim.machine.as_ref(), z, 3, &limits) else {
+            continue;
+        };
         for (condition, acceleration) in slice.condition.iter().zip(&slice.acceleration) {
             assert!(!condition.is_nan() && condition.is_finite() != acceleration.is_nan(), "{}", entry.id);
         }
@@ -3039,9 +3200,9 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
         && text(&shipped.stdout).contains("gearbox-life,rewind,");
     assert!(judged && !text(&shipped.stderr).contains("not judged: needs"), "{}", text(&shipped.stderr));
     let original = MACHINES[26].default_config;
-    // The rating and its bounds.
+    // The rating (a catalogue value without bounds).
     let without: Vec<&str> = original.lines().filter(|l| !l.contains("gearbox_reference_speed_rpm =")).collect();
-    assert_eq!(without.len() + 2, original.lines().count());
+    assert_eq!(without.len() + 1, original.lines().count());
     let gap = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unwind-without-n2b.toml");
     std::fs::write(&gap, without.join("\n")).unwrap();
     let run = cli(&["verdicts", MACHINES[26].id, "--config", gap.to_str().unwrap()]);
@@ -3051,46 +3212,53 @@ fn verdicts_name_the_source_unit_and_notes_and_what_was_not_judged() {
         let line = out.lines().find(|l| l.starts_with(&format!("{check},unwind,"))).unwrap_or_else(|| panic!("{out}"));
         line.split(',').map(str::to_string).collect()
     };
-    // The config's own words: "[estimate] a planetary gearbox of this size", "[catalogue] Motor Module ... 5 A rated".
-    assert_eq!(row("gearbox-continuous")[5..], ["N m", "estimate", ""]);
+    // The config's own words: "[catalogue]" with the gearbox's name, "[catalogue] Motor Module ... 5 A rated".
+    assert_eq!(row("gearbox-continuous")[5..], ["N m", "catalogue", ""]);
     assert_eq!(row("drive-current")[5..], ["A", "catalogue", ""]);
     assert_eq!(row("gearbox-input-speed")[5], "rpm");
     assert_eq!(row("dc-link-energy")[5..], ["J", "catalogue", "link-full"]);
     assert!(err.contains("gearbox-life (unwind): not judged: needs ratings.gearbox_reference_speed_rpm"), "{err}");
     assert!(!out.contains("gearbox-life,"), "{out}");
-    let estimates = err.lines().find(|l| l.contains("--bands")).unwrap_or_else(|| panic!("{err}"));
-    assert!(estimates.contains("gearbox-continuous") && !estimates.contains("drive-current"), "{estimates}");
+    // Every limit here is a catalogue value; the arm's DC link is an estimate, and named.
+    assert!(!err.contains("--bands"), "{err}");
 
     let arm = cli(&["verdicts", "urdf-arm"]);
     assert_judged(&arm);
+    let said = text(&arm.stderr);
+    let estimates = said.lines().find(|l| l.contains("--bands")).unwrap_or_else(|| panic!("{said}"));
+    assert!(estimates.contains("dc-link-energy") && !estimates.contains("drive-current"), "{estimates}");
     assert!(!text(&arm.stdout).contains("\nsettling,"), "{}", text(&arm.stdout));
     assert!(text(&arm.stderr).contains("settling: not judged: the machine has no axis in m"), "{}", text(&arm.stderr));
 
     // A config that rates the stop asks for checks only `sim-cli stop` judges: named as such, no row, exit code kept.
     let entry = MACHINES[0];
     let file = std::env::temp_dir().join(format!("sim-cli-stop-rated-{}.toml", std::process::id()));
-    let rated = entry.default_config.replacen("[ratings]\n", "[ratings]\nmax_stopping_distance_m = 0.01\n", 1);
+    let rated = entry.default_config.replacen(
+        "[ratings]\n",
+        "[ratings]\nmax_stopping_distance_m = 0.01\nbrake_max_work_j = 1.0\n",
+        1,
+    );
     std::fs::write(&file, rated).unwrap();
     let stop = cli(&["verdicts", entry.id, "--config", file.to_str().unwrap()]);
     std::fs::remove_file(&file).unwrap();
     assert_judged(&stop);
     let (out, err) = (text(&stop.stdout), text(&stop.stderr));
     assert!(!out.contains("stopping-distance,") && !out.contains("stop-dc-link,"), "{out}");
-    for check in ["stopping-distance", "stop-dc-link"] {
+    for check in ["stopping-distance", "stop-dc-link", "brake-work (a)"] {
         assert!(err.contains(&format!("{check}: not judged here: only sim-cli stop judges it")), "{err}");
     }
 }
 
-/// `verdicts` says where the machine's own parts are not checked: the screw axis (its payload sits on its carriage, the
-/// two joined, nothing else) has no row "self-collision" and says so on the error stream; the six-axis arm, with links
-/// to compare, has the row and tells the planned cycle's least clearance between its parts instead.
+/// `verdicts` says where the machine's own parts can never meet, and why: the screw axis (one carriage on one guide) has no
+/// row "self-collision" and says so on the error stream; the six-axis arm, with links to compare, has the row and tells
+/// the planned cycle's least clearance between its parts instead.
 #[test]
-fn verdicts_say_where_the_machines_own_parts_are_not_checked() {
+fn verdicts_say_where_the_machines_own_parts_cannot_meet() {
     for (id, checked) in [("screw-axis", false), ("urdf-arm", true)] {
         let out = cli(&["verdicts", id]);
         assert_judged(&out);
         let row = text(&out.stdout).lines().any(|l| l.starts_with("self-collision,"));
-        let said = text(&out.stderr).contains("self-collision: not judged");
+        let said = text(&out.stderr).contains("self-collision: cannot happen: one carriage on one straight guide");
         let figure = text(&out.stderr).contains("least clearance between the machine's own parts");
         assert_eq!((row, said, figure), (checked, !checked, checked), "{id}: {}", text(&out.stderr));
     }
@@ -3312,7 +3480,7 @@ fn run_refuses_times_out_of_range() {
 }
 
 /// `parts` on the second machine of the list (one motor) with the 1FK2104-5AK and a drive named: a line each, the motor's
-/// 2.85 kg from its row; priced at 700 and 120 the total 820 is on the error stream; a list without the drive leaves its
+/// 3.7 kg with the brake the config has from its row; priced at 700 and 120 the total 820 is on the error stream; a list without the drive leaves its
 /// price empty and names it in place of a total. A config that names no part has no line and says so.
 #[test]
 fn parts_lists_what_the_config_names_with_the_users_prices() {
@@ -3331,7 +3499,7 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
     // What is estimated for each, as the search names it.
     let motor = sim_components::catalog::estimated_data("1FK2104-5AK", "400v", "").join(";");
     let of_drive = sim_components::catalog::estimated_data("", "400v", drive).join(";");
-    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,{motor},700.00"));
+    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,3.70,siemens/motors_s210.csv,{motor},700.00"));
     assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,{of_drive},120.00"));
     assert!(lines.len() == 3 && said.contains("820.00"), "{lines:?} {said}");
     let (lines, said) = list("1FK2104-5AK,700\n");
@@ -3517,8 +3685,8 @@ fn capability_is_a_table_and_words() {
     assert_eq!(rows[0].join(","), "quantity,unit,x,y,z,least,most");
     assert_eq!(rows[1..].iter().map(|r| r[0]).collect::<Vec<_>>(), ["velocity", "acceleration", "force", "stiffness"]);
     assert!(rows.iter().all(|r| r.len() == 7));
-    // 154.67 over 113.86 m/s^2 is 1.36, in German with a comma.
-    assert!(text(&out.stderr).contains("1,4-mal"), "{}", text(&out.stderr));
+    // 98.96 over 80.55 m/s^2 is 1.23, in German with a comma.
+    assert!(text(&out.stderr).contains("1,2-mal"), "{}", text(&out.stderr));
     assert_eq!(cli(&["capability", id, "--pose", "0.1"]).status.code(), Some(2));
 }
 

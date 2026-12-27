@@ -45,7 +45,7 @@ fn count(part: &Part) -> Option<usize> {
 /// The direction from a pinion to a matching rack face. Work in the
 /// rack's own coordinates so a vertical feed works as well as a horizontal
 /// one. Do not assign a contact to a distant or nonparallel rack.
-fn rack_normal(part: &Part, rack: &Part) -> Option<Vec3> {
+pub(crate) fn rack_normal(part: &Part, rack: &Part) -> Option<Vec3> {
     let Shape::Box { size } = rack.shape else { return None };
     let Shape::Cylinder { radius, length } = part.shape else { return None };
     let delta = to_bevy(part.pos) - to_bevy(rack.pos);

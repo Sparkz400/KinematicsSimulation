@@ -167,7 +167,7 @@ fn an_induction_lift_with_an_open_phase_falls_short_and_books_the_interrupted_cu
     let budget = load.budget.unwrap();
     let row = budget.rows.iter().find(|r| r.id == "fault").map(|r| r.energy).unwrap();
     assert!(row > 0.05 && row < 0.5 && (sim.fault_energy + row).abs() < 1e-9, "{row} J, {}", sim.fault_energy);
-    assert!(budget.unaccounted().abs() < 1e-3, "{} of {} J", budget.unaccounted(), budget.supply);
+    assert!(budget.unaccounted().abs() < 1e-5 * budget.supply, "{} of {} J", budget.unaccounted(), budget.supply);
 }
 
 /// An enable replaces each drive (`Controller::hold_here`) with one at rest, magnetised, with current in phase a: the open
@@ -282,7 +282,9 @@ fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
     healthy.run(1.0, |_| {});
     assert!(healthy.control.drives[0].torque.abs() < 0.02 * amplitude);
 
-    let mut sim = sim(&[], Some(&fault("eccentric_load", 1.0)));
+    // Without the gearbox's play: undamped, as no loss is on, it knocks through it for good, and the integration loses some uJ
+    // at every flank, more or fewer with the rounding (7.1 mJ of 2.44 J on Windows, 7.6 on macOS; without it 0.1 uJ).
+    let mut sim = sim(&["effects.gearbox_backlash = false"], Some(&fault("eccentric_load", 1.0)));
     let theta0 = motor_angle(&sim);
     let target = vec![sim.control.set_pos[0] + 0.05];
     let points = sim.plan_path(&[sim_components::path::Piece::Line(target)], false).unwrap();
@@ -295,7 +297,7 @@ fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
         "{} J booked, by hand {by_hand} J",
         sim.fault_energy
     );
-    assert!(budget.unaccounted().abs() < 0.003 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
+    assert!(budget.unaccounted().abs() < 1e-4 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
 }
 
 /// A gear's tooth skip (`gearbox`/`tooth_skip`), by hand: at rest the input jumps by one tooth, 0.314 rad, ahead of the flanks. The springs

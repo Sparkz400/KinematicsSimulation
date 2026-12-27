@@ -60,7 +60,7 @@ fn wrong(e: sim_core::ConfigError) -> Message {
 
 /// Reads a STEP file for the tab.
 pub fn read(file: &str) -> Result<CadWork, Message> {
-    let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+    let bytes = sim_core::files::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
     let model = step::read(&bytes, step::TOLERANCE_M).map_err(|e| (e.key, e.detail))?;
     let (matches, connections) = cad_machine::mates::assembly(&model, step::TOLERANCE_M);
     let mut work = CadWork {
@@ -214,7 +214,7 @@ impl Model {
 
     pub fn load_cad_plan(&mut self, path: &str) {
         let Some(work) = &self.views.cad else { return };
-        let plan = std::fs::read_to_string(path)
+        let plan = sim_core::files::read_to_string(path)
             .map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))
             // Its solids have to be this file's.
             .and_then(|text| Plan::parse(&text).and_then(|p| p.links(&work.model).map(|_| p)).map_err(wrong));

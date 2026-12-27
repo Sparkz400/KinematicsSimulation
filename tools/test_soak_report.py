@@ -23,6 +23,12 @@ class SoakTest(unittest.TestCase):
         self.assertEqual(report["peak"]["private_bytes"], 1000)
         self.assertEqual(report["median_paired_change"]["meshes"], 0)
 
+    def test_card_memory_is_compared_where_the_run_has_it(self):
+        # Used stays at 50 while the blocks grow by 8 a round: blocks left behind, no leak.
+        rows = [{**r, "card_used": 50, "card_reserved": 100 + 8 * int(r["round"])} for r in self.rows]
+        change = summarize(rows, self.samples, 3, 2)["median_paired_change"]
+        self.assertEqual((change["card_used"], change["card_reserved"]), (0, 8))
+
     def test_largest_private_growth_names_the_two_process_samples(self):
         # Warm round 2 has 12 and 114 bytes. Round 3 has 14 and
         # 118, so the largest positive change is +104 in 1 s.

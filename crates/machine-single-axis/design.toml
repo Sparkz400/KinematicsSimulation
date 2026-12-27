@@ -1,5 +1,5 @@
 # The belt axis's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
-# "design.toml"). [estimate] every min and max: from half to two and a half times the shipped size.
+# "design.toml"). [chosen] every min and max: from half to two and a half times the shipped size.
 stays = ["geometry.incline_deg", "geometry.span_min_m", "geometry.stroke_m"]
 
 # Pulleys of the same width and material: solid discs, inertia m r^2 / 2 with m as r^2, so as r^4. The smallest takes a

@@ -117,22 +117,24 @@ sim-cli stop t-gantry --points 3
 ```
 
 ```text
-moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m]
-grid,0.0000,0.000001,0.0000,true,0.194,false,155.14,0.0000,false,0.000000,0.000001
-grid,2.0263,0.009300,0.3133,true,147.255,false,155.27,0.0000,false,0.009136,0.001829
-fastest_x,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
-grid,4.0527,0.000120,0.0026,true,32.937,false,224.01,0.0000,false,0.000115,0.000117
-fastest_z,4.4120,0.001385,0.0058,true,129.311,false,155.14,0.0000,false,0.000450,0.001385
-worst,2.0800,0.009400,0.3139,true,147.079,false,160.49,0.0000,false,0.009243,0.001814
+moment,trigger[s],tool_distance[m],stop_time[s],stood,peak_deceleration[m/s2],hard_stop,peak_dc_link[V],braking_resistor_energy[J],tripped,x_distance[m],z_distance[m],...
+grid,0,0.002003,0.0333125,true,67.753,false,155.14,0.0000,false,0.000082,0.002001,...
+grid,2.0263125,0.027421,0.243875,true,128.973,false,155.18,0.0000,false,0.026935,0.005166,...
+fastest_x,2.08,0.027646,0.244,true,120.832,false,155.17,0.0000,false,0.027168,0.005144,...
+energy,2.087,0.027634,0.2439375,true,121.549,false,155.17,0.0000,false,0.027156,0.005143,...
+grid,4.0526875,0.000641,0.0055625,true,30.073,false,183.96,0.0000,false,0.000093,0.000641,...
+fastest_z,4.412,0.007377,0.032375,true,98.949,false,155.15,0.0000,false,0.000260,0.007377,...
+worst,2.08,0.027646,0.244,true,120.832,false,155.17,0.0000,false,0.027168,0.005144,...
 Worst stop: triggered at 2.0800 s (fastest_x)
-Stop verdict: stop-dc-link: 224.0 / 257.6 ok
+Stop verdict: stop-dc-link: 184.0 / 257.6 ok
 ```
 
-`tool_distance` is how far the tool travels after the trigger: 9.4 mm at worst, in 0.31 s, with no end stop hit
-(`hard_stop` false) and the DC link at most 224 V against its 258 V trip level. `z_distance` is the hanging axis's
-fall. `--category 1` brakes on the drives' quick-stop ramp first, `--category 2` brakes and holds; `--set
-effects.brake_delay=true` adds the brakes' engage time (the worst stop then takes 30.9 mm, [user
-guide](../docs/user-guide.md)).
+`tool_distance` is how far the tool travels after the trigger: 27.6 mm at worst, in 0.24 s, with no end stop hit
+(`hard_stop` false) and the DC link at most 184 V against its 258 V trip level. `z_distance` is the hanging axis's
+fall. The further columns are each axis's speed at the trigger, when the brakes held, the gearboxes' peaks and the
+work each brake took. 30 ms of the way are the brakes' engagement time, which every stop counts (with brakes that hold
+at once, `--set brake.engage_delay_s=0`, 8.9 mm). `--category 1` brakes on the drives' quick-stop ramp first,
+`--category 2` brakes and holds ([user guide](../docs/user-guide.md)).
 
 ## Where does the energy go?
 
@@ -210,14 +212,14 @@ sim-cli fit single-axis --trace datasets/example-synthetic-belt-axis/trace.csv -
 
 ```text
 quantity,of,config,fitted,standard_error,units
-moved_mass_kg,x,6.520328e0,6.521278e0,3.118e-3,kg
-viscous_friction_n_s_m,x,2.675874e1,2.679119e1,4.207e-2,N s/m
-coulomb_friction_n,x,2.145360e1,2.141946e1,3.774e-2,N
-constant_force_n,x,-1.005943e-4,2.987453e-3,1.134e-2,N
-presliding_stiffness_n_m,x,3.294991e5,3.288194e5,9.613e4,
+moved_mass_kg,x,9.685407e0,9.686350e0,3.128e-3,kg
+viscous_friction_n_s_m,x,7.594324e1,7.597287e1,4.209e-2,N s/m
+coulomb_friction_n,x,3.303061e1,3.299921e1,3.774e-2,N
+constant_force_n,x,-1.426066e-4,3.323101e-3,1.138e-2,N
+presliding_stiffness_n_m,x,7.583133e5,7.952970e5,1.489e5,
 Moved mass, axis x: +0.001 kg ± 0.003. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
-Viscous friction, axis x: × 1.001 ± 0.002. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Coulomb friction, axis x: × 0.998 ± 0.002. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Viscous friction, axis x: × 1.000 ± 0.001. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Coulomb friction, axis x: × 0.999 ± 0.001. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
 Constant force, axis x: +0.003 N ± 0.011. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
 ```
 
@@ -240,13 +242,13 @@ python crates/sim-py/examples/own_controller.py
 ```
 
 ```text
-single-axis: inertia at the motor 0.0001452 kg m^2
-built-in cascade: peak torque 0.381 N m, RMS 0.172 N m, RMS current 0.382 A, failing checks: none
-own PD:           peak torque 0.412 N m, RMS 0.166 N m, RMS current 0.368 A, failing checks: none; 1.58e-02 rad from the target at the end
+single-axis: inertia at the motor 0.0002311 kg m^2
+built-in cascade: peak torque 0.599 N m, RMS 0.265 N m, RMS current 0.248 A, failing checks: none
+own PD:           peak torque 0.594 N m, RMS 0.263 N m, RMS current 0.247 A, failing checks: none; 7.19e-03 rad from the target at the end
 ```
 
-Your controller against the drive's: the PD needs about the cascade's RMS torque (0.166 against 0.172 N m) and passes
-every check, but, having no integrator, stops 0.0158 rad short of the target against the guides' friction: add an I
+Your controller against the drive's: the PD needs about the cascade's RMS torque (0.263 against 0.265 N m) and passes
+every check, but, having no integrator, stops 0.0072 rad short of the target against the guides' friction: add an I
 part and run it again. The verdicts judge your run as they judge the built-in drive's.
 
 **FMU.** The same in any FMI 2.0 importer: [`fmu_controller.py`](fmu_controller.py) drives the single axis's FMU with
@@ -259,20 +261,20 @@ python examples/fmu_controller.py target/single-axis.fmu
 ```
 
 ```text
-inertia at the motor 0.0001452 kg m^2, kp 2.293 N m/rad, kd 0.03649 N m s/rad
+inertia at the motor 0.0002311 kg m^2, kp 3.649 N m/rad, kd 0.05808 N m s/rad
 time_s,setpoint_rad,angle_rad,error_rad,current_a
-0.100,1.8169,1.7264,9.05e-02,0.471
-0.200,10.0000,9.9324,6.76e-02,0.283
-0.300,18.1831,18.1780,5.06e-03,-0.037
-0.400,20.0000,19.9759,2.41e-02,0.130
-0.500,20.0000,19.9751,2.49e-02,0.127
-0.600,20.0000,19.9751,2.49e-02,0.127
-peak following error 9.615e-02 rad
+0.100,1.8169,1.7307,8.62e-02,0.294
+0.200,10.0000,9.9190,8.10e-02,0.247
+0.300,18.1831,18.1626,2.05e-02,0.046
+0.400,20.0000,19.9816,1.84e-02,0.063
+0.500,20.0000,19.9813,1.87e-02,0.064
+0.600,20.0000,19.9813,1.87e-02,0.064
+peak following error 9.741e-02 rad
 ```
 
-The script measures the inertia at the motor with two torques (1.452e-4 kg m², as the Python module's; by hand
-1.323e-4: the viscous friction differs between the two runs), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.025 rad short
-at rest, where 0.127 A still push against the friction a PD without integrator cannot overcome. The current is the
+The script measures the inertia at the motor with two torques (2.311e-4 kg m², as the Python module's; by hand
+1.844e-4: friction and the gearbox's no-load torque differ between the two runs, and the belt stretches), tunes the PD for 20 Hz and runs the move: 0.1 rad (0.4 mm at the carriage) behind while it accelerates, and 0.019 rad short
+at rest, where 0.064 A still push against the friction a PD without integrator cannot overcome. The current is the
 winding's, through the drive's current loop. In Simulink, Dymola or OpenModelica the same two
 inputs do it ([docs/fmi.md](../docs/fmi.md#your-own-controller-torque-and-velocity-mode)). These two run in
 `crates/sim-py/tests/test_examples.py`, not in the `sim-cli` test (an `sh` block).
@@ -438,3 +440,35 @@ sim-cli milling --study examples/milling/slot-7075.toml
 
 `depth` and `depth_in_time` hold the cut's depth against the depth from which it chatters, by two methods; `best_speed`
 is the speed of the chart that takes off the most.
+
+## Two robots in one space
+
+[`cell.toml`](cell.toml): two SCARA robots that face each other and take turns at the tray between them.
+
+```bash
+sim-cli cell examples/cell.toml
+```
+
+One row per robot and zone says how long it waits; `cell_clearance` is the smallest distance between any two of their bodies.
+Without the `[[zone]]` they collide.
+
+## A task that turns its part
+
+[`turning-task.toml`](turning-task.toml): two parts that lie at 15 degrees and are placed at 90 and at 0. It runs a motor search,
+so the test only plans it.
+
+```sh
+sim-cli compare-kinematics examples/turning-task.toml --machines delta-d4,delta-d3 --series 1FK2
+```
+
+## Contact with a person, and a tool changer
+
+[`contact.toml`](contact.toml) and [`tool-changer.toml`](tool-changer.toml) are to be appended to a copy of the single axis'
+config.
+
+```sh
+cat crates/machine-single-axis/default.toml examples/contact.toml > axis-contact.toml
+sim-cli contact single-axis --config axis-contact.toml
+cat crates/machine-single-axis/default.toml examples/tool-changer.toml > axis-changer.toml
+sim-cli verdicts single-axis --config axis-changer.toml
+```

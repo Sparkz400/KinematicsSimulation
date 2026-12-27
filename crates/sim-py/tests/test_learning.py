@@ -81,8 +81,11 @@ def test_a_lost_motor_ends_the_episode():
 
 
 def test_a_drive_that_trips_ends_the_episode():
-    """Braking from full speed drives the DC link up until the drive switches off; another step on it would raise."""
-    env = make(lost=1e9)
+    """Braking from full speed with next to no braking resistor drives the DC link up until the drive switches off; another step on
+    it would raise."""
+    config = ks.Config(MACHINE)
+    config.set("ratings.braking_resistor_peak_w = 1.0\nratings.braking_resistor_continuous_w = 1.0")
+    env = gymnasium.make("kinematics_sim/Motion-v0", config=config, time=0.3, lost=1e9)
     n = env.action_space.shape[0]
     k = [0]
 

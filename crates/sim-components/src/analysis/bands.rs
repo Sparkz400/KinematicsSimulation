@@ -138,13 +138,27 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
     } else {
         toml::Value::Float(value)
     };
-    cfg.set(path, value)
+    cfg.set(path, value)?;
+    // A motor's torque constant only falls as its iron saturates: the one at the highest current is at most the one at
+    // rest, whichever of the two the bound moves.
+    let table =
+        ["torque_constant_at_max_current_nm_a", "torque_constant_nm_a"].iter().find_map(|k| path.strip_suffix(k));
+    if let Some(table) = table {
+        let highest = format!("{table}torque_constant_at_max_current_nm_a");
+        let constant = cfg.f64(&format!("{table}torque_constant_nm_a"));
+        if let (Ok(constant), Ok(at_most)) = (constant, cfg.f64(&highest))
+            && at_most > constant
+        {
+            cfg.set(&highest, constant.into())?;
+        }
+    }
+    Ok(())
 }
 
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 46] = [
+const PATH_EFFECTS: [(&str, &[&str]); 51] = [
     ("gripper.jaw_", &["gripper_dynamics"]),
     ("gripper.finger_", &["gripper_dynamics"]),
     ("gripper.valve_", &["gripper_dynamics"]),
@@ -168,6 +182,11 @@ const PATH_EFFECTS: [(&str, &[&str]); 46] = [
     ("ratings.braking_resistor_time_constant_s", &["braking_resistor_heating"]),
     ("ratings.braking_resistor_rated_rise_k", &["braking_resistor_heating"]),
     ("thermal_feedback.", &["thermal_feedback"]),
+    ("idler.", &["idlers"]),
+    ("cable_chain.", &["cable_chain"]),
+    ("process.", &["process_force"]),
+    ("belt.tooth_mesh_stiffness_n_m", &["belt_tooth_stiffness"]),
+    ("belt.damping_time_s", &["belt_material_damping"]),
     ("belt.tooth_jump_factor", &["belt_tooth_jump"]),
     ("ratings.line_module_efficiency", &["dc_link"]),
     ("ratings.dc_link_discharge_", &[]),
@@ -196,8 +215,16 @@ const PATH_EFFECTS: [(&str, &[&str]); 46] = [
 ];
 
 /// Whether `path` is a value only an effect uses (`PATH_EFFECTS`), and that effect is off in `cfg`, or a value no cycle
-/// uses: varying it would only run the cycle again for nothing.
+/// uses (the warmth of a gearbox where there is none): varying it would only run the cycle again for nothing.
 fn effect_off(cfg: &Config, path: &str) -> bool {
+    // A coupling (a ratio of 1 on every motor) warms no gearbox.
+    if path.starts_with("thermal.gearbox_")
+        && cfg.leaves().iter().all(|(key, ratio)| {
+            !(key.starts_with("gearbox.") && key.ends_with(".ratio")) || ratio.as_float() == Some(1.0)
+        })
+    {
+        return true;
+    }
     PATH_EFFECTS.iter().any(|(start, effects)| {
         path.starts_with(start) && !effects.iter().any(|effect| cfg.bool(&format!("effects.{effect}")).unwrap_or(false))
     })
@@ -269,12 +296,12 @@ pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleL
     let mut key = format!("{}\n{}", entry.id, cfg.to_text()?).into_bytes();
     for (_, file) in cfg.named_files() {
         key.push(0);
-        key.extend(std::fs::read(&file).unwrap_or_default());
+        key.extend(sim_core::files::read(&file).unwrap_or_default());
     }
     if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
         return Ok(load.clone());
     }
-    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = cycle_of(entry, cfg)?;
     let load = Arc::new(load);
     let mut kept = kept();
     kept.truncate(KEPT_CYCLES - 1);
@@ -282,12 +309,18 @@ pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleL
     Ok(load)
 }
 
+/// The cycle of `cfg` in a run of its own.
+fn cycle_of(entry: &MachineEntry, cfg: &Config) -> Result<CycleLoad, ConfigError> {
+    let mut sim = Sim::new(entry, cfg)?;
+    analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))
+}
+
 /// The cycle of a config, judged; `configured`: the config as it is, not one a search changed (`configured_cycle`).
 fn judged(entry: &MachineEntry, cfg: &Config, configured: bool) -> Result<Vec<Verdict>, ConfigError> {
     if configured {
         return verdicts(cfg, &*configured_cycle(entry, cfg)?);
     }
-    let load = analyse_cycle_with(&mut Sim::new(entry, cfg)?, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = cycle_of(entry, cfg)?;
     verdicts(cfg, &load)
 }
 

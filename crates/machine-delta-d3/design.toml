@@ -2,7 +2,7 @@
 # "design.toml"). A value is multiplied by 1 - share + share * r^power, r the dimension's new over its old value; share is
 # the part of the value that follows the dimension, 1 where it is left out. So a dimension left as it is changes nothing.
 #
-# [estimate] every min and max: from half to at most twice the shipped size.
+# [chosen] every min and max: from half to at most twice the shipped size.
 
 # The values in the tables below that hang on no dimension: the elbow block, the rods' spacing, the rods' split of their
 # mass (a rod's at any length) and the payload. (A test looks that no value of these tables is in neither place.)

@@ -1,0 +1,21 @@
+schema_version = 1
+class = "timing_pulley"
+key = ["part_number"]
+default_source = "zrs_2018"
+notes = '''
+Read by: parts.pulley (sim-components catalog/elements.rs); the check optibelt_pulleys_are_plausible.
+Timing belt pulleys ZRS HTD for plain bore, profiles 5M (belt width 9, 15, 25 mm) and 8M (20, 30, 50, 85 mm).
+part_number: "ZRS-<teeth>-<profile>-<belt width in mm>", the description of the document ("20 5M 15") with the series before it.
+form: 6 with a hub, 10 with a hub in the middle; F with flanges, W with a web, A with arms.
+mass_kg: "Weight (approx. kg)" with the pilot bore. No inertia is printed.
+Left out: 3M (weights partly missing) and 14M, and the mark of the pulleys that are not on stock.
+'''
+
+[[sources]]
+id = "zrs_2018"
+document = 'Optibelt, "optibelt ZRS HTD Pulleys for Plain Boring", 9 pages, English; no number and no date in print'
+date = "2018-06-01"
+locator = 'pages 3 and 4 (5M), 5 and 6 (8M); date: modification date of the PDF file'
+method = "script:tools/extract_optibelt_zrs.py"
+url = "https://docs.rs-online.com/e37e/A700000008428855.pdf"
+retrieved = "2026-12-26"

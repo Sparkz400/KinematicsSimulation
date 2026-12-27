@@ -1,8 +1,8 @@
 name: Packages
 
-# Builds what a release ships and tries it on clean systems: the Windows zip and MSI, the Linux tarball and .deb, the
-# macOS tarball (universal: arm64 and x86_64), and the FMUs of the three example configs with win64, linux64 and darwin64
-# binaries. release.yml runs it before it drafts anything; it runs by hand and on a pull request labelled installers too.
+# Builds what a release ships and tries it on clean systems: the Windows zip and MSI, the Linux tarball and .deb (x86_64
+# and arm64), the macOS tarball (universal: arm64 and x86_64), and the FMUs of the three example configs with win64,
+# linux64 (x86_64) and darwin64 binaries. release.yml runs it before it drafts anything; it runs by hand and on a pull request labelled installers too.
 # Nothing is published here. What is signed, and with which secrets: docs/development/signing.md.
 on:
   workflow_call:
@@ -47,8 +47,13 @@ jobs:
           # Not ubuntu-latest: the programs need at least the glibc they were built with. Built on 26.04 (glibc 2.43) the
           # .deb of 1.2.0 installed on neither Debian 13 nor Ubuntu 24.04.
           - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
+          # Each architecture on a runner of its own, joined in the job "package": one after the other they took over 70
+          # minutes, and everything after waited for them (27 December 2026).
           - os: macos-latest
-            targets: aarch64-apple-darwin, x86_64-apple-darwin
+            triple: aarch64-apple-darwin
+          - os: macos-latest
+            triple: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -59,7 +64,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: "1.98.1"
-          targets: ${{ matrix.targets || '' }}
+          targets: ${{ matrix.triple || '' }}
 
       - name: Linux system libraries
         if: runner.os == 'Linux'
@@ -70,23 +75,33 @@ jobs:
             libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libwayland-dev libvulkan-dev
 
+      # The first run on this runner was shut down while the programs were linked at once: most likely out of memory.
+      - name: Swap for the link
+        if: matrix.os == 'ubuntu-24.04-arm'
+        run: |
+          sudo fallocate -l 12G /swap-link && sudo chmod 600 /swap-link
+          sudo mkswap /swap-link && sudo swapon /swap-link
+          free -h; df -h /
+
       - name: Build
         shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 build; else sh tools/package.sh build; fi
+          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 build; else sh tools/package.sh build ${TRIPLE:+"$TRIPLE"}; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: programs-${{ runner.os }}
+          name: programs-${{ runner.os }}-${{ matrix.triple || runner.arch }}
           path: |
-            target/ship/sim-app
-            target/ship/sim-cli
-            target/ship/sim-opcua
-            target/ship/libsim_fmi.so
-            target/ship/libsim_fmi.dylib
-            target/ship/sim-app.exe
-            target/ship/sim-cli.exe
-            target/ship/sim-opcua.exe
-            target/ship/sim_fmi.dll
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-app
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-cli
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-opcua
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/libsim_fmi.so
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/libsim_fmi.dylib
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-app.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-cli.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-opcua.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim_fmi.dll
           retention-days: 7
 
   # Signs and packs on a fresh runner, the only job in the environment with the secrets. No cargo here, and each secret is
@@ -104,6 +119,7 @@ jobs:
             environment: signing
           # Built and packed on the same one: the .deb asks for the packing system's glibc.
           - os: ubuntu-24.04
+          - os: ubuntu-24.04-arm
           - os: macos-latest
             environment: signing
     runs-on: ${{ matrix.os }}
@@ -115,8 +131,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: programs-${{ runner.os }}
-          path: target/ship
+          name: programs-${{ runner.os }}-${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || runner.arch }}
+          path: ${{ runner.os == 'macOS' && 'target/aarch64-apple-darwin/ship' || 'target/ship' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: runner.os == 'macOS'
+        with:
+          name: programs-macOS-x86_64-apple-darwin
+          path: target/x86_64-apple-darwin/ship
+      - name: Join the two architectures (macOS)
+        if: runner.os == 'macOS'
+        run: sh tools/package.sh join
       - name: Sign the programs (Windows)
         if: runner.os == 'Windows'
         env:
@@ -184,7 +208,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: package-${{ runner.os }}
+          name: package-${{ runner.os }}-${{ runner.arch }}
           path: dist/*
           retention-days: 7
           compression-level: 0
@@ -204,7 +228,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: package-Windows
+          name: package-Windows-X64
           path: new
       - name: Install, upgrade, run and remove the MSI
         env:
@@ -235,7 +259,8 @@ jobs:
       fail-fast: false
       matrix:
         image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04"]
-    runs-on: ubuntu-latest
+        arch: [X64, ARM64]
+    runs-on: ${{ matrix.arch == 'ARM64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -243,18 +268,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: package-Linux
+          name: package-Linux-${{ matrix.arch }}
           path: new
       - name: Install, upgrade, run and remove the .deb
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ matrix.image }}
+          DEB: ${{ matrix.arch == 'ARM64' && 'arm64' || 'amd64' }}
         run: |
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir published
+          # No release up to 1.2.1 has an arm64 package: nothing to upgrade from yet.
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "*_$DEB.deb" --dir published || [ "$DEB" = arm64 ]
           docker run --rm -v "$PWD:/work:ro" -w /work "$IMAGE" \
-            bash tools/test_package.sh deb "$(echo new/*.deb)" "$(echo published/*.deb)"
+            bash tools/test_package.sh deb "$(echo new/*.deb)" "$(find published -name '*.deb' 2>/dev/null || true)"
 
-  # The Linux tarball where it was built for, the macOS one on Apple silicon (and as x86_64 through Rosetta).
+  # The Linux tarballs where they were built for, the macOS one on Apple silicon (and as x86_64 through Rosetta).
   try-tarball:
     needs: package
     if: ${{ !cancelled() && needs.package.result != 'skipped' }}
@@ -263,9 +290,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            package: package-Linux
+            package: package-Linux-X64
+          - os: ubuntu-24.04-arm
+            package: package-Linux-ARM64
           - os: macos-latest
-            package: package-macOS
+            package: package-macOS-ARM64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -317,6 +346,7 @@ jobs:
           unzip -q 'packages/*-windows-x64.zip' || true
           for file in packages/*.tar.gz; do tar -xzf "$file"; done
           bin() { echo "kinematics-simulation-$version-$1/bin/$2"; }
+          # FMI 2.0 knows one Linux folder of 64 bits, linux64, for x86_64: the arm64 library is in its tarball only.
           # The universal dylib serves both Mac architectures from darwin64 (FMI 2.0); it is not run here.
           # A platform whose package is missing makes the run red by itself; the others' binaries are tried all the same.
           all=()

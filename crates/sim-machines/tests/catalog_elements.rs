@@ -557,6 +557,66 @@ fn a_named_brake_stays_on_the_motors_of_a_search() {
     }
 }
 
+/// Optibelt ZRS 26 teeth 5M for belts of 25 mm: 41.38 mm pitch diameter, 0.300 kg: r = 20.69 mm, J = 0.300 * 0.02069^2 / 2 =
+/// 6.4211e-5 kg m2, 13 teeth in mesh. One for a belt of 9 mm does not take the axis's 25 mm, and an 8M not its pitch of 5 mm.
+#[test]
+fn a_pulley_brings_its_radius_and_its_inertia() {
+    let entry = &machine_single_axis::ENTRY;
+    let cfg = resolved(entry, &[("pulley", "ZRS-26-5M-25")]);
+    has(&cfg, "geometry.pulley_radius_m", 0.02069);
+    has(&cfg, "pulley.inertia_kgm2", 6.4211e-5);
+    has(&cfg, "ratings.belt_teeth_in_mesh", 13.0);
+    Sim::new(entry, &cfg).unwrap();
+    let list = parts_list(entry, &named(entry, &[("pulley", "ZRS-26-5M-25")]), &cfg).unwrap();
+    assert_eq!((list[0].table, list[0].count, list[0].mass_kg), ("optibelt/timing_pulleys.csv", 1.0, Some(0.3)));
+    assert_eq!(list[0].estimated, ["pulley-inertia", "pulley-profile"]);
+    assert!(refusal(entry, &[("pulley", "ZRS-26-5M-9")]).1.contains("ratings.belt_width_mm = 25, 9"));
+    assert!(refusal(entry, &[("pulley", "ZRS-40-8M-30")]).1.contains("belt.tooth_pitch_m = 0.005, 0.008"));
+    assert_eq!(refusal(&machine_joint_kit::SCREW, &[("pulley", "ZRS-26-5M-25")]).0, "error-config-part-no-place");
+}
+
+/// The safety study with a deTec4 of 0.6 m and 14 mm (13 ms, 1.53e-8 per hour) and a 3SK1121-1AB40 (40 ms, 2.5e-9 per hour) in
+/// the place of 15 and 30 ms: 13 + 40 - 45 = 8 ms more of stopping time, and at 14 mm S = K T with K = 2 m/s below 0.5 m, 1.6 above.
+/// The scanner of 9 m: 90 ms, the supplement of 0.1 m, and 30 mm as its finest resolution.
+#[test]
+fn a_protective_device_and_a_relay_go_into_the_safety_study() {
+    use sim_components::practice::{How, Study, study};
+    let entry = &machine_single_axis::ENTRY;
+    let how = How { stops: 0, worst: false, samples: 0, seed: 1 };
+    let of = |parts: &[(&str, &str)], what: Study, row: &str, of: &str| {
+        let cfg = named(entry, parts);
+        study(entry, &cfg, &cfg, what, how).unwrap().get(row, of).unwrap_or_else(|| panic!("{row}, {of}")).value
+    };
+    let parts = [("safety_device", "C4P-SA06011A00+C4P-EA06011C00"), ("safety_relay", "3SK1121-1AB40")];
+    let time = |parts: &[(&str, &str)]| of(parts, Study::Safety, "total_stopping_time", "");
+    assert!((of(&parts, Study::Safety, "device_response", "") - 0.013).abs() < 1e-12);
+    assert!((of(&parts, Study::Safety, "controller_response", "") - 0.040).abs() < 1e-12);
+    assert!((time(&parts) - time(&[]) - 0.008).abs() < 1e-9, "{} {}", time(&parts), time(&[]));
+    assert!((of(&parts, Study::Performance, "dangerous_failures", "input PL e") - 1.53e-8).abs() < 1e-14);
+    assert!((of(&parts, Study::Performance, "dangerous_failures", "logic PL e") - 2.5e-9).abs() < 1e-15);
+    // The distance rests on the fastest setting and a typical time, and says so; without the parts there is nothing to say.
+    let said = |parts: &[(&str, &str)]| {
+        let cfg = named(entry, parts);
+        let notes = study(entry, &cfg, &cfg, Study::Safety, how).unwrap().notes;
+        notes
+            .into_iter()
+            .filter(|n| ["safety-device-fastest", "safety-relay-typical"].contains(&n.0))
+            .collect::<Vec<_>>()
+    };
+    let wanted = [("safety-device-fastest", parts[0].1.into()), ("safety-relay-typical", parts[1].1.into())];
+    assert_eq!(said(&parts), wanted);
+    assert_eq!(said(&[]), []);
+    let cfg = resolved(entry, &[("safety_device", "MICS3-AAAZ90AZ1P01")]);
+    assert_eq!(cfg.get("safety.device").unwrap().as_str(), Some("scanner"));
+    has(&cfg, "safety.device_response_s", 0.09);
+    has(&cfg, "safety.supplement_z_m", 0.1);
+    has(&cfg, "safety.detection_capability_m", 0.03);
+    // A coarser setting of the config's within the scanner's own stays.
+    let mut own = named(entry, &[("safety_device", "MICS3-AAAZ90AZ1P01")]);
+    set_config_text(entry, &mut own, "safety.detection_capability_m = 0.07").unwrap();
+    has(&resolve(entry, &own).unwrap(), "safety.detection_capability_m", 0.07);
+}
+
 /// Every key of `[parts]` has a table with names, each name is one of one table only, and every name is a part the machine
 /// that has a place for it takes or refuses with a reason: none is unknown.
 #[test]
@@ -577,6 +637,9 @@ fn every_name_of_every_kind_is_known() {
         ("buffer", 40),
         ("screw_bearing", 46),
         ("rope", 87),
+        ("pulley", 141),
+        ("safety_device", 29),
+        ("safety_relay", 10),
     ] {
         let mut names = element_names(kind);
         assert_eq!(names.len(), count, "{kind}");
@@ -621,8 +684,11 @@ fn what_a_part_brings_a_config_file_may_have() {
             "coupling",
             "gearbox",
             "pinion",
+            "pulley",
             "rack",
             "rope",
+            "safety_device",
+            "safety_relay",
             "scale",
             "screw_bearing",
             "valve"

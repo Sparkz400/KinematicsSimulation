@@ -165,10 +165,11 @@ fn the_xyz_portals_far_idlers_turn_as_their_belts_run() {
 /// The XYZ portal's frame angular momentum by hand (machines/xyz-portal.toml as shipped), at x = 0.5, y = 0.25,
 /// z = 0.1 m, moving along z alone at vz = 0.2 m/s, about the origin of the bodies' places. What moves:
 /// - the Z slide and its payload, 2.5 + 1 kg at (x, y, z): (y m vz, -x m vz, 0);
-/// - the Z pulley (1e-4 kg m^2 without its belt lump) and its motor's rotor (0.15e-4 kg m^2 through i = 10): the Z belt
+/// - the Z pulley (2e-5 kg m^2 without its belt lump) and its motor's rotor with the gearbox's input (0.11e-4 + 0.359e-4
+///   kg m^2 through i = 10): the Z belt
 ///   stands in the x-z plane, its wheels about y; rising, the slide draws z1 out of the pulley, so the belt runs round
 ///   the loop clockwise seen from the front (against the routes, which run anticlockwise), +y at vz / r:
-///   (1e-4 + 10 x 0.15e-4) vz / r with r = 19.8944 mm;
+///   (2e-5 + 10 x 0.469e-4) vz / r with r = 19.8944 mm;
 /// - the far idler without inertia (the file has no effects.idlers);
 /// - the Z belt's runs, mu = 0.08 kg/m over 0.1 + z (clamp to pulley, +vz), 0.5 (pulley to far idler, -vz) and 0.4 - z
 ///   (far idler to clamp, +vz), each at the middle of its straight piece. Along the routes (anticlockwise) the clamp's
@@ -190,7 +191,7 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let e2 = 0.5 * (r + rf) * (1.0 - ((r - rf) / 0.5f64).powi(2)).sqrt();
     let runs = mu * vz * ((0.1 + z) * tangent(0.1 + z, r) + 0.5 * e2 + (0.4 - z) * tangent(0.4 - z, rf));
-    let hand = [y * m * vz, -x * m * vz + (1e-4 + 10.0 * 0.15e-4) * vz / r + runs, 0.0];
+    let hand = [y * m * vz, -x * m * vz + (2e-5 + 10.0 * 0.469e-4) * vz / r + runs, 0.0];
     eprintln!("angular {:?}, by hand {hand:?} (runs {runs})", f.angular);
     for k in 0..3 {
         assert!((f.angular[k] - hand[k]).abs() < 1e-12, "{:?} against {hand:?}", f.angular);
@@ -198,8 +199,8 @@ fn the_xyz_portals_frame_momentum_with_its_z_belt_by_hand() {
 }
 
 /// The screw portal's Z screw turns against its nut (a right-hand thread, the nut held from turning: theta = -2 pi z / lead):
-/// at 0.2 m/s and lead 0.01 m at -125.6637 rad/s about z, the rotor and coupling 0.15e-4 + 0.05e-4 and the steel shaft
-/// pi 7850 0.45 0.015^4 / 32 = 1.755687e-5 kg m^2: -4.719536e-3 N m s about z, about which nothing else turns.
+/// at 0.2 m/s and lead 0.01 m at -125.6637 rad/s about z, the rotor and coupling 0.11e-4 + 0.061e-4 and the steel shaft
+/// pi 7850 0.45 0.015^4 / 32 = 1.755687e-5 kg m^2: -4.355110e-3 N m s about z, about which nothing else turns.
 #[test]
 fn a_screw_turns_against_its_axis() {
     let cfg = shipped("screw-portal.toml");
@@ -208,7 +209,7 @@ fn a_screw_turns_against_its_axis() {
     machine.equilibrium(&[0.5, 0.25, 0.1], &mut state, &mut torque);
     machine.set_tool_velocity(&mut state, &[0.0, 0.0, 0.2]);
     let l = machine.frame_momentum(&state).unwrap().angular[2];
-    assert!((l + 4.719536e-3).abs() < 1e-8, "{l} N m s");
+    assert!((l + 4.355110e-3).abs() < 1e-8, "{l} N m s");
 }
 
 /// The dual and rack gantries' Y belts by hand (machines/dual-gantry.toml, rack-gantry.toml): a loop from the clamp on
@@ -265,9 +266,10 @@ fn the_gantries_y_belts_turn_their_far_idlers_as_they_run() {
 /// bridge (`plane = "x-y"`): the pulley 0.07 m before the bridge's y = 0, the far idler 0.93 m after it, both at the
 /// bridge's x, the clamp on the Y carriage at y. What moves:
 /// - the Y carriage and its payload, 4 + 1 kg at (x, y, 0): (0, 0, 5 x vy);
-/// - the Y pulley (1e-4 kg m^2, its belt lumps left to the runs) and the motor's rotor (0.3e-4 kg m^2 through i = 5),
+/// - the Y pulley (2e-5 kg m^2, its belt lumps left to the runs) and the motor's rotor with the gearbox's input (0.16e-4 +
+///   0.423e-4 kg m^2 through i = 5),
 ///   turning anticlockwise seen from above as the belt runs along y2's route at -vy (the pulley feeds y2 with -1): about
-///   +z at -vy / r, r = 19.8944 mm: -(1e-4 + 5 x 0.3e-4) vy / r;
+///   +z at -vy / r, r = 19.8944 mm: -(2e-5 + 5 x 0.583e-4) vy / r;
 /// - the far idler (r_f = 0.012 m) without inertia (the file has no effects.idlers);
 /// - the belt's runs, mu = 0.08 kg/m over the spans' lengths 0.1 + y (clamp to pulley, +vy), 1.0 (pulley to far idler,
 ///   -vy) and 0.9 - y (far idler to clamp, +vy), each at the middle of its straight piece between the tangents. The belt
@@ -280,7 +282,7 @@ fn the_gantries_y_belts_turn_their_far_idlers_as_they_run() {
 ///   0.9 - y = 0).
 ///
 /// Nothing about x or y: every wheel turns about z and every run lies in the plane z = 0 moving along y. Drawn standing in
-/// x-z as before, the wheels spun about y (2.5e-3 N m s of the 2.5e-3) and the runs lay at the pulley's drawn x = 1.5 m.
+/// x-z as before, the wheels spun about y (3.1e-3 N m s of the 3.1e-3) and the runs lay at the pulley's drawn x = 1.5 m.
 #[test]
 fn the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand() {
     let cfg = shipped("dual-gantry.toml");
@@ -296,7 +298,7 @@ fn the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand() {
     let (e1, e2, e3) =
         (tangent(y + 0.07, r), 0.5 * (r + rf) * (1.0 - ((r - rf) / 1.0f64).powi(2)).sqrt(), tangent(0.93 - y, rf));
     let runs = mu * vy * (-(0.1 + y) * e1 - 1.0 * e2 - (0.9 - y) * e3);
-    let lz = 5.0 * x * vy - (1e-4 + 5.0 * 0.3e-4) * vy / r + runs;
+    let lz = 5.0 * x * vy - (2e-5 + 5.0 * 0.583e-4) * vy / r + runs;
     eprintln!("angular {:?}, by hand [0, 0, {lz}] (runs {runs})", f.angular);
     assert!(f.angular[0].abs() < 1e-12 && f.angular[1].abs() < 1e-12, "{:?}", f.angular);
     assert!((f.angular[2] - lz).abs() < 1e-12, "{} against {lz}", f.angular[2]);
@@ -308,7 +310,7 @@ fn the_dual_gantrys_frame_momentum_with_its_y_belt_flat_by_hand() {
 /// rises with the slide. By the right-hand rule: a strand at y = -r with the velocity +z is w x (0, -r, 0) =
 /// (0, 0, -r w_x), so w_x = -vz / r: pulley and rotor turn about -x, clockwise seen from +x. The runs, sideways in y now,
 /// give about x, y_mid p_z, the same sum with the same sign: -mu vz (L1 e1 + L2 e2 + L3 e3). So
-/// L = (y m vz - (1e-4 + 10 x 0.15e-4) vz / r - runs, -x m vz, 0). The wheels' sense is checked against the belt too.
+/// L = (y m vz - (2e-5 + 10 x 0.469e-4) vz / r - runs, -x m vz, 0). The wheels' sense is checked against the belt too.
 #[test]
 fn a_belt_standing_along_y_turns_its_wheels_about_x_by_hand() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/xyz-portal.toml");
@@ -333,7 +335,7 @@ fn a_belt_standing_along_y_turns_its_wheels_about_x_by_hand() {
     let tangent = |d: f64, r: f64| r * (d * d - r * r).sqrt() / (2.0 * d);
     let e2 = 0.5 * (r + rf) * (1.0 - ((r - rf) / 0.5f64).powi(2)).sqrt();
     let runs = mu * vz * ((0.1 + z) * tangent(0.1 + z, r) + 0.5 * e2 + (0.4 - z) * tangent(0.4 - z, rf));
-    let hand = [y * m * vz - (1e-4 + 10.0 * 0.15e-4) * vz / r - runs, -x * m * vz, 0.0];
+    let hand = [y * m * vz - (2e-5 + 10.0 * 0.469e-4) * vz / r - runs, -x * m * vz, 0.0];
     eprintln!("angular {:?}, by hand {hand:?} (runs {runs})", f.angular);
     for k in 0..3 {
         assert!((f.angular[k] - hand[k]).abs() < 1e-12, "{:?} against {hand:?}", f.angular);

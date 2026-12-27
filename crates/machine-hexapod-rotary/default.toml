@@ -25,7 +25,7 @@ axis = ""
 # One switch per effect.
 # Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
 # "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
-motor_brake = false
+motor_brake = true
 motor_encoder = ""
 [effects]
 gravity = true
@@ -129,13 +129,13 @@ magnet_temperature = false
 [thermal]
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines; the belt's
 # coefficient is read but not used, as the machine has no belt.
 [thermal_feedback]
 ambient_c = 20.0
-reference_c = 20.0
+reference_c = 20.0 # [chosen]
 viscosity_slope_k = 4000.0
 gearbox_viscous_loss_share = 0.5
 # With effects.thermal_feedback [estimate]: the motor shaft's seal friction follows the gearbox's lubricant,
@@ -194,10 +194,10 @@ step_tolerance = 3.0e-3
 # pairs at 120 k +- (60 - platform_half_angle_deg), so that each leg runs from a base pair to the neighbouring platform
 # pair. Checked over the working range below (a grid of 5 to each axis): dead centre margin, ball joints and condition.
 [platform]
-base_radius_m = 0.5
-base_half_angle_deg = 5.0
-platform_radius_m = 0.3
-platform_half_angle_deg = 5.0
+base_radius_m = 0.5 # [chosen]
+base_half_angle_deg = 5.0 # [chosen]
+platform_radius_m = 0.3 # [chosen]
+platform_half_angle_deg = 5.0 # [chosen]
 
 # [estimate] A steel lever of 200 mm on the gearbox's output flange. Its axis horizontal, the base radius through its
 # centre turned by axis_turn_deg (mirrored in a pair), so that the rod leans little out of the crank's plane; branch
@@ -205,8 +205,8 @@ platform_half_angle_deg = 5.0
 # minus and plus root). Its mass, its centre of mass from the axis and its inertia about the axis (a bar of 2 kg and
 # 0.2 m, m L^2 / 3 = 0.027 kg m^2, less for the hub's mass at the axis).
 [crank]
-length_m = 0.2
-axis_turn_deg = 30.0
+length_m = 0.2 # [chosen]
+axis_turn_deg = 30.0 # [chosen]
 branch = "out"
 mass_kg = 2.0
 cg_m = 0.08
@@ -215,10 +215,10 @@ inertia_kgm2 = 0.02
 # [estimate] Each rod joint to joint 550 mm: an aluminium tube 20 x 2 mm (E 70 GPa) with a ball joint at each end,
 # 0.4 kg together, taken as a uniform rod.
 [rod]
-length_m = 0.55
+length_m = 0.55 # [chosen]
 mass_kg = 0.4
-outer_diameter_m = 0.02
-wall_m = 0.002
+outer_diameter_m = 0.02 # [chosen]
+wall_m = 0.002 # [chosen]
 youngs_modulus_pa = 7.0e10
 
 # [estimate] A welded aluminium platform of 0.8 m across, its centre of mass 50 mm above the joints' plane; the payload a
@@ -226,21 +226,21 @@ youngs_modulus_pa = 7.0e10
 # (x, y, z, platform frame).
 [mass]
 platform_kg = 35.0
-platform_cg_m = [0.0, 0.0, 0.05]
-platform_inertia_kgm2 = [1.5, 1.5, 2.8]
+platform_cg_m = [0.0, 0.0, 0.05] # [chosen]
+platform_inertia_kgm2 = [1.5, 1.5, 2.8] # [derived] a disc of 35 kg, 0.4 m radius and 0.18 m: m (3 r^2 + h^2) / 12, m r^2 / 2
 payload_kg = 80.0
-payload_cg_m = [0.0, 0.0, 0.3]
-payload_inertia_kgm2 = [5.0, 5.0, 2.0]
+payload_cg_m = [0.0, 0.0, 0.3] # [chosen]
+payload_inertia_kgm2 = [5.0, 5.0, 2.0] # [derived] a seated person, about 0.8 x 0.4 x 0.35 m with the seat
 
 # Each crank's bearing on the gearbox output and its stops.
 [joint]
 # [estimate] the gearbox's output bearing, about 1 % of the holding torque.
 friction_coulomb_nm = 0.5
 friction_viscous_nm_s_rad = 0.2
-friction_smoothing_rad_s = 0.01
+friction_smoothing_rad_s = 0.01 # [chosen] numerical: friction and process forces fade in below it
 # [estimate] rubber buffers beyond the -92 to +38 degrees the working range needs.
-min_angle_deg = -100.0
-max_angle_deg = 50.0
+min_angle_deg = -100.0 # [chosen]
+max_angle_deg = 50.0 # [chosen]
 stop_stiffness_nm_rad = 5.0e4
 stop_damping_nm_s_rad = 50.0
 
@@ -251,14 +251,14 @@ stop_damping_nm_s_rad = 50.0
 # condition number above max_condition_number. [estimate] ball joints of +-35 and +-40 degrees; rods of 20 mm, so
 # min_body_clearance_m is the rod's radius of 10 mm and the plate's half thickness of 10 mm.
 [workspace]
-tool_min = [-0.08, -0.08, 0.34, -0.15, -0.15, -0.2]
-tool_max = [0.08, 0.08, 0.46, 0.15, 0.15, 0.2]
-min_dead_centre_margin_deg = 10.0
-crank_joint_max_angle_deg = 35.0
-platform_joint_max_angle_deg = 40.0
-min_rod_clearance_m = 0.03
-min_body_clearance_m = 0.02
-max_condition_number = 30.0
+tool_min = [-0.08, -0.08, 0.34, -0.15, -0.15, -0.2] # [chosen]
+tool_max = [0.08, 0.08, 0.46, 0.15, 0.15, 0.2] # [chosen]
+min_dead_centre_margin_deg = 10.0 # [chosen]
+crank_joint_max_angle_deg = 35.0 # [chosen]
+platform_joint_max_angle_deg = 40.0 # [chosen]
+min_rod_clearance_m = 0.03 # [chosen]
+min_body_clearance_m = 0.02 # [chosen]
+max_condition_number = 30.0 # [chosen]
 
 # The gearbox of each crank. [catalogue] Siemens SP100, two stages, ratio 50, for motor frame 04
 # (catalog/siemens/gearbox_sp.csv, the SP+ 100 of WITTENSTEIN alpha): 94 % at full load, 106570 N m/rad, 0.54 kg cm2 at
@@ -267,47 +267,47 @@ max_condition_number = 30.0
 # The ratio is chosen: the crank turns at most some 3 rad/s in the cycle, 150 rad/s at the motor, half its rated speed,
 # and ratio 50 takes the payload's holding torque, some 50 N m at the crank, with 0.9 N m of the motor.
 [gearbox]
-ratio = 50.0
-efficiency = 0.94
+ratio = 50.0 # [chosen]
+efficiency = 0.94 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 backlash_rad = 6.545e-4
-stiffness_nm_rad = 106570.15
+stiffness_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 # [estimate]
 damping_nm_s_rad = 5.0
-inertia_at_input_kgm2 = 5.4e-5
+inertia_at_input_kgm2 = 5.4e-5 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50 (catalog/wittenstein/gearbox_sp.csv)
 # The torque at which `efficiency` holds. [estimate] the rated torque.
-efficiency_torque_nm = 347.0
+efficiency_torque_nm = 347.0 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 # With effects.gearbox_drag [estimate]: as the delta picker's SP+ 100 at ratio 20 (WITTENSTEIN gives less at higher
 # ratios).
 no_load_torque_nm = 0.5
-no_load_speed_rpm = 3000.0
+no_load_speed_rpm = 3000.0 # [chosen]
 lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.transmission_error: sum A sin(n s + p), s the gearbox's output angle, n the order per output turn.
-# [estimate] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
+# [chosen] none: no maker publishes them; measure them (sim-cli fit --dataset) or take a like gear's.
 transmission_error_orders = []
 transmission_error_amplitudes_rad = []
 transmission_error_phases_deg = []
 # With effects.gearbox_stiffness_curve: a planetary gearbox has one stiffness, the knees at T2B and K2 = K3 = K1.
-stiffness_t1_nm = 347.0
-stiffness_t2_nm = 347.0
-stiffness_k2_nm_rad = 106570.15
-stiffness_k3_nm_rad = 106570.15
+stiffness_t1_nm = 347.0 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_t2_nm = 347.0 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_k2_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_k3_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 
 [motor]
-# [catalogue] 1FT2104-5AF (catalog/siemens/motors_1ft2_s120.csv): rotor 0.56 kg cm2; the 1FT2 because Siemens fits its
+# [catalogue] 1FT2104-5AF (catalog/siemens/motors_1ft2_s120.csv): rotor with its brake 0.65 kg cm2; the 1FT2 because Siemens fits its
 # SP+ gearboxes to 1FT2 motors only. Chosen: the cycle asks some 4 N m of it at most and 1 N m RMS, against 7.5 N m
 # maximum and 2.4 N m static; the 1FT2105-4AF (15 N m) used a quarter of its curve.
-rotor_inertia_kgm2 = 5.6e-5
+rotor_inertia_kgm2 = 6.50e-5 # [catalogue] 1FT2104-5AF with holding brake (catalog/siemens/motors_s210.csv)
 # [estimate] as on the delta picker's larger motor, the seals scaled down.
 friction_coulomb_nm = 0.03
 friction_viscous_nm_s_rad = 1.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level, and the speed over
 # which it falls to that level.
 friction_breakaway_nm = 0.045
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-ripple_order = 24.0
+ripple_order = 24.0 # [derived] six per electrical period, 4 pole pairs
 cogging_nm = 0.01
 cogging_order = 24.0
 # [catalogue] static torque 2.4 N m over stall current 2.1 A
@@ -332,7 +332,7 @@ start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 7.6
 torque_constant_at_max_current_nm_a = 0.98684
 # [estimate]
-brake_torque_nm = 4.0
+brake_torque_nm = 3.3 # [catalogue] 1FK2104: the highest permissible holding torque M4 of its brake at 120 degC (Siemens, S-1FK2 configuration manual)
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
 magnet_temperature_coefficient_1_k = -0.0012
 # [catalogue] the stall current: static torque over torque constant.
@@ -344,9 +344,9 @@ stall_current_a = 2.1
 # 100 rad/s3 (5 rad/s2 in 0.05 s; 30 m/s3 at the platform joints): at 50 the turns were jerk-bound, and a time-optimal
 # plan could be no quicker than one within the axis limits.
 [axis.x]
-max_velocity_m_s = 0.3
-max_acceleration_m_s2 = 4.0
-max_jerk_m_s3 = 40.0
+max_velocity_m_s = 0.3 # [chosen]
+max_acceleration_m_s2 = 4.0 # [chosen]
+max_jerk_m_s3 = 40.0 # [chosen]
 
 [axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 0.3
@@ -391,8 +391,8 @@ torque_feedforward_factor = 1.0
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (inertia, gravity, speed terms), or "inertia".
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic (S120 p3820-p3839). [estimate] none recorded.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
 # With effects.friction_feedforward: "characteristic" or "machine" (the machine's own model's friction).
 friction_feedforward_model = "machine"
 # The position setpoint passes a first-order lag of this time constant (S120 p2536 balancing). 0: off.
@@ -416,32 +416,32 @@ rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.3132 V s/rad
 no_load_speed_rad_s = 503.6 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] The highest speed the motor may turn at; here the no-load speed (the catalogue's 6700 r/min is above it).
-max_speed_rad_s = 503.6
+max_speed_rad_s = 503.6 # [derived] the no-load speed, where the torque-speed curve ends
 # [estimate] a 22-bit encoder
-encoder_counts_per_rev = 4194304.0
-velocity_filter_s = 0.1e-3
-torque_filter_s = 0.1e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (catalog/siemens/encoders_1fk2_1ft2.csv)
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 encoder_noise_counts = 4.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # Off: each axis brakes into a resistor of its own (an S210); on: one S120 Braking Module for all.
 braking_module = false
 # effects.drive_monitoring: how a drive stops when the drives trip, and what trips it (see the delta picker's config).
 # [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
 fault_reaction = "off3"
-following_error_window_rad = 1.0
-off1_ramp_s = 1.0
-off3_ramp_s = 0.1
+following_error_window_rad = 1.0 # [chosen]
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
 # [estimate] as commissioned: five times the OFF3 ramp.
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 2.09
-standstill_time_s = 1.0
-standstill_window_rad = 0.1
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
-torque_band = 0.0
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+torque_band = 0.0 # [chosen]
 
 # What the parts allow. `sim-cli verdicts` judges a cycle against these; a rating that is left out is not judged.
 [ratings]
@@ -449,8 +449,8 @@ torque_band = 0.0
 # gearboxes' twist and backlash under the seat's weight, which the motor encoders do not see: sideways the platform moves
 # some 0.46 m per radian of crank, so the twist under 41 N m (0.39 mrad) alone puts it 0.18 mm off. The cycle settles at
 # 0.42 mm and 0.19 mrad.
-settling_tolerance_m = 0.001
-settling_tolerance_rad = 0.002
+settling_tolerance_m = 0.001 # [chosen]
+settling_tolerance_rad = 0.002 # [chosen]
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 50 (catalog/wittenstein/gearbox_sp.csv): T2N 277 N m, the rated
 # torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-04-50 in
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and 278 N m, the geared motor's, as the maximum.
@@ -464,14 +464,15 @@ gearbox_rated_input_speed_rpm = 3500.0
 # The least angle a crank may come to its dead centre in the cycle (the rod's angle from the crank's tangent at most
 # 90 degrees less this): the motor's torque arm falls with its cosine and the rod's force grows. [estimate] a design
 # rule, 20 degrees: the arm at least sin 20 = 34 % of the crank.
-crank_dead_centre_margin_deg = 20.0
+crank_dead_centre_margin_deg = 20.0 # [chosen]
 # Each rod's compression against its Euler load (both ends in ball joints) over this safety. [estimate] 3.
-rod_buckling_safety_factor = 3.0
+rod_buckling_safety_factor = 3.0 # [chosen]
 # The highest condition number of the Jacobian the cycle may reach ("singularity"). [estimate] a design rule.
-max_condition_number = 15.0
-# The DC link of the S210 converter. [estimate] scaled from the delta picker's 66 uF for 1.5 kW to 0.75 kW.
-dc_link_capacitance_uf = 33.0
-braking_threshold_v = 770.0
+max_condition_number = 15.0 # [chosen]
+# The DC link of the S210 converter. Siemens prints no capacitance: [estimate] in proportion to the rated power, from
+# the 139 uF measured on a 6SL5310-1BE10-8DF0 of 0.75 kW (catalog/siemens/dc_link_measured.csv), 185 uF per kW.
+dc_link_capacitance_uf = 139.0 # [estimate] 0.75 kW
+braking_threshold_v = 770.0 # [estimate] the Braking Module's; the Basic Line Modules' 774 V
 # [catalogue] internal braking resistor and trip level of the S210 6SL3210-5HE10-8UF0 (catalog/siemens/braking_s210.csv)
 braking_resistor_continuous_w = 50.0
 braking_resistor_peak_w = 2400.0
@@ -553,32 +554,32 @@ release_delay_s = 0.06
 
 # With effects.base_compliance [estimate]: a steel frame on the floor, some 300 kg with the machine.
 [base]
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
-inertia_x_kgm2 = 80.0
-inertia_y_kgm2 = 80.0
-inertia_z_kgm2 = 80.0
+inertia_x_kgm2 = 80.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 80.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 80.0 # [chosen] no effect: the frame is rigid in this direction
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 300.0
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 # 0: rigid in that direction (no state).
 stiffness_x_n_m = 4.7e6
 stiffness_y_n_m = 4.7e6
 stiffness_z_n_m = 3.0e7
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 
 # What the drawn rods carry their force over, for the stress shown in them (no part of the physics).
 # [estimate] the tube of [rod].
 [[section]]
 part = "rod"
-round_mm = [20.0, 16.0]
+round_mm = [20.0, 16.0] # [chosen]
 
 # Low and high bound of the values that are estimates (see docs/config-reference.md): error bands, sensitivity.
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
@@ -623,3 +624,20 @@ base.mass_kg = [180.0, 480.0]
 base.stiffness_x_n_m = [2.0e6, 1.0e7]
 base.stiffness_y_n_m = [2.0e6, 1.0e7]
 base.stiffness_z_n_m = [1.2e7, 6.0e7]
+ratings.dc_link_capacitance_uf = [69.5, 278.0]
+ratings.braking_threshold_v = [750.0, 790.0]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+crank.cg_m = [0.0536, 0.12]
+rod.youngs_modulus_pa = [6.3e10, 7.7e10]
+joint.stop_stiffness_nm_rad = [2.5e4, 1e5]
+joint.stop_damping_nm_s_rad = [25.0, 100.0]
+gearbox.no_load_torque_nm = [0.2917, 0.8333]
+gearbox.lost_motion_band_rad = [0.0, 0.0002909]
+gearbox.hysteresis_rad = [0.0, 0.0002909]
+motor.cogging_order = [24.0, 72.0]
+drive.encoder_noise_counts = [1.0, 16.0]
+drive.current_noise_a = [0.0025, 0.04]
+base.damping_ratio_x = [0.01, 0.05]
+base.damping_ratio_y = [0.01, 0.05]
+base.damping_ratio_z = [0.01, 0.05]

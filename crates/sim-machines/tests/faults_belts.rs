@@ -2,6 +2,8 @@
 //! idler, a bald stretch, a loose clamping plate, a wrinkled web and a roll off its axis, against hand calculations. The single axis
 //! unless a test says otherwise: a belt of 300 N pretension on a pulley of 20 mm behind a gearbox 5 : 1.
 
+mod hand;
+
 use sim_components::analysis::analyse_cycle_with;
 use sim_components::{Command, DriveMode, Sim};
 use sim_core::{Config, ConfigError, MachineEntry};
@@ -156,10 +158,10 @@ fn a_bald_stretch_of_belt_slips_only_while_it_is_on_the_pulley() {
         "effects.drive_monitoring = false",
         "fault_law.bald_spot_width_m = 0.12",
     ];
-    let start = pose(&Sim::new(entry, &with(entry, entry.config(), &bare)).unwrap())[0];
+    let start = pose(&Sim::new(entry, &with(entry, hand::config(entry), &bare)).unwrap())[0];
     let at = start + 0.15;
     let bald = format!(r#"fault = [{{ part = "belt", kind = "bald_spot", position_m = {at:?} }}]"#);
-    let mut sim = Sim::new(entry, &with(entry, entry.config(), &[&bare[..], &[&bald]].concat())).unwrap();
+    let mut sim = Sim::new(entry, &with(entry, hand::config(entry), &[&bare[..], &[&bald]].concat())).unwrap();
     sim.command(Command::MoveTo(vec![start + 0.8])).unwrap();
     let motor = |sim: &Sim| {
         let (mut angle, mut speed) = ([0.0], [0.0]);

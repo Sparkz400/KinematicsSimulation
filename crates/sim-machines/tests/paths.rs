@@ -141,7 +141,8 @@ fn off_lines(points: &[(f64, Vec<f64>)], lines: [&[f64]; 3]) -> f64 {
 }
 
 /// G61 stops at a corner and G64 P rounds it, whatever the config's `profile.corner_tolerance_m`. From the start s,
-/// `G91 F6000` (0.1 m/s) runs 100 mm in X and then 100 mm in Y: a right angle at c = s + (0.1, 0, 0).
+/// `G91 F1200` (0.02 m/s) runs 100 mm in X and then 100 mm in Y: a right angle at c = s + (0.1, 0, 0). (At 0.1 m/s a stop
+/// is quicker than either curve at the portal's jerk limit, and the plan stops.)
 /// - Config tolerance 2 mm: G64 (the config's) rounds it (the curve's middle is 3 d / 16 = 2 mm off each line, on the
 ///   diagonal, sqrt(2) x 2 = 1.41 mm from c: the plan passes more than 1 mm from c), G61 reaches c (within 0.1 um: a
 ///   tick may miss the stop by 100 (1 ms)^3 / 6 = 1.7e-8 m) at a speed of about 0 (1.7e-5 m/s in the last step).
@@ -150,7 +151,7 @@ fn off_lines(points: &[(f64, Vec<f64>)], lines: [&[f64]; 3]) -> f64 {
 #[test]
 fn g61_stops_and_g64_p_rounds_a_corner() {
     let corner = |start: &[f64]| [start[0] + 0.1, start[1], start[2]];
-    let go = |mode: &str, set: &[&str]| portal_plan(&format!("G91 F6000\n{mode}\nG1 X100\nG1 Y100"), set);
+    let go = |mode: &str, set: &[&str]| portal_plan(&format!("G91 F1200\n{mode}\nG1 X100\nG1 Y100"), set);
     let (rounded, s) = go("G64", &["profile.corner_tolerance_m = 0.002"]);
     let (dist, _) = pass(&rounded, &corner(&s));
     assert!(dist > 1.0e-3, "G64 at the config's 2 mm passes {dist} m from the corner");
@@ -173,7 +174,7 @@ fn g61_stops_and_g64_p_rounds_a_corner() {
 /// a change of mode ends the run (documented: RS-274 would round it there).
 #[test]
 fn the_mode_of_the_block_after_a_corner_governs_it() {
-    let (points, s) = portal_plan("G91 F6000\nG64 P0.5\nG1 X100\nG1 Y100\nG61\nG1 X-100\nG1 Y-100", &[]);
+    let (points, s) = portal_plan("G91 F1200\nG64 P0.5\nG1 X100\nG1 Y100\nG61\nG1 X-100\nG1 Y-100", &[]);
     let at = |dx: f64, dy: f64| [s[0] + dx, s[1] + dy, s[2]];
     let (dist, speed) = pass(&points, &at(0.1, 0.0));
     assert!(dist > 0.6e-3 && speed > 0.01, "G64 to G64: {dist} m from the corner at {speed} m/s");
@@ -181,7 +182,7 @@ fn the_mode_of_the_block_after_a_corner_governs_it() {
         let (dist, speed) = pass(&points, &at(dx, dy));
         assert!(dist < 1e-7 && speed < 1e-3, "G64 to G61 at ({dx}, {dy}): {dist} m, {speed} m/s");
     }
-    let (points, s) = portal_plan("G91 F6000\nG61\nG1 X100\nG64 P0.5\nG1 Y100", &[]);
+    let (points, s) = portal_plan("G91 F1200\nG61\nG1 X100\nG64 P0.5\nG1 Y100", &[]);
     let (dist, speed) = pass(&points, &[s[0] + 0.1, s[1], s[2]]);
     assert!(dist < 1e-7 && speed < 1e-3, "G61 to G64: {dist} m, {speed} m/s");
 }
@@ -195,7 +196,11 @@ fn the_mode_of_the_block_after_a_corner_governs_it() {
 fn g61_on_a_program_of_rapids_stops_at_the_corner() {
     let entry = file("xyz-portal.toml");
     let mut cfg = entry.config();
-    cfg.set_text("profile.corner_tolerance_m = 0.002").unwrap();
+    // (At the portal's own speeds a stop is quicker than the curve.)
+    for e in ["profile.corner_tolerance_m = 0.002", "axis.x.max_velocity_m_s = 0.02", "axis.y.max_velocity_m_s = 0.02"]
+    {
+        cfg.set_text(e).unwrap();
+    }
     let plan = |mode: &str| {
         let text = format!("G91 {mode}\nG0 X100\nG0 Y100");
         let sim = Sim::new(entry, &with_path(&cfg, "p.nc", &text, false).unwrap()).unwrap();
@@ -382,7 +387,7 @@ fn lines_on_six_axes_are_planned_time_optimal() {
 }
 
 /// A program's reported deviation (`Sim::program_deviations`, what `run --path` and the app say) is planned within the
-/// corner tolerance of each run's G61 or G64 P, as the plan is: `G91 F6000 G64 P0.5`, X100 then Y100, rounds its right
+/// corner tolerance of each run's G61 or G64 P, as the plan is: `G91 F1200 G64 P0.5`, X100 then Y100, rounds its right
 /// angle 0.5 mm off the two lines (`g61_stops_and_g64_p_rounds_a_corner`), and says so; with G61 the corner is
 /// stopped at and the deviation is nil (below 1 nm).
 #[test]
@@ -392,7 +397,7 @@ fn a_programs_deviation_takes_its_corner_mode() {
     let start = sim.control.planned_pos().to_vec();
     let deviation = |mode: &str| {
         let runs =
-            program::read("p.nc", &format!("G91 F6000\n{mode}\nG1 X100\nG1 Y100"), sim.machine.axes(), &start).unwrap();
+            program::read("p.nc", &format!("G91 F1200\n{mode}\nG1 X100\nG1 Y100"), sim.machine.axes(), &start).unwrap();
         sim.program_deviations(&runs, false).unwrap().into_iter().fold(0.0, f64::max)
     };
     let rounded = deviation("G64 P0.5");

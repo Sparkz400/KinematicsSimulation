@@ -79,7 +79,10 @@ fn words(prefix: &str) -> BTreeSet<String> {
 
 fn snapshot() -> String {
     let gantry = &machine_t_gantry::ENTRY;
-    let exct = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    // The catalogue's bare motors, as they were recorded: without their holding brakes.
+    let mut exct = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    exct.set_text("parts.motor_brake = false").unwrap();
+    exct.set_text("motor.rotor_inertia_kgm2 = 5.1e-4").unwrap();
     let single = Config::parse(machine_single_axis::ENTRY.default_config).unwrap();
     let mut out = Vec::new();
     let mut motors: BTreeSet<&str> = motor_articles().into_iter().collect();

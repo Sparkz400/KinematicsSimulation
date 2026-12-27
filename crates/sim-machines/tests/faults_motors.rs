@@ -286,7 +286,10 @@ fn the_diagnosis_names_the_order_of_a_winding_fault() {
     use sim_components::diagnose::{Expected, Place, diagnose};
     let entry = find("single-axis").unwrap();
     for (kind, by_hand) in [("current_offset", 4.0), ("transistor_open", 4.0), ("turn_short", 8.0)] {
-        let found = diagnose(entry, &with(entry, entry.config(), &[&fault("motor.m", kind)])).unwrap();
+        // Twice the shipped law's offset: at 5 % of the rated current the catalogue motor's own cogging, of the same order,
+        // hides it, and the diagnosis says it cannot tell.
+        let law = "fault_law.current_offset_at_full = 0.1";
+        let found = diagnose(entry, &with(entry, entry.config(), &[law, &fault("motor.m", kind)])).unwrap();
         println!("PROBE {kind}: {:?} {:?}", found.place, found.expected);
         let [Expected::Winding { motor: 0, order, .. }] = found.expected[..] else { panic!("{:?}", found.expected) };
         assert_eq!(order, by_hand, "{kind}");

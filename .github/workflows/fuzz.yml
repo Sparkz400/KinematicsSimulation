@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [config, machine_file, trace_import, trace_run, program, urdf, tables, step, dxf]
+        target: [config, machine_file, trace_import, trace_run, program, urdf, tables, step, dxf, files, bundle, plcopen, glb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -38,6 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
+          key: ${{ matrix.target == 'glb' && 'glb' || 'readers' }}
 
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -57,6 +58,10 @@ jobs:
             urdf) cp crates/machine-joint-kit/urdf/*.urdf "$corpus" ;;
             step) cp crates/sim-components/tests/step/*.step "$corpus" ;;
             dxf) cp fuzz/seeds/dxf/* examples/*.dxf "$corpus" ;;
+            files) cp examples/*.toml examples/project/*.toml "$corpus" ;;
+            bundle) python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], 'w'); [z.write(f) for f in sys.argv[2:]]" "$corpus/examples.zip" examples/line.toml examples/shell.toml ;;
+            plcopen) cp fuzz/seeds/cam/* fuzz/seeds/plcopen/* "$corpus" ;;
+            glb) cp fuzz/seeds/glb/* "$corpus" ;;
             tables) cp fuzz/seeds/cam/* fuzz/seeds/trajectory/* "$corpus" ;;
           esac
 
@@ -71,11 +76,12 @@ jobs:
           # An input of the dispatch form: through the environment, not into the script's text.
           SECONDS_INPUT: ${{ github.event.inputs.seconds || '240' }}
           TARGET: ${{ matrix.target }}
+          FEATURES: ${{ matrix.target == 'glb' && '--features glb' || '' }}
         run: |
           case "$SECONDS_INPUT" in
             ''|*[!0-9]*|0|0[0-9]*) echo "seconds must be a positive integer, not '$SECONDS_INPUT'"; exit 1 ;;
           esac
-          cargo +nightly-2026-11-01 fuzz run --target x86_64-unknown-linux-gnu "$TARGET" "corpus/$TARGET" -- \
+          cargo +nightly-2026-11-01 fuzz run --target x86_64-unknown-linux-gnu $FEATURES "$TARGET" "corpus/$TARGET" -- \
             -max_total_time="$SECONDS_INPUT" -timeout=20 -rss_limit_mb=4096 -max_len=65536
 
       - if: failure()

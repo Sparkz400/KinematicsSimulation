@@ -118,7 +118,8 @@ pub(super) fn order(args: &Args, tr: &Translations) -> Result<(), Failure> {
 pub(super) fn place(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let goal = args.option("--goal").unwrap_or("cycle");
-    let goal = Goal::parse(goal).ok_or_else(|| Failure("cli-error-bad-argument", format!("--goal {goal}")))?;
+    let goal = Goal::parse(goal)
+        .ok_or_else(|| Failure("cli-error-choice", format!("--goal {goal} (cycle, energy, reserve)")))?;
     let found = best_place(entry, &cfg, goal, Grid::default())?;
     let mut out = output(args, "--out")?;
     writeln!(
@@ -344,12 +345,7 @@ pub(super) fn capability(args: &Args, tr: &Translations) -> Result<(), Failure> 
     let (entry, cfg) = machine_and_config(args)?;
     let sim = sim_components::Sim::new(entry, &cfg)?;
     let pose = match args.option("--pose") {
-        Some(text) => {
-            let values: Option<Vec<f64>> = text.split(',').map(|v| v.trim().parse().ok()).collect();
-            values
-                .filter(|v| v.len() == sim.machine.axes().len() && v.iter().all(|v: &f64| v.is_finite()))
-                .ok_or_else(|| Failure("cli-error-bad-argument", format!("--pose {text}")))?
-        }
+        Some(text) => super::axis_values("--pose", text, sim.machine.axes())?,
         None => cfg.f64s("start.pose")?,
     };
     let limits = limits(&sim);

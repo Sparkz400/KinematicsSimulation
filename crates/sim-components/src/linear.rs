@@ -139,8 +139,8 @@ pub fn linearise(
     if refused {
         return Err(ConfigError::Invalid("pose".into()));
     }
-    let (rest, a) = linearised(machine, &pose);
-    let (n, m) = (rest.len(), machine.motors().len());
+    let (rest, mut a) = linearised(machine, &pose);
+    let (mut n, m) = (rest.len(), machine.motors().len());
     // The torques that hold it, and the derivatives with one of them a little up and a little down.
     let (mut state, mut torque) = (Vec::new(), vec![0.0; m]);
     machine.equilibrium(&pose, &mut state, &mut torque);
@@ -177,6 +177,11 @@ pub fn linearise(
         let twice = names.iter().filter(|o: &&String| **o == name || o.starts_with(&format!("{name}_"))).count();
         names.push(if twice == 0 { name } else { format!("{name}_{}", twice + 1) });
     }
+    if let Some(small) = crate::coupling::Small::new(&cfg, machine, &pose, friction)? {
+        (a, b, c) = joined(&small, [&a, &b, &c], [n, m, count]);
+        n += small.names.len();
+        names.extend(small.names);
+    }
     let used: Vec<usize> = (0..n)
         .filter(|&j| {
             let row = (0..n).any(|k| k != j && a[j * n + k] != 0.0) || (0..m).any(|k| b[j * m + k] != 0.0);
@@ -208,6 +213,34 @@ pub fn linearise(
         pose,
         friction,
     })
+}
+
+/// The machine's A, B and C (`n` states, `m` motors, `count` outputs) with its attachments' states behind its own: they
+/// see the motors' angles and speeds, the first 2 `m` rows of C, and put a torque on the motors, which goes in as B's.
+fn joined(
+    small: &crate::coupling::Small,
+    [a, b, c]: [&[f64]; 3],
+    [n, m, count]: [usize; 3],
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let k = small.names.len();
+    let whole = n + k;
+    // A row over the attachments' states and the shafts, as one over all states.
+    let spread = |row: &[f64]| -> Vec<f64> {
+        let shafts = |j: usize| (0..2 * m).map(|s| row[k + s] * c[s * n + j]).sum::<f64>();
+        (0..n).map(shafts).chain(row[..k].iter().copied()).collect()
+    };
+    let torque: Vec<Vec<f64>> = small.torque.iter().map(|row| spread(row)).collect();
+    let mut joint = Vec::with_capacity(whole * whole);
+    for i in 0..n {
+        joint.extend((0..whole).map(|j| {
+            let own = if j < n { a[i * n + j] } else { 0.0 };
+            own + (0..m).map(|s| b[i * m + s] * torque[s][j]).sum::<f64>()
+        }));
+    }
+    small.rates.iter().for_each(|row| joint.extend(spread(row)));
+    let inputs = [b, &vec![0.0; k * m]].concat();
+    let outputs = (0..count).flat_map(|i| (0..whole).map(move |j| if j < n { c[i * n + j] } else { 0.0 })).collect();
+    (joint, inputs, outputs)
 }
 
 /// The x of A x = B, B's columns behind A's in `rows`, by Gauss with pivots; `None` for a singular A.

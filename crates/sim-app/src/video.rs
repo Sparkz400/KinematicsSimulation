@@ -1,6 +1,6 @@
 //! Recording the 3D view: numbered PNG frames in `<date-time>/` in the folder for recordings (`places`), made into
-//! `<date-time>.mp4` beside it by Blender where it is installed. Blender is a big, optional program, so it is
-//! looked for, not depended on; without it the frames stay for any other encoder.
+//! `<date-time>.mp4` beside it by ffmpeg, or by Blender where that is what is installed. Both are big, optional programs,
+//! so they are looked for, not depended on; without them the frames stay for any other encoder.
 
 use crate::model::Message;
 use bevy::asset::RenderAssetUsages;
@@ -13,12 +13,12 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Frames per second of real time, in the frames and in the video.
-pub const FPS: f64 = 30.0;
+/// Frames per second of real time, in the frames and in the video: as films have them, or as smooth as most screens.
+pub const RATES: [u32; 2] = [30, 60];
 
 /// The Blender script that encodes the frames, carried in the program so that it works away from the sources too.
 const SCRIPT: &str = include_str!("../tools/frames_to_mp4.py");
@@ -30,13 +30,17 @@ type Frame = Box<dyn FnOnce(&Path) -> Result<(), String> + Send>;
 /// is some megabytes) or, waited for, hold up the window; past this many a frame is dropped and counted instead.
 const QUEUE: usize = 8;
 
+/// Threads that save the frames: one takes 30 to 60 ms for a frame [estimate], and 60 a second leave it 17.
+const WRITERS: usize = 4;
+
 /// A recording in progress. Frames are written on a thread of their own, since encoding a PNG takes about as long
-/// as drawing a frame; that thread then runs Blender, so the window never waits for either.
+/// as drawing a frame; that thread then runs the encoder, so the window never waits for either.
 pub struct Recording {
     pub dir: PathBuf,
+    fps: u32,
     started: Instant,
     next: u64,
-    /// The size every frame is cut to, fixed at the first: Blender makes the video at the first frame's size.
+    /// The size every frame is cut to, fixed at the first: the video is made at the first frame's size.
     size: Option<[u32; 2]>,
     frames: mpsc::SyncSender<Frame>,
     /// Frame numbers dropped since the queue was full.
@@ -46,7 +50,7 @@ pub struct Recording {
     writer: JoinHandle<Vec<Message>>,
 }
 
-/// The video being made from a stopped recording; its messages come once Blender is done.
+/// The video being made from a stopped recording; its messages come once the encoder is done.
 pub struct Encoding {
     video: PathBuf,
     closing: Arc<AtomicBool>,
@@ -60,7 +64,7 @@ impl Encoding {
         Some(done.join().unwrap_or_else(|_| vec![("ui-video-refused", String::new())]))
     }
 
-    /// At the app's exit: the frames still queued are written, and the video waited for until `deadline`. Blender
+    /// At the app's exit: the frames still queued are written, and the video waited for until `deadline`. The encoder
     /// still working then is left to finish on its own, which it does without the app (it reads only the frames,
     /// all written by then); killing it would lose a video that is nearly made, and waiting longer would hold the
     /// closing window for minutes. The message says so, and where the video will be.
@@ -80,36 +84,39 @@ impl Encoding {
 
 impl Recording {
     /// Starts a recording into a new folder in `parent` named after the time now (UTC: the standard library knows no time
-    /// zone). `parent` is absolute: Blender reads relative paths from elsewhere, and the messages say where the files are.
-    pub fn start(parent: &Path) -> Result<Self, Message> {
+    /// zone), `fps` frames a second, made into a video by `ffmpeg` where there is one. `parent` is absolute: the encoders
+    /// read relative paths from elsewhere, and the messages say where the files are.
+    pub fn start(parent: &Path, fps: u32, ffmpeg: Option<PathBuf>) -> Result<Self, Message> {
         let refused = |e: std::io::Error| ("ui-video-refused", e.to_string());
         let dir = new_folder(parent, SystemTime::now()).map_err(refused)?;
         let (frames, received) = mpsc::sync_channel::<Frame>(QUEUE);
         let (dropped, closing) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
         let (folder, lost, close) = (dir.clone(), dropped.clone(), closing.clone());
         let writer = std::thread::spawn(move || {
-            let mut failed = None;
-            let mut saved = false;
             // Ends when every sender is gone: the recording's, and those of screenshots still on their way. At the
             // app's exit, once the queue is empty: the screenshots not yet taken then never come.
-            loop {
-                let frame = match received.recv_timeout(Duration::from_millis(50)) {
-                    Ok(frame) => frame,
-                    Err(mpsc::RecvTimeoutError::Timeout) if !close.load(Ordering::Relaxed) => continue,
-                    Err(_) => break,
-                };
-                if let Err(why) = frame(&folder) {
-                    failed.get_or_insert(why);
-                } else {
-                    saved = true;
+            let (received, failed, saved) = (Mutex::new(received), Mutex::new(None), AtomicBool::new(false));
+            let write = || {
+                loop {
+                    let next = received.lock().map(|queue| queue.recv_timeout(Duration::from_millis(50)));
+                    let frame: Frame = match next {
+                        Ok(Ok(frame)) => frame,
+                        Ok(Err(mpsc::RecvTimeoutError::Timeout)) if !close.load(Ordering::Relaxed) => continue,
+                        _ => break,
+                    };
+                    match (frame(&folder), failed.lock()) {
+                        (Err(why), Ok(mut failed)) => _ = failed.get_or_insert(why),
+                        _ => saved.store(true, Ordering::Relaxed),
+                    }
                 }
-            }
-            let mut messages = vec![match failed {
+            };
+            std::thread::scope(|scope| (0..WRITERS).for_each(|_| _ = scope.spawn(write)));
+            let mut messages = vec![match failed.into_inner().ok().flatten() {
                 Some(why) => ("ui-video-refused", why),
                 // No frame reached disk if recording ended before the
                 // first screenshot. The encoder cannot make a video.
-                None if !saved => ("ui-video-empty", String::new()),
-                None => encode(&folder),
+                None if !saved.into_inner() => ("ui-video-empty", String::new()),
+                None => encode(&folder, fps, &encoders(ffmpeg, blender())),
             }];
             match lost.load(Ordering::Relaxed) {
                 0 => {}
@@ -117,7 +124,7 @@ impl Recording {
             }
             messages
         });
-        Ok(Self { dir, started: Instant::now(), next: 0, size: None, frames, dropped, closing, writer })
+        Ok(Self { dir, fps, started: Instant::now(), next: 0, size: None, frames, dropped, closing, writer })
     }
 
     /// Seconds since the recording started.
@@ -125,11 +132,11 @@ impl Recording {
         self.started.elapsed().as_secs_f64()
     }
 
-    /// The frame numbers due by now, at `FPS` of real time. Empty where the window draws faster than that: the
+    /// The frame numbers due by now, at `fps` of real time. Empty where the window draws faster than that: the
     /// frame is skipped. More than one where it draws slower: the picture stands for each, so the video keeps real
     /// time.
     pub fn due(&mut self) -> Range<u64> {
-        let until = (self.seconds() * FPS) as u64 + 1;
+        let until = (self.seconds() * f64::from(self.fps)) as u64 + 1;
         let due = self.next..until.max(self.next);
         self.next = due.end;
         due
@@ -148,26 +155,26 @@ impl Recording {
         let size = *self.size.get_or_insert([view[2] & !1, view[3] & !1]);
         let (frames, dropped) = (self.frames.clone(), self.dropped.clone());
         move |captured| {
-            let Ok(window) = captured.image.clone().try_into_dynamic() else { return };
-            let window = window.to_rgba8();
-            let pixels = cut(&window, [window.width(), window.height()], view, size, fill);
-            let extent = Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
-            let picture = Image::new(
-                extent,
-                TextureDimension::D2,
-                pixels,
-                TextureFormat::Rgba8UnormSrgb,
-                RenderAssetUsages::default(),
-            );
-            let Ok(picture) = picture.try_into_dynamic() else { return };
-            let picture = picture.to_rgb8();
+            // All the work on it is the writers': the window's thread only hands it over.
+            let image = captured.image.clone();
             let numbers = numbers.clone();
             let count = numbers.end - numbers.start;
             let save = move |folder: &Path| {
+                let window = image.try_into_dynamic().map_err(|e| e.to_string())?.to_rgba8();
+                let pixels = cut(&window, [window.width(), window.height()], view, size, fill);
+                let extent = Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
+                let picture = Image::new(
+                    extent,
+                    TextureDimension::D2,
+                    pixels,
+                    TextureFormat::Rgba8UnormSrgb,
+                    RenderAssetUsages::default(),
+                );
+                let picture = picture.try_into_dynamic().map_err(|e| e.to_string())?.to_rgb8();
                 save_numbered(folder, numbers, |file| picture.save(file).map_err(|e| e.to_string()))
             };
             // Never waits: a full queue would hold up the window until the disk caught up. The numbers left out are
-            // held by the frame before when the script encodes (`frames_to_mp4.py`), so the video keeps real time.
+            // held by the frame before in the video (`listed`, `frames_to_mp4.py`), so it keeps real time.
             if frames.try_send(Box::new(save)).is_err() {
                 dropped.fetch_add(count, Ordering::Relaxed);
             }
@@ -254,8 +261,8 @@ fn cut(
 }
 
 /// Saves one picture as the frame `numbers.start` in `folder` and, when the range is longer, as its last number too:
-/// the numbers between are held by the frame before when the script encodes (`frames_to_mp4.py`), so the video keeps
-/// its length however long the window stalled.
+/// the numbers between are held by the frame before in the video (`listed`, `frames_to_mp4.py`), so it keeps its length
+/// however long the window stalled.
 fn save_numbered(
     folder: &Path,
     numbers: Range<u64>,
@@ -269,29 +276,92 @@ fn save_numbered(
     Ok(())
 }
 
-/// Runs Blender on the frames in `folder`, into `folder` with ".mp4"; says where the video is, or where the frames
-/// are where there is no Blender or it failed.
-fn encode(folder: &Path) -> Message {
-    let frames = ("ui-video-frames", folder.display().to_string());
-    let Some(blender) = blender() else { return frames };
-    let script = folder.with_file_name("frames_to_mp4.py");
+/// A program that makes a video of the frames.
+#[derive(Debug, Clone, PartialEq)]
+enum Encoder {
+    Ffmpeg(PathBuf),
+    Blender(PathBuf),
+}
+
+/// Those to try, in turn: ffmpeg, which takes seconds, before Blender, which takes minutes.
+fn encoders(ffmpeg: Option<PathBuf>, blender: Option<PathBuf>) -> Vec<Encoder> {
+    ffmpeg.map(Encoder::Ffmpeg).into_iter().chain(blender.map(Encoder::Blender)).collect()
+}
+
+/// Has the frames in `folder` made into `folder` with ".mp4" by the first of `encoders` that can; says where the video is,
+/// or where the frames are where there is none or all failed.
+fn encode(folder: &Path, fps: u32, encoders: &[Encoder]) -> Message {
     let video = folder.with_extension("mp4");
-    if std::fs::write(&script, SCRIPT).is_err() {
-        return frames;
+    // Somebody else's file is neither written over nor taken away.
+    if video.exists() {
+        return ("ui-video-failed", folder.display().to_string());
     }
-    let mut command = Command::new(blender);
-    command.args(["--background", "--factory-startup", "--python"]).arg(&script).arg("--").arg(folder).arg(&video);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    for encoder in encoders {
+        let command = match encoder {
+            Encoder::Ffmpeg(program) => by_ffmpeg(program, folder, fps),
+            Encoder::Blender(program) => by_blender(program, folder, fps),
+        };
+        let made = command.and_then(|mut command| {
+            command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).arg(&video).status()
+        });
+        if made.is_ok_and(|status| status.success()) && video.is_file() {
+            return ("ui-video-saved", video.display().to_string());
+        }
+        // Its own, in a place where there was none: half a video helps nobody.
+        let _ = std::fs::remove_file(&video);
+    }
+    (if encoders.is_empty() { "ui-video-frames" } else { "ui-video-failed" }, folder.display().to_string())
+}
+
+/// ffmpeg reads the frames by a list, by itself: closed meanwhile, the app leaves it to finish.
+fn by_ffmpeg(program: &Path, folder: &Path, fps: u32) -> std::io::Result<Command> {
+    use std::io::Read;
+    let numbers: Vec<u64> = std::fs::read_dir(folder)?
+        .flatten()
+        .filter_map(|file| file.file_name().to_str()?.strip_suffix(".png")?.parse().ok())
+        .collect();
+    let list = folder.join("frames.txt");
+    let shown = listed(numbers);
+    std::fs::write(&list, shown.iter().map(|n| format!("file '{n:06}.png'\n")).collect::<String>())?;
+    // A PNG file has its size from its 17th byte on, 4 bytes each way, the highest first.
+    let mut head = [0; 24];
+    let first = shown.first().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::File::open(folder.join(format!("{first:06}.png")))?.read_exact(&mut head)?;
+    let side = |at: usize| u32::from_be_bytes(std::array::from_fn(|i| head[at + i]));
+    let mut command = Command::new(program);
+    command.args(["-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i"]).arg(&list);
+    // A list has no clock: the n-th picture is due at n / fps.
+    let clock = format!("settb=1/{fps},setpts=N,");
+    crate::film::coded(&mut command, &clock, [side(16), side(20)], fps, crate::film::MP4);
+    // Counted, or the last would stay for as long as the list's own clock, 25 a second, has it.
+    command.args(["-r", &fps.to_string(), "-frames:v", &shown.len().to_string()]);
+    Ok(command)
+}
+
+/// The number of the frame shown at each moment from the first to the last: one that is missing (a stall, a full queue)
+/// holds the one before, so that the video keeps real time.
+fn listed(mut numbers: Vec<u64>) -> Vec<u64> {
+    numbers.sort_unstable();
+    let held = numbers.iter().zip(numbers.iter().skip(1)).flat_map(|(n, next)| (*n..*next).map(|_| *n));
+    held.chain(numbers.last().copied()).collect()
+}
+
+fn by_blender(program: &Path, folder: &Path, fps: u32) -> std::io::Result<Command> {
+    let script = folder.with_file_name("frames_to_mp4.py");
+    std::fs::write(&script, SCRIPT)?;
+    let mut command = Command::new(program);
+    command
+        .args(["--background", "--factory-startup", "--python"])
+        .arg(&script)
+        .args(["--", &fps.to_string()])
+        .arg(folder);
     #[cfg(windows)]
     {
         // No console window flashing up over the app.
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    match command.status() {
-        Ok(status) if status.success() && video.is_file() => ("ui-video-saved", video.display().to_string()),
-        _ => ("ui-video-failed", folder.display().to_string()),
-    }
+    Ok(command)
 }
 
 /// Blender: the environment variable BLENDER, else the newest of the standard installs on Windows.
@@ -425,6 +495,55 @@ mod tests {
         assert_eq!(find_blender(Some(named.clone().into()), &installs), Some(named));
         assert_eq!(find_blender(Some(installs.join("gone.exe").into()), &installs.join("none")), None);
         std::fs::remove_dir_all(&installs).unwrap();
+    }
+
+    /// ffmpeg first, Blender where there is only that, or where ffmpeg failed; with neither the frames stay, and are said to.
+    #[test]
+    fn the_video_is_made_by_what_there_is() {
+        let (f, b) = (PathBuf::from("ffmpeg"), PathBuf::from("blender"));
+        assert_eq!(
+            encoders(Some(f.clone()), Some(b.clone())),
+            [Encoder::Ffmpeg(f.clone()), Encoder::Blender(b.clone())]
+        );
+        assert_eq!(encoders(None, Some(b.clone())), [Encoder::Blender(b)]);
+        assert_eq!(encoders(None, None), []);
+        let folder = scratch("encoders");
+        assert_eq!(encode(&folder, 30, &[]).0, "ui-video-frames");
+        // Neither starts (no frames for the one, no such program for the other): said, and no half video.
+        let gone = folder.join("gone.exe");
+        assert_eq!(encode(&folder, 30, &[Encoder::Ffmpeg(f), Encoder::Blender(gone)]).0, "ui-video-failed");
+        assert!(!folder.with_extension("mp4").exists());
+        // A file of that name that is there already stays as it is.
+        std::fs::write(folder.with_extension("mp4"), "mine").unwrap();
+        assert_eq!(encode(&folder, 30, &[Encoder::Ffmpeg("ffmpeg".into())]).0, "ui-video-failed");
+        assert_eq!(std::fs::read(folder.with_extension("mp4")).unwrap(), b"mine");
+        std::fs::remove_file(folder.with_extension("mp4")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Frames 3, 4 and 7 are five moments: 3, 4, 4, 4, 7. At 60 a second that is a video of 5/60 = 0.083 s, which ffprobe
+    /// reads back where this computer has ffmpeg.
+    #[test]
+    fn missing_frames_are_held_and_the_video_keeps_time() {
+        assert_eq!(listed(vec![7, 3, 4]), [3, 4, 4, 4, 7]);
+        assert_eq!(listed(vec![5]), [5]);
+        assert!(listed(Vec::new()).is_empty());
+        let Some(ffmpeg) = crate::film::find_ffmpeg(None) else { return eprintln!("no ffmpeg here: not tested") };
+        let folder = scratch("held");
+        for n in [3u8, 4, 7] {
+            let picture = [n * 30, 90, 10, 255].repeat(64 * 48);
+            crate::film::save_png(&folder.join(format!("{n:06}.png")), [64, 48], picture).unwrap();
+        }
+        let (key, video) = encode(&folder, 60, &[Encoder::Ffmpeg(ffmpeg.clone())]);
+        assert_eq!(key, "ui-video-saved", "{video}");
+        let asked =
+            ["-v", "error", "-count_frames", "-show_entries", "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0"];
+        let probe = ffmpeg.with_file_name(format!("ffprobe{}", std::env::consts::EXE_SUFFIX));
+        if let Ok(said) = Command::new(probe).args(asked).arg(&video).output() {
+            assert_eq!(String::from_utf8_lossy(&said.stdout).trim(), "60/1,5");
+        }
+        std::fs::remove_file(video).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A stall of 3 frame numbers (7, 8, 9) writes the first and the last only: 2 files, not 3 (a 60 s stall is 2,

@@ -5,6 +5,7 @@
 
 use crate::marks::Annotation;
 use crate::*;
+use bevy::material::OpaqueRendererMethod;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline};
 use bevy::picking::mesh_picking::ray_cast::RayCastBackfaces;
 use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError};
@@ -141,8 +142,10 @@ pub struct Cuts(HashMap<AssetId<StandardMaterial>, [Handle<CutMaterial>; 2]>);
 /// `material` as it is drawn cut, and as its cut faces are. An opaque one becomes one with holes, of which there are none:
 /// only such a material's shader is asked where the lamps draw their shadows.
 fn halved(material: &StandardMaterial, cut: &Cut) -> [CutMaterial; 2] {
+    // Never ray traced (`live::why_not`), whatever the view is as these are made.
+    let material = StandardMaterial { opaque_render_method: OpaqueRendererMethod::Forward, ..material.clone() };
     let mut base = material.clone();
-    let face = StandardMaterial { normal_map_texture: None, base_color_texture: None, ..material.clone() };
+    let face = StandardMaterial { normal_map_texture: None, base_color_texture: None, ..material };
     if base.alpha_mode == AlphaMode::Opaque {
         base.alpha_mode = AlphaMode::Mask(0.0);
     }

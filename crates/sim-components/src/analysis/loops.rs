@@ -1,6 +1,7 @@
 //! The velocity loops: their response, their margins, and the hammering in the play of a gear.
 
 use super::*;
+use crate::all_modes;
 use crate::loop_search::{Loop, Trace};
 use crate::sim::Sim;
 use sim_core::{Config, ConfigError, MachineEntry};
@@ -107,6 +108,7 @@ pub(crate) fn loop_point(
             }
         }
     }
+    sim.check()?;
     // Phasors (sine part, cosine part) of u and e; L = -U / E.
     let (u, e) =
         ([2.0 * u_ab[0] / samples, 2.0 * u_ab[1] / samples], [2.0 * e_ab[0] / samples, 2.0 * e_ab[1] / samples]);
@@ -379,9 +381,10 @@ pub fn velocity_loop_responses(
     for cfg in configs {
         // A run without the payload (`margin_payloads`) has the modes of the machine without it.
         let modes = if cfg.bool("effects.payload").ok() == first.bool("effects.payload").ok() {
-            machine.modes(&cfg.f64s("start.pose")?)
+            all_modes(cfg, machine.as_ref(), &cfg.f64s("start.pose")?)?
         } else {
-            (entry.build)(&crate::catalog::resolve(entry, cfg)?)?.modes(&cfg.f64s("start.pose")?)
+            let cfg = &crate::catalog::resolve(entry, cfg)?;
+            all_modes(cfg, (entry.build)(cfg)?.as_ref(), &cfg.f64s("start.pose")?)?
         };
         own.push(frequencies.iter().copied().chain(modes.iter().map(|m| m.hz).filter(|f| range.contains(f))).collect());
     }
@@ -615,7 +618,7 @@ fn margins_of(
     let machine = (entry.build)(first)?;
     let nominal = configs
         .iter()
-        .map(|c| Ok(machine.modes(&c.f64s("start.pose")?).iter().map(|m| m.hz).collect()))
+        .map(|c| Ok(all_modes(c, machine.as_ref(), &c.f64s("start.pose")?)?.iter().map(|m| m.hz).collect()))
         .collect::<Result<Vec<Vec<f64>>, ConfigError>>()?;
     let range = frequencies[0]..=frequencies[frequencies.len() - 1];
     let configs = configs.iter().map(lossless).collect::<Result<Vec<_>, _>>()?;
@@ -633,7 +636,7 @@ fn margins_of(
     let starts = on_all_cores(configs.len(), |c| -> Result<Start, ConfigError> {
         let cfg = &configs[c];
         let (mut sim, _) = settled(entry, cfg, 0)?;
-        let own = sim.machine.modes(&cfg.f64s("start.pose")?);
+        let own = all_modes(cfg, sim.machine.as_ref(), &cfg.f64s("start.pose")?)?;
         let modes = own.iter().map(|m| m.hz).chain(nominal[c].iter().copied()).filter(|f| range.contains(f));
         let mut band: Vec<f64> = frequencies.iter().copied().chain(modes).collect();
         band.sort_by(f64::total_cmp);
@@ -645,6 +648,7 @@ fn margins_of(
             check_cancelled();
             sim.restore(&settled)?;
             traces.push(Trace::record(&mut sim, motor, amplitude));
+            sim.check()?;
             if play {
                 sim.restore(&settled)?;
                 hammering.push(hammering_from(&mut sim, entry, cfg, motor)?);
@@ -659,6 +663,7 @@ fn margins_of(
             for (motor, &amplitude) in amplitudes.iter().enumerate() {
                 sim.restore(&settled)?;
                 held.push(Trace::record(&mut sim, motor, amplitude));
+                sim.check()?;
             }
         }
         Ok(Start { settled, band, traces, held, hammering, amplitudes })
@@ -759,7 +764,9 @@ fn swings_down_to(entry: &MachineEntry, cfg: &Config, motor: usize, top: f64) ->
     let id = sim.machine.motors().get(motor).ok_or_else(|| ConfigError::Invalid("motor".into()))?.id;
     let least = loop_amplitude(entry, cfg, id)?;
     sim.control.scale_velocity_gain(motor, 10f64.powf(top / 20.0));
-    if !(after_a_sweep(&mut sim, motor, 10.0 * least)[2].0 > least) {
+    let late = after_a_sweep(&mut sim, motor, 10.0 * least)[2].0;
+    sim.check()?;
+    if !(late > least) {
         return Ok(f64::NAN);
     }
     let mut db = top;
@@ -767,6 +774,7 @@ fn swings_down_to(entry: &MachineEntry, cfg: &Config, motor: usize, top: f64) ->
         check_cancelled();
         let mut asked = Vec::new();
         sim.run(FALL_WINDOW_S, |s| asked.push(s.control.drives[motor].torque_demand));
+        sim.check()?;
         let mean = asked.iter().sum::<f64>() / asked.len() as f64;
         if (asked.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / asked.len() as f64).sqrt() <= least {
             break;
@@ -878,6 +886,7 @@ fn hammering_from(
         let id = sim.machine.motors().get(motor).ok_or_else(|| ConfigError::Invalid("motor".into()))?.id;
         let rated = 10.0 * loop_amplitude(entry, cfg, id)?;
         let windows @ [_, early, late] = after_a_sweep(sim, motor, rated);
+        sim.check()?;
         let fast = windows.iter().map(|w| w.1).sum::<usize>() as f64 >= 2.0 * 10.0 * 3.0 * HAMMER_WINDOW_S;
         Ok((fast && early.0 > 0.1 * rated && late.0 > 0.1 * rated && late.0 > 0.5 * early.0).then_some(late))
     };

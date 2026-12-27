@@ -399,6 +399,7 @@ pub fn replay(entry: &MachineEntry, cfg: &Config, trace: &Trace) -> Result<Trace
         while sim.step < ((time - trace.time[0] + offset) / sim.dt).round() as u64 {
             sim.step();
         }
+        sim.check().map_err(|e| TraceError { key: e.key(), detail: e.detail().into() })?;
         out.record(&sim);
     }
     out.time.clone_from(&trace.time);

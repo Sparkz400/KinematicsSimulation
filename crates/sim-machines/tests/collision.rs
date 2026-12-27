@@ -2,6 +2,8 @@
 //! a box with effects.crash (blocked by the box's push, tripped by the drive's monitoring, stopped by its fault
 //! reaction), the check "collision" on a cycle, and the refused time-optimal path.
 
+mod hand;
+
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_components::collision::check_cycle;
 use sim_components::fault::Monitor;
@@ -11,7 +13,7 @@ use sim_core::Config;
 use sim_machines::{MACHINES, find, load_file};
 
 fn with(entry: &sim_core::MachineEntry, settings: &[&str]) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for s in settings {
         cfg.set_text(s).unwrap();
     }

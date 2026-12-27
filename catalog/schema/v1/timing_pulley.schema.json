@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:timing_pulley",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "timing_pulley",
+  "description": "A pulley for a timing belt.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "profile": {
+      "type": "string",
+      "description": "Tooth profile with its pitch, e.g. \"5M\" of the series HTD."
+    },
+    "tooth_pitch_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "teeth": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "belt_width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Belt width the pulley is made for."
+    },
+    "form": {
+      "type": "string",
+      "description": "The maker's code of the shape, see the notes."
+    },
+    "material": {
+      "type": "string"
+    },
+    "pitch_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Pitch diameter: teeth x pitch / pi."
+    },
+    "outside_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Diameter over the teeth."
+    },
+    "flange_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "rim_inner_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Inner diameter of the rim of a pulley that is not solid."
+    },
+    "face_width_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Width of the toothed part with its flanges."
+    },
+    "length_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Whole length with the hub."
+    },
+    "hub_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m"
+    },
+    "pilot_bore_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Bore as delivered."
+    },
+    "bore_max_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Largest finished bore."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg",
+      "description": "With the pilot bore."
+    }
+  }
+}

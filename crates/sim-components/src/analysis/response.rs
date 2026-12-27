@@ -283,6 +283,7 @@ pub(crate) fn settled(entry: &MachineEntry, cfg: &Config, axis: usize) -> Result
         return Err(ConfigError::Invalid("axis".into()));
     }
     sim.run(SETTLE_S, |_| {});
+    sim.check()?;
     let position = tool_position(&sim, axis);
     Ok((sim, position))
 }
@@ -312,6 +313,7 @@ pub fn step_response(
             trace.push((s.time() - t0, tool_position(s, axis) - start));
         }
     });
+    sim.check()?;
     let relative = |fraction: f64| trace.iter().find(|(_, y)| y / size >= fraction).map_or(f64::NAN, |(t, _)| *t);
     let overshoot = trace.iter().map(|(_, y)| y / size - 1.0).fold(0.0, f64::max);
     let settling_time = trace.iter().rev().find(|(_, y)| (y / size - 1.0).abs() > 0.02).map_or(0.0, |(t, _)| *t);
@@ -346,6 +348,7 @@ pub fn closed_loop_response(
                 quadrature += y * (omega * t).cos();
             }
         }
+        sim.check()?;
         let (a, b) = (2.0 * in_phase / measure_steps as f64, 2.0 * quadrature / measure_steps as f64);
         Ok(SweepPoint { frequency, gain: a.hypot(b) / amplitude, phase_deg: b.atan2(a).to_degrees() })
     })

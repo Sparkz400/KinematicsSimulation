@@ -1,0 +1,8 @@
+0,0
+5,1
+10,0
+CamIn.Master=x
+GearIn.Master=x
+MoveAbsolute.Position=9
+MoveAbsolute.Velocity=0.5
+GearIn.RatioNumerator=1

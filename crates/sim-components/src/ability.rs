@@ -11,6 +11,8 @@ use std::f64::consts::TAU;
 
 type V3 = [f64; 3];
 
+/// The step of a central difference over a tool coordinate, m or rad.
+const H: f64 = 1e-6;
 /// Along two directions this close (the cosine of a step in the numbers) a motor tells the same.
 const FLAT: f64 = 1e-9;
 
@@ -18,9 +20,9 @@ const FLAT: f64 = 1e-9;
 pub enum Quantity {
     /// m/s, at each motor's highest speed.
     Velocity,
-    /// m/s^2 from rest, at each motor's peak torque, its load held.
+    /// m/s^2 from rest, at each motor's highest torque (`Limit`), its load held.
     Acceleration,
-    /// N on the tool, at each motor's peak torque, its load held.
+    /// N on the tool, at each motor's highest torque (`Limit`), its load held.
     Force,
     /// N/m, of the drive trains.
     Stiffness,
@@ -49,11 +51,40 @@ impl Quantity {
     }
 }
 
-/// What a motor gives: its highest speed (rad/s) and its peak torque (N m); m/s and N of a linear motor.
+/// What a motor gives: its highest speed (rad/s) and its highest torque at rest (N m); m/s and N of a linear motor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limit {
     pub speed: f64,
     pub torque: f64,
+    /// What its gearbox and a screw, rack or worm behind it pass on while the motor drives: at its limit it pushes, or
+    /// speeds up, the way its torque points.
+    pub efficiency: f64,
+    /// What turns before the teeth and so takes its torque without their loss: the rotor and the gearbox's input, kg m^2.
+    pub rotor: f64,
+    /// What its shaft attachments (`[[coupling]]`) add to its inertia, kg m^2 (kg).
+    pub attached: f64,
+}
+
+impl Limit {
+    /// The motor's torque for `torque` of a rigid train without loss, `turn` the motor's own acceleration in it.
+    pub(crate) fn asks(&self, torque: f64, turn: f64) -> f64 {
+        // At the edge of the reach the turn is not to be had: the loss is then taken on all of it.
+        let turn = if turn.is_finite() { turn } else { 0.0 };
+        let own = self.rotor * turn;
+        // An attachment sits on the motor's shaft: it is not in `torque`, and no teeth take a loss of it.
+        own + self.attached * turn + (torque - own) / self.efficiency
+    }
+}
+
+/// How far each motor turns per unit of tool coordinate `j` at `pose`.
+pub(crate) fn turns(machine: &dyn Machine, pose: &[f64], j: usize) -> Vec<f64> {
+    let at = |h: f64| {
+        let (mut pose, mut out) = (pose.to_vec(), vec![0.0; machine.motors().len()]);
+        pose[j] += h;
+        machine.inverse(&pose, &mut out);
+        out
+    };
+    at(H).into_iter().zip(at(-H)).map(|(up, down)| (up - down) * 0.5 / H).collect()
 }
 
 /// The body of one quantity, in the 3D view's directions and its unit, from the tool's point.
@@ -275,7 +306,6 @@ pub fn body(machine: &dyn Machine, pose: &[f64], limits: &[Limit], quantity: Qua
         return None;
     }
     // How the tool's point moves with each coordinate; those that do not move it are held.
-    const H: f64 = 1e-6;
     let mut moved = Vec::new();
     for j in 0..axes {
         let at = |h: f64| {
@@ -303,22 +333,19 @@ pub fn body(machine: &dyn Machine, pose: &[f64], limits: &[Limit], quantity: Qua
     }
     let mut hold = vec![0.0; motors];
     machine.feedforward_torque(pose, &vec![0.0; axes], &mut hold);
+    // What each motor gives to hold its load, and as `most` all it has.
+    let held = |k: usize| limits[k].asks(hold[k], 0.0);
+    let most = |k: usize| (-limits[k].torque - held(k), limits[k].torque - held(k));
+    let bounded = |rows: Vec<Vec<f64>>| -> Vec<(Vec<f64>, f64, f64)> {
+        rows.into_iter().enumerate().map(|(k, row)| (row, most(k).0, most(k).1)).collect()
+    };
     let mut region = Region { rows: Vec::new(), map };
     match quantity {
         Quantity::Velocity => {
             // Each motor's turn per unit of each coordinate.
-            let mut turns = vec![vec![0.0; p]; motors];
-            for (c, (j, _)) in moved.iter().enumerate() {
-                let at = |h: f64| {
-                    let (mut pose, mut out) = (pose.to_vec(), angle.clone());
-                    pose[*j] += h;
-                    machine.inverse(&pose, &mut out);
-                    out
-                };
-                let (up, down) = (at(H), at(-H));
-                (0..motors).for_each(|k| turns[k][c] = (up[k] - down[k]) * 0.5 / H);
-            }
-            region.rows = turns.into_iter().zip(limits).map(|(row, l)| (row, -l.speed, l.speed)).collect();
+            let turns: Vec<Vec<f64>> = moved.iter().map(|(j, _)| turns(machine, pose, *j)).collect();
+            let row = |k: usize| turns.iter().map(|turns| turns[k]).collect();
+            region.rows = limits.iter().enumerate().map(|(k, l)| (row(k), -l.speed, l.speed)).collect();
         }
         Quantity::Acceleration => {
             let mut rows = vec![vec![0.0; p]; motors];
@@ -327,10 +354,10 @@ pub fn body(machine: &dyn Machine, pose: &[f64], limits: &[Limit], quantity: Qua
                 let mut acc = vec![0.0; axes];
                 acc[*j] = 1.0;
                 machine.feedforward_torque(pose, &acc, &mut torque);
-                (0..motors).for_each(|k| rows[k][c] = torque[k] - hold[k]);
+                let turns = turns(machine, pose, *j);
+                (0..motors).for_each(|k| rows[k][c] = limits[k].asks(torque[k] - hold[k], turns[k]));
             }
-            let of = rows.into_iter().zip(limits).zip(&hold);
-            region.rows = of.map(|((row, l), g)| (row, -l.torque - g, l.torque - g)).collect();
+            region.rows = bounded(rows);
         }
         Quantity::Force => {
             // The directions the tool can go in: across them the guides hold it, not the motors.
@@ -340,10 +367,10 @@ pub fn body(machine: &dyn Machine, pose: &[f64], limits: &[Limit], quantity: Qua
             let j = jacobian(machine, &angle);
             // The torque that holds a force of 1 N along each: its work over each coordinate, over each motor's turn.
             let row = |k: usize| -> Vec<f64> {
-                units.iter().map(|u| moved.iter().map(|(a, c)| dot(*u, *c) * j[*a][k]).sum()).collect()
+                let torque = |u: &V3| moved.iter().map(|(a, c)| dot(*u, *c) * j[*a][k]).sum();
+                units.iter().map(|u| limits[k].asks(torque(u), 0.0)).collect()
             };
-            region.rows =
-                (0..motors).map(|k| (row(k), -limits[k].torque - hold[k], limits[k].torque - hold[k])).collect();
+            region.rows = bounded((0..motors).map(row).collect());
             region.map = units;
         }
         Quantity::Stiffness => return stiffness(machine, pose, &angle, &moved),
@@ -446,14 +473,22 @@ pub fn compared(along: V3) -> Option<(usize, usize, f64)> {
     (times > 1.05).then_some((best, worst, times))
 }
 
-/// Each motor's limit as its drive has it (`DriveParams`).
+/// Each motor's limit as its drive has it (`DriveParams`): the least of the motor's peak torque and of what its drive's
+/// highest current (effects.drive_current_limit) and voltage give at rest, as the check motor-peak has it; the highest
+/// speed it may turn at, its no-load speed where the voltage leaves it no torque there; and what its gearing passes on.
 pub fn limits(sim: &crate::Sim) -> Vec<Limit> {
     let motors = 0..sim.machine.motors().len();
+    let attached = &sim.control.plan_limits().attached;
     motors
         .map(|k| {
             let drive = sim.control.drive_params_of(k);
             let speed = if drive.max_speed > 0.0 { drive.max_speed } else { drive.no_load_speed };
-            Limit { speed, torque: drive.peak_torque }
+            let speed = if drive.torque_curve(speed).1 > 0.0 { speed } else { speed.min(drive.no_load_speed) };
+            let torque = drive.peak_torque.min(drive.torque_range(0.0).1);
+            let gear = sim.control.plan_limits().gearbox.get(k).copied().flatten();
+            let [_, rotor, _, efficiency] = gear.unwrap_or([1.0, 0.0, 0.0, 1.0]);
+            let efficiency = efficiency * sim.machine.behind_gearbox_efficiency(k);
+            Limit { speed, torque, rotor, efficiency, attached: attached.get(k).copied().unwrap_or(0.0) }
         })
         .collect()
 }

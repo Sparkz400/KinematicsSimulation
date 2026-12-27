@@ -1,5 +1,7 @@
 //! The search from a task to a machine (`sim_components::synthesis`), against optima known by hand or by trying all.
 
+mod hand;
+
 use sim_components::catalog;
 use sim_components::design::{retuned_for, sized};
 use sim_components::synthesis::{Design, Effort, Parts, design};
@@ -24,7 +26,7 @@ fn found(task: &Task, entry: &'static MachineEntry, cfg: &Config, motors: &[&str
 #[test]
 fn the_most_economical_pulley_of_a_belt_axis_is_the_root_of_inertia_over_mass() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     let keep =
         ["effects.torque_limit", "effects.payload", "effects.torque_feedforward", "effects.velocity_feedforward"];
     for (path, value) in cfg.clone().leaves() {
@@ -33,8 +35,13 @@ fn the_most_economical_pulley_of_a_belt_axis_is_the_root_of_inertia_over_mass() 
         }
     }
     let mass = 0.05;
-    for set in ["gearbox.ratio = 1.0", "pulley.inertia_kgm2 = 1e-9", "mass.carriage_kg = 0.05", "mass.payload_kg = 0.0"]
-    {
+    for set in [
+        "gearbox.ratio = 1.0",
+        "gearbox.inertia_at_input_kgm2 = 0.0",
+        "pulley.inertia_kgm2 = 1e-9",
+        "mass.carriage_kg = 0.05",
+        "mass.payload_kg = 0.0",
+    ] {
         cfg.set_text(set).unwrap();
     }
     // The copper loss alone: the drives' own (25 W and 10 W/A) would flatten the optimum below what the search resolves.

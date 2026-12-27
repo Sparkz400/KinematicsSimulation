@@ -4,7 +4,7 @@ use crate::tests::{lagrange_bias, near};
 use sim_components::{Command, Sim};
 
 fn crane() -> Crane {
-    assemble(&STACKER_CRANE.config()).unwrap().0
+    assemble(&crate::hand_config(&STACKER_CRANE)).unwrap().0
 }
 
 /// The mast by hand, the lift carriage with its tote (110 + 12 + 10 + 50 = 182 kg) at z = 4 m, 4.7 m up the mast of 9 m:

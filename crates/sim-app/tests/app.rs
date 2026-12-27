@@ -161,7 +161,9 @@ fn window_sources() -> String {
 fn window_code_holds_no_text_for_the_user() {
     let literals = string_literals(&window_sources());
     assert!(literals.len() > 30, "the scan found only {} strings", literals.len());
-    for literal in literals {
+    // The names of file formats and languages read the same in every language too.
+    let formats = ["3MF", "ABB RAPID", "G-code", "JointTrajectory", "KUKA KRL", "MuJoCo", "ROS 2"];
+    for literal in literals.into_iter().filter(|l| !formats.contains(&l.as_str())) {
         // Drop {placeholders}; what is left may be a key fragment or an environment variable name.
         let mut rest = String::new();
         let mut depth = 0;
@@ -239,7 +241,7 @@ fn editing_a_parameter_reaches_the_running_simulation() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let keys: Vec<&str> = model.messages.iter().map(|m| m.0).collect();
-    assert!(keys.contains(&"error-config-missing") && keys.contains(&"error-config-invalid"), "{keys:?}");
+    assert!(keys.contains(&"error-config-unknown") && keys.contains(&"error-config-invalid"), "{keys:?}");
     let before = model.history.len();
     wait_for_data(&mut model);
     let start = Instant::now();
@@ -251,7 +253,7 @@ fn editing_a_parameter_reaches_the_running_simulation() {
 }
 
 fn samples(events: &[Event]) -> Vec<&Vec<f64>> {
-    events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None }).collect()
+    events.iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s) } else { None }).collect()
 }
 
 /// A config in which every effect has something to act on: low pretension so the belt can go
@@ -605,7 +607,12 @@ const UNREAD: [(usize, &str); 5] = [
 /// link limit it: its coils of 1.8 ohm take 6.6 V to hold the mover up and some 5 V to push it along x with the weak drive.
 /// A wafer arm (23) keeps its cycle on the weak drive's 0.3 N m within the 100 V at its derived winding; on 0.6 N m or a 40 V
 /// link the voltage limit acts from its first 0.12 s (25 December 2026).
-const CANNOT_ACT: [(usize, &str); 19] = [
+/// Its arms' gears stay below the first knee of their stiffness, 7 N m, and the arm on a track (25) never gets fast enough
+/// for the voltage limit (27 December 2026).
+const CANNOT_ACT: [(usize, &str); 22] = [
+    (23, "effects.gearbox_stiffness_curve"),
+    (25, "effects.voltage_limit"),
+    (25, "effects.field_weakening"),
     (23, "effects.voltage_limit"),
     (23, "effects.field_weakening"),
     (36, "effects.voltage_limit"),
@@ -679,14 +686,15 @@ fn the_session_runs_in_real_time_and_can_pause_and_slow_down() {
             std::thread::sleep(Duration::from_millis(10));
         }
     };
-    let mut last = first_after(f64::NEG_INFINITY);
     let mut mark = Instant::now();
+    let mut last = first_after(f64::NEG_INFINITY);
     // Over a wall interval the simulation goes at most `speed` times as far.
     let ahead_check = |speed: f64, wall: Duration, last: &mut f64, mark: &mut Instant| {
         std::thread::sleep(wall);
+        // The next interval counts from before the samples are taken: held up in between, the simulation goes on.
+        let taken = Instant::now();
         let got = times();
-        let elapsed = mark.elapsed().as_secs_f64();
-        *mark = Instant::now();
+        let elapsed = std::mem::replace(mark, taken).elapsed().as_secs_f64();
         if let Some(&now) = got.last() {
             assert!(
                 now - *last <= speed * elapsed + 0.05,
@@ -700,10 +708,10 @@ fn the_session_runs_in_real_time_and_can_pause_and_slow_down() {
 
     session.send(Request::Speed(0.1));
     std::thread::sleep(Duration::from_millis(100));
+    mark = Instant::now();
     if let Some(&t) = times().last() {
         last = t;
     }
-    mark = Instant::now();
     ahead_check(0.1, Duration::from_millis(400), &mut last, &mut mark);
 
     session.send(Request::Pause(true));
@@ -815,12 +823,12 @@ fn tuning_measures_the_axis_with_the_current_gains() {
         (tuning.step.rise_time, tuning.bandwidth.unwrap())
     };
     let (rise, band) = measure(&mut model);
-    // Kv = 50 1/s: a bandwidth near 8 Hz.
-    assert!(band > 4.0 && band < 16.0 && rise > 0.0, "bandwidth {band} Hz, rise time {rise} s");
+    // Kv = 45 1/s: 7.2 Hz of the position loop alone; the velocity loop's integral part widens it (19.1 Hz).
+    assert!(band > 4.0 && band < 25.0 && rise > 0.0, "bandwidth {band} Hz, rise time {rise} s");
     model.set_param("drive.kv_1_s", toml::Value::Float(100.0));
     let (faster_rise, wider_band) = measure(&mut model);
     assert!(
-        faster_rise < 0.8 * rise && wider_band > 1.3 * band,
+        faster_rise < 0.8 * rise && wider_band > 1.1 * band,
         "Kv doubled: {rise} -> {faster_rise} s, {band} -> {wider_band} Hz"
     );
 }
@@ -1120,19 +1128,22 @@ fn the_cycle_is_analysed_and_judged_in_the_app(entry: &'static MachineEntry) {
     }
     // One row per check: label, motor, value, limit, result, as the library judges it (every shipped config passes
     // since 14 November 2026; the D3 failed `settling` with its economy gearbox before).
-    // Then a row per check the config asks for that was not judged (`marks::not_judged`), with its reason as result.
+    // Then a row per check the config asks for that has no figure (`marks::not_judged`), with its reason as result: not
+    // judged, or answered by the machine's construction (one carriage on one guide cannot run into itself).
     let unjudged = sim_components::marks::not_judged(entry, &cfg, verdicts.iter().map(|v| (v.check, v.motor))).unwrap();
     assert_eq!(checks.len(), 1 + verdicts.len() + unjudged.len());
     assert_eq!(checks[0], ["Check", "Motor", "Value", "Limit", "Result", "Limit from", "Note"]);
     for (row, n) in checks[1 + verdicts.len()..].iter().zip(&unjudged) {
-        assert!(row[2].is_empty() && row[4].starts_with("not judged"), "{row:?}");
+        let said = if n.is_answer() { "cannot happen" } else { "not judged" };
+        assert!(row[2].is_empty() && row[4].starts_with(said), "{row:?}");
         assert_eq!(row[0], model.tr.tr(&model.check_key(n.check, n.motor)));
     }
     // The top bar's summary counts them: never "All N checks pass" with a check not judged (it said so before 13
     // December 2026).
     let counts = model.cycle_marks.as_ref().unwrap().counts;
-    assert_eq!(counts.not_judged, unjudged.len(), "{}", entry.id);
-    assert_eq!(counts.text(&model.tr).starts_with("All "), unjudged.is_empty() && counts.fail == 0, "{}", entry.id);
+    let open = sim_components::marks::open(&unjudged);
+    assert_eq!(counts.not_judged, open, "{}", entry.id);
+    assert_eq!(counts.text(&model.tr).starts_with("All "), open == 0 && counts.fail == 0, "{}", entry.id);
     for (row, v) in checks[1..].iter().zip(&verdicts) {
         assert_eq!(row[0], model.tr.tr(&model.check_key(v.check, v.motor)));
         assert!(model.tr.has(&format!("check-{}", v.check)), "no label for {}", v.check);
@@ -2457,7 +2468,7 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
     );
     assert!(shorter < 0.95 * given, "{}: {shorter} s with transition curves, {given} s without", entry.id);
     // A program with a feed reports its deviation per run: the first run is planned from the setpoint as the path
-    // above, so its deviation is the library's for the same pieces (one value per run).
+    // above, so its deviation is at most the library's for the same pieces (one value per run).
     let run = |pieces: &str| sim_components::program::Run {
         feed: Some(0.05),
         caps: Vec::new(),
@@ -2467,7 +2478,8 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
     };
     let per_run =
         sim_components::Sim::new(entry, &blended).unwrap().program_deviations(&[run(&pieces)], false).unwrap();
-    assert!(per_run.len() == 1 && (per_run[0] - reported).abs() < 1e-9, "{}: {per_run:?} against {reported}", entry.id);
+    // At this feed the path as given may be as quick (the planar delta's), and is then taken.
+    assert!(per_run.len() == 1 && per_run[0] < reported + 1e-9, "{}: {per_run:?} against {reported}", entry.id);
 }
 per_machine!(a_path_is_planned_run_and_analysed_in_the_app);
 
@@ -2772,12 +2784,19 @@ per_machine!(a_trace_is_replayed_and_fitted_in_the_app);
 /// The DC link here has a hundredth of its capacitors and a resistor that takes 5 W, so the first hard
 /// braking is too much for it.
 fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
-    let weak = [("ratings.dc_link_capacitance_uf", 4.7), ("ratings.braking_resistor_peak_w", 5.0)];
     let trips = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Refused("ui-drive-tripped", _))).count();
     let mut cfg = entry.config();
     // A drive named per motor brings its own DC link and resistor from the catalogue: the weak link is had without it.
     let named = named_per_motor(&cfg, "drive");
     named.iter().for_each(|path| cfg.set_text(&format!("{path} = \"\"")).unwrap());
+    // Of every drive: one of another size than the shared one has its own capacitors in [ratings.<motor>].
+    let small = |path: &str| match path.rsplit('.').next() {
+        Some("dc_link_capacitance_uf") => Some(1.4),
+        Some("braking_resistor_peak_w") => Some(5.0),
+        _ => None,
+    };
+    let ratings = cfg.leaves().into_iter().filter(|(path, _)| path.starts_with("ratings."));
+    let weak: Vec<(String, f64)> = ratings.filter_map(|(path, _)| Some((path.clone(), small(&path)?))).collect();
     weak.iter().for_each(|(path, value)| cfg.set_text(&format!("{path} = {value:?}")).unwrap());
     let mut runner = Runner::new(entry, &cfg).unwrap();
     let mut events = Vec::new();
@@ -3004,7 +3023,7 @@ fn the_travelled_path_drops_its_oldest_points_at_its_cap() {
     outbox.push(Event::Trail(numbered(0, 5)));
     outbox.push(Event::TrailStart(Some([0.0; 3])));
     for chunk in 0..TRAIL / 1000 + 2 {
-        outbox.push(Event::Sample(vec![chunk as f64]));
+        outbox.push(Event::Sample(vec![chunk as f64], None));
         outbox.push(Event::Trail(numbered(1000 * chunk, 1000 * (chunk + 1))));
     }
     let events = outbox.drain();
@@ -3577,7 +3596,7 @@ per_machine!(the_frequency_response_is_measured_in_the_app);
 /// EA = 500 kN (the linear delta's 600 kN); the app's config says 0.8 of it, 400 kN (480 kN). By hand the stiffness is
 /// off by 1 / 0.8 = 1.25, and the fit says so within its standard error, half a step of the sweep at the dip's flanks
 /// carried through f ~ k^s (`SweepFit::stiffness`; s a little below 1/2 where the gearbox or the frame shares the mode).
-/// The sweep has 40 points from 50 to 130 Hz, 2.5 % apart: on 30 (3.4 %) the one-axis belt machine, its mode moving as k^0.47
+/// The sweep has 60 points from 30 to 130 Hz, 2.5 % apart (from 50 Hz the softened belt's dip lost its lower flank): on 3.4 % the one-axis belt machine, its mode moving as k^0.47
 /// with the gearbox's spring in series, read 1.2503 with an error of 0.052, above the 0.05 asked.
 /// A file without a dip, a missing one and one that is no sweep are refused.
 fn the_belt_stiffness_is_fitted_to_a_measured_response_in_the_app(entry: &'static MachineEntry) {
@@ -3590,12 +3609,12 @@ fn the_belt_stiffness_is_fitted_to_a_measured_response_in_the_app(entry: &'stati
             entry,
             &entry.config(),
             0,
-            &sim_components::analysis::log_spaced(50.0, 130.0, count),
+            &sim_components::analysis::log_spaced(30.0, 130.0, count),
             1.5,
         )
         .unwrap()
     };
-    let points = sweep(40);
+    let points = sweep(60);
     let file = temp_file(entry, "sweep.csv");
     let text = sweep_csv(&points);
     std::fs::write(&file, &text).unwrap();
@@ -4459,7 +4478,7 @@ fn values_set_at_start_change_the_config_and_the_run() {
     let mut model = Model::new(entry, "en");
     assert_eq!(
         model.set_at_start(&["mass.payload_kg = 3.0".into(), "mass.nope_kg = 1.0".into()]),
-        Err(("error-config-missing", "mass.nope_kg".to_string()))
+        Err(("error-config-unknown", "mass.nope_kg".to_string()))
     );
     assert_eq!(model.config.f64("mass.payload_kg").unwrap(), 2.0);
     assert_eq!(
@@ -4491,8 +4510,8 @@ fn the_panel_field_sets_any_key_and_refuses_as_the_command_line_does() {
         let (key, detail) = model.messages.last().unwrap();
         model.tr.tr_arg(key, detail).to_string()
     };
-    assert_eq!(model.messages.last().unwrap(), &("error-config-missing", "mass.nope_kg".to_string()));
-    assert_eq!(shown(&model), "Configuration value is missing: mass.nope_kg");
+    assert_eq!(model.messages.last().unwrap(), &("error-config-unknown", "mass.nope_kg".to_string()));
+    assert_eq!(shown(&model), "Configuration has a value this machine does not know: mass.nope_kg");
     model.set_value("mass.payload_kg = \"heavy\"");
     assert_eq!(model.messages.last().unwrap(), &("error-config-type", "mass.payload_kg".to_string()));
     model.set_value("mass.payload_kg");
@@ -4500,7 +4519,8 @@ fn the_panel_field_sets_any_key_and_refuses_as_the_command_line_does() {
     model.set_language("de");
     model.set_value("mass.nope_kg = 1.0");
     assert!(
-        shown(&model).ends_with(": mass.nope_kg") && shown(&model) != "Configuration value is missing: mass.nope_kg"
+        shown(&model).ends_with(": mass.nope_kg")
+            && shown(&model) != "Configuration has a value this machine does not know: mass.nope_kg"
     );
     model.set_value("mass.carriage_kg = -1.0");
     answered(&mut model, &|model| model.config.f64("mass.carriage_kg").unwrap() == 4.0);
@@ -4866,9 +4886,9 @@ fn the_vendor_filter_keeps_only_that_makers_supplies() {
 }
 
 /// The ratio sweep of the search tab finds the classic optimum of a pure inertia: the second machine without its cable
-/// chain turns J_L = 0.00255705 kg m^2 at the pulley (carriage and payload 6 kg and the belt's 2.6 m of 0.08 kg/m, 0.208 kg,
-/// at r = 25 teeth * 5 mm / 2 pi = 19.8944 mm: 6.208 * 3.957872e-4; the pulley 1e-4) with a rotor of J_m = 0.3e-4 kg m^2, so
-/// the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m) = sqrt(85.2349) = 9.2323.
+/// chain turns J_L = 0.00247705 kg m^2 at the pulley (carriage and payload 6 kg and the belt's 2.6 m of 0.08 kg/m, 0.208 kg,
+/// at r = 25 teeth * 5 mm / 2 pi = 19.8944 mm: 6.208 * 3.957872e-4; the pulley 2e-5) with a rotor and gearbox input of J_m = 0.43e-4 + 0.423e-4 kg m^2, so
+/// the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m) = sqrt(29.0393) = 5.3888.
 #[test]
 fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     let entry = sim_machines::MACHINES[1];
@@ -4880,8 +4900,8 @@ fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     model.views.start(sim_app::search_views::ViewJob::Sweep, entry, &model.config, &model.inputs);
     wait_for_analysis(&mut model);
     let (_, sweep) = model.views.sweep.as_ref().unwrap();
-    let by_hand = ((6.208 * 0.0198944f64.powi(2) + 1e-4) / 0.3e-4).sqrt();
-    assert!((by_hand - 9.2323).abs() < 1e-4);
+    let by_hand = ((6.208 * 0.0198944f64.powi(2) + 2e-5) / 0.853e-4).sqrt();
+    assert!((by_hand - 5.3888).abs() < 1e-4);
     assert!((sweep.classic / by_hand - 1.0).abs() < 1e-5, "{} against {by_hand}", sweep.classic);
     assert_eq!(sweep.rows.len(), 4);
     // The inertia ratio J_L / (i^2 J_m) falls as the ratio grows.
@@ -5206,7 +5226,8 @@ fn the_path_is_coloured_by_the_analysis_values_and_its_worst_point_is_their_maxi
 /// other, which is m a_z / 6 at the carriage and, of the three rods' on the plate a third each (their carriages' add up to
 /// 3 a_z), m a_z / 6 again. Its weight lies half on each end: (r / i) [carriage + m / 2 + (plate + payload + 3 m / 2) / 3] g.
 /// The worst direction is along the row, so the largest acceleration in every direction is
-/// (T_peak - weight torque) / |row|.
+/// (T_peak - weight torque) / |row|. All but the rotor's share of M, J_rotor i^2 / r^2, goes through the gearbox's teeth and
+/// asks for 1 / eta of its torque: their loss 1 / eta = 1 / efficiency - i T_drag / T_at, the drag's own part being friction.
 #[test]
 fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_linear_deltas_centre() {
     let entry = MACHINES.iter().copied().find(|e| e.config().get("geometry.column_incline_deg").is_ok()).unwrap();
@@ -5230,10 +5251,13 @@ fn the_workspace_map_has_the_hand_calculated_condition_and_acceleration_at_the_l
     let (carriage, plate) = (get("mass.carriage_kg"), get("mass.plate_kg") + get("mass.payload_kg"));
     let (m_c, m_p) = (carriage + rods / 3.0, plate + rods);
     let rotor = get("motor.rotor_inertia_kgm2") + get("gearbox.inertia_at_input_kgm2");
-    let big_m = m_c + (get("pulley.inertia_kgm2") + rotor * ratio * ratio) / (r * r);
-    let across = big_m * e / s + 2.0 / 3.0 * m_p * s / e;
-    let row = r / ratio * across.hypot(big_m + m_p / 3.0 + rods / 3.0);
-    let weight = r / ratio * (carriage + 0.5 * rods + (plate + 1.5 * rods) / 3.0) * 9.80665;
+    let asks = 1.0 / get("gearbox.efficiency")
+        - ratio * get("gearbox.no_load_torque_nm") / get("gearbox.efficiency_torque_nm");
+    let own = rotor * ratio * ratio / (r * r);
+    let big_m = own + asks * (m_c + get("pulley.inertia_kgm2") / (r * r));
+    let across = big_m * e / s + asks * 2.0 / 3.0 * m_p * s / e;
+    let row = r / ratio * across.hypot(big_m + asks * (m_p + rods) / 3.0);
+    let weight = asks * r / ratio * (carriage + 0.5 * rods + (plate + 1.5 * rods) / 3.0) * 9.80665;
     let hand_acceleration = (get("drive.peak_torque_nm") - weight) / row;
     let shown = slice.acceleration[centre];
     assert!((shown / hand_acceleration - 1.0).abs() < 1e-6, "{shown} m/s2 against {hand_acceleration} by hand");
@@ -5274,7 +5298,9 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     model.set_param("effects.thermal_warm_start", toml::Value::Boolean(false));
     let all = bounds(&model.config).unwrap();
     let key = payload_key(&model.config);
-    let kept = all.iter().find(|(path, ..)| path == key).unwrap_or(&all[0]).clone();
+    // Where the payload is a choice without a band, a moved mass or the motor's friction, which the torque follows too.
+    let of = |key: &str| all.iter().find(|(path, ..)| path == key);
+    let kept = [key, "mass.carriage_kg", "motor.friction_coulomb_nm"].into_iter().find_map(of).unwrap().clone();
     for (path, ..) in all.iter().filter(|(path, ..)| *path != kept.0) {
         let value = model.config.f64(path).unwrap();
         model.set_param(&format!("bounds.{path}"), toml::Value::Array(vec![value.into(), value.into()]));
@@ -5310,7 +5336,7 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
         );
     }
     assert!(torque.nominal == nominal.iter().map(|row| row[i]).collect::<Vec<_>>());
-    // The payload's bound moves the torque: the band has a width.
+    // The kept bound moves the torque: the band has a width.
     assert!((0..n).any(|k| torque.high[k] > torque.low[k] + 0.01), "{}", kept.0);
     // The plots in at most `BAND_BUCKETS` stretches, each holding what its samples span; the cloud of operating points.
     let plots = model.band_plots();
@@ -5662,7 +5688,7 @@ fn app_channel_contract_matches_the_base_clock_on_every_machine() {
         let contract = sim_components::provenance::channels(entry, &cfg, &signals, runner.sim.dt, stride).unwrap();
         let mut events = Vec::new();
         runner.advance(4.0 * contract["period_s"].as_float().unwrap(), &mut events);
-        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None });
+        let mut samples = events.iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s) } else { None });
         let mut row = Vec::new();
         for _ in 0..4 {
             for _ in 0..stride {

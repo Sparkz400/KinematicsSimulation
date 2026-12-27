@@ -111,7 +111,11 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 5] = [
+pub const HAND_VALUES: [&str; 8] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "parts.motor_brake = false",
+    "motor.rotor_inertia_kgm2 = 1.7e-4",
+    "motor.4.rotor_inertia_kgm2 = 3.5e-5",
     "mass.upper_arm_kg = 0.9",
     "mass.upper_arm_cg_m = 0.2",
     "mass.upper_arm_inertia_kgm2 = 0.048",

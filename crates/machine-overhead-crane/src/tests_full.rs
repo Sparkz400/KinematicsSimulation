@@ -468,7 +468,8 @@ fn the_skew_follows_the_moment_balance_of_the_trolley_s_place() {
     s[k] = 1e-3;
     let mut signals = Vec::new();
     m.base_signals(&s, &hold, &mut signals);
-    let n = signals.len();
+    // The gearboxes' torques, one per motor, come after them.
+    let n = signals.len() - m.motors().len();
     let (angle, a_travel, b_travel) = (signals[n - 5], signals[n - 4], signals[n - 3]);
     assert!((angle - 1e-3).abs() < 1e-15 && ((b_travel - a_travel) / gauge - 1e-3).abs() < 1e-12);
 }
@@ -1012,14 +1013,13 @@ fn the_default_cycle_with_elastic_drives_keeps_its_loops_stable() {
     }
 }
 
-/// The shipped cycle with the hook block, unshaped, does not repeat itself: the double pendulum carries the swing one pass
-/// leaves (0.5 m at the dwells, `residual-sway`) into the next, and the bridge's winding settles at 1.9 to 4.7 K from
-/// pass to pass started at about the same rises. The warm start converges neither per pass nor over a period: it ends
-/// where the passes balance, and a last pass from the same rises settles well beyond the tolerance from the one before,
-/// which the verdict row `thermal-cycle-repeat` says (`WarmStart::repeat`). Shaped (effects.input_shaping, the swing
-/// taken out) the same cycle converges (0.025 K) and has no such row.
+/// The shipped cycle with the hook block, unshaped, does not repeat from pass to pass: the double pendulum carries the
+/// swing one pass leaves (0.5 m at the dwells, `residual-sway`) into the next, so no pass settles its rises alone. How it
+/// ends is a matter of rounding: near 0.1 K either three passes together settle (0.078 K on Linux) or the verdict row
+/// `thermal-cycle-repeat` says that two passes from the same rises part (0.107 K on Windows, 27 December 2026). Shaped
+/// (effects.input_shaping, the swing taken out) the first warm pass settles (0.017 K) and there is no such row.
 #[test]
-fn the_unshaped_cycle_on_the_hook_block_does_not_repeat_and_the_warm_start_says_so() {
+fn the_unshaped_cycle_on_the_hook_block_settles_no_pass_alone_and_the_warm_start_says_so() {
     use sim_components::analysis::{analyse_cycle, verdicts};
     for shaped in [false, true] {
         let mut cfg = ENTRY.config();
@@ -1031,11 +1031,9 @@ fn the_unshaped_cycle_on_the_hook_block_does_not_repeat_and_the_warm_start_says_
         let repeat = rows.iter().find(|v| v.check == "thermal-cycle-repeat");
         println!("shaped {shaped}: {start:?}");
         assert!(start.converged(), "{start:?}");
-        if shaped {
-            assert!(repeat.is_none(), "{start:?}");
-        } else {
-            assert!(repeat.is_some_and(|v| !v.ok), "{start:?} {repeat:?}");
-        }
+        assert_eq!(start.period == 1 && start.repeat.is_none(), shaped, "{start:?}");
+        // The row stands where two passes were compared, and fails beyond 0.1 K.
+        assert_eq!(repeat.map(|v| (v.value, v.ok)), start.repeat.map(|k| (k, k <= 0.1)), "{start:?}");
     }
 }
 

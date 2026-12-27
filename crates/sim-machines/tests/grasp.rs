@@ -58,6 +58,8 @@ fn a_free_carriage_and_its_part_swing_against_each_other() {
         text += &format!("{key} = {value}\n");
     }
     let mut cfg = Config::parse(&text).unwrap();
+    // The masses at the rotor the period is calculated with by hand.
+    sim_core::testkit::HAND_DRIVE_TRAIN.iter().for_each(|v| cfg.set_text(v).unwrap());
     for change in [
         "gripper.part_centre_m = 0.0",
         "gripper.compliance_damping_ratio = 0.0",

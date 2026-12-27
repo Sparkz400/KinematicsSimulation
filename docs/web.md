@@ -39,7 +39,7 @@ GitHub Pages.
 The profile `wasm` (root `Cargo.toml`) is the release profile with link-time optimisation and one codegen unit: on the
 T-gantry some 5 % faster and 10 % smaller than `--release` (14 November 2026). No wasm-bindgen, no wasm-opt and no
 JavaScript toolchain: the page writes a request into the module's memory and reads JSON back, so `cargo` is the only
-build tool. The module is 13,260,294 bytes (24 December 2026, with the machine files and
+build tool. The module is 15,265,665 bytes (26 December 2026, with the machine files and
 the catalogue built in; the page compiles it once for its three workers).
 
 ## Speed
@@ -81,7 +81,7 @@ handed in (`upload:<file name>`).
 | 0 | language | every machine: `[{"id", "name", "file", "of"}]`, the registered ones (with `use`, `plain` and `what`: the group, the plain name and the sentence of its card in the simple mode), then the machine files by their own `[machine]` name (translated where the name is a translation key, else as the file writes it); `of` is the registered machine whose name a file takes (the page marks it "file form of the built-in machine"), null for the others |
 | 1 | machine | `{"config"}`: the default config (of a machine file: the file) |
 | 2 | machine, language and options, config | the sizing check: `machine`, `cycle_s`, `tripped`, `warnings`, the machine-wide columns of `sim-cli analyze`, `motors` (every per-motor column of `sim-cli analyze` under its name, `points` the operating points, `curve` the peak torque-speed outline, `s1` the continuous rating), `verdicts` (check, label, motor, value, limit, margin, ok, `undecided`), `numerics` (null: not checked; with the option `numerics` the rows of `sim-cli numerics`: `id`, `label`, `motor`, `unit`, `value`, `error`, `sampling_error`, `order`, `undecided`), and for a cycle `simple`: the result in the simple mode's words (`light`, `sentences`, `estimates`, `figures`). Early: `{"rough"}`, `simple` of the first pass alone, and with `numerics` `{"run_s"}`, the seconds its own run simulated |
-| 3 | machine, language and options, config | starts the 3D view: `{"dt_s", "centre", "radius", "motors", "sample"}` |
+| 3 | machine, language and options, config | starts the 3D view: `{"dt_s", "low", "high", "motors", "sample"}`: the base step, the corners of the box round the scene at the start pose, the motors and the floats per sample |
 | 4 | file name, language, machine file (TOML, or JSON by the name's extension `.json`) | `{"id", "name", "config"}`: the file checked as `sim-cli --machine-file` checks it (an error names the file and the line; a JSON file is converted to TOML first, as `sim_machines::load_file` does) |
 | 5 | machine, language and options, config | `{"motor", "amplitude_nm", "points": [[frequency Hz, gain rad/s per N m, phase °]], "note"}` as `sim-cli sweep`; `note` names the frequencies left out (the machine drifted to where its model has no answer, or never settled), empty where none was |
 | 6 | machine, language and options, config, `---`, trace, a line `%%%`, mapping file, a line `%%%`, measured sweep (each may be empty, not both trace and sweep) | `{"rows": [[quantity, of, config, fitted, standard error]], "advice", "units"}` as `sim-cli fit`: the trace in the simulator's own columns, or through the mapping file (`--map`); option `stiffness` (`stiffness-key=` for another key than the belts') as `--stiffness`; the sweep with `motor=K`, `amplitude=NM` as `--sweep` |
@@ -95,6 +95,7 @@ handed in (`upload:<file name>`).
 | 14 | machine, language and options, config | `{"pdf"}`: the report of `sim-cli report` in base64 |
 | 15 | machine, language, config, `---`, a change or nothing | the simple mode's view of a config: `config` its text, `dials` (`slider`, `label`, `hint`, `unit`, `value`, `min`, `max`, `decimals`), `faults` (`label`, `on`), `hidden` the values neither shows. The change: `start` (a config still the machine's own becomes the one this mode starts with), `dial N VALUE`, `fault N on` or `off` |
 | 16 | machine, language, config | "Make it work": `{"config", "lines"}`, a setting that passes every check and what was changed for it; `config` null where none was found, with what to change instead. Early, in the same form: the first setting that works, while a better one is looked for |
+| 17 | machine, language | the names of the view's forces so far, in the order of the numbers their arrows carry: `["Belt force", …]` |
 
 Options: `path` runs the path after `---` (format: `sim_components::path`, the file `sim-cli --path` reads) from the
 start pose instead of the cycle, timed within the axis limits or with `time-optimal` as fast as the motors allow
@@ -192,15 +193,16 @@ text is not in the module of the one who opens the link.
 
 ## The 3D view, plots and trail
 
-Request 3 sets the machine at rest at its start pose, starts its cycle or path and answers the base step, the sphere
+Request 3 sets the machine at rest at its start pose, starts its cycle or path and answers the base step, the box
 round the scene to fit the camera to, the motors and the floats per sample. Then `frame(seconds)` runs the simulation on
 by that many seconds (whole base steps) and returns a pointer to `frame_len()` 32-bit floats, no JSON:
 
 | floats | what |
 | --- | --- |
-| 8, the head | simulated time (s), the cycle time (s, the latest whole pass from one start of the cycle to the next; NaN before one), the tool's x, y, z in the scene (m; NaN where the machine has no mapping), the number of parts, of obstacles, of samples |
-| 20 per part | the mesh (0: a cube of side 1, 1: a cylinder of diameter and length 1 along y, 3: half the cube, cut along y, all centred on the origin; a plate of any outline, such as a cam, takes a record per triangle), the 4 × 4 matrix that takes the mesh to the part (column by column, scene coordinates, z up), the colour (red, green, blue in 0..1) |
-| 20 per obstacle | as a part, mesh 2: the cube drawn see-through, stretched to the obstacle's box; grey, red while a part touches it |
+| 9, the head | simulated time (s), the cycle time (s, the latest whole pass from one start of the cycle to the next; NaN before one), the tool's x, y, z in the scene (m; NaN where the machine has no mapping), the number of parts, of obstacles, of samples, of arrows |
+| 24 per part | the mesh (each of size 1 round the origin, a turned one along y: 0 box, 1 cylinder, 3 half a box, cut along y, 4 cable, 5 screw, 6 slotted profile, 7 plate with bolts, 8 motor, 9 round motor, 10 pulley, 11 rod with ball ends, 12 gearbox; a plate of any outline, such as a cam, takes a record per triangle), the 4 × 4 matrix that takes the mesh to the part (column by column, scene coordinates, z up), the colour (red, green, blue in 0..1), how metallic and how rough it is (0..1), the size its bevel, bolts or balls are made in (m) and the pitch of its thread or teeth (m) |
+| 24 per obstacle | as a part, mesh 2: the cube drawn see-through, stretched to the obstacle's box; grey, red while a part touches it |
+| 24 per arrow | as a part, mesh 13: a force, in the place of the colour its size (N) and the number of its name (request 17); mesh 14: a motor's torque, there the torque (N m), the motor and the angle the arrow goes round the shaft (rad) |
 | `sample` per sample | one per millisecond since the last frame: time, the tool's x, y, z, its distance from where the plan has it then (m), then per motor the lowest and highest torque, torque command (N m), speed, speed command (rad/s) and following error (rad) over the base steps of that millisecond |
 
 `frame` refuses a time that is not finite, below 0 or above 60 s: it returns null and leaves the error as the answer
@@ -208,16 +210,31 @@ at `out_ptr`. (An infinite time ran the step count up to the largest integer and
 
 The matrix carries the part's shape with its pose: a belt span changes its length as the machine moves, and the number of
 belt strips can change from one frame to the next, so the page draws whatever the frame holds. Colours are the desktop
-app's (`scene::part_color`).
+app's (`scene::part_color`; greys near black are lifted, or a dark arm is a hole in the picture), and so are the kinds of
+detail: which mesh and which finish a part gets goes by the words of its id.
 
-The page draws with plain WebGL2 written in the page, no library. The plain wheel scrolls the page (a hint over the view says how to zoom). Mouse: drag turns, Shift + drag or a drag
+The page draws with plain WebGL2 written in the page, no library: the parts as bevelled steel, paint, rubber or plastic
+under one lamp and a studio's light, on a floor with a grid (its cell stands in the legend: a power of ten), with the
+lamp's shadows, softer the farther they fall, and a shade where a part stands close over the floor. Parts of one mesh are
+one draw call. A machine of more than 300,000 triangles (60,000 on a touch screen) is drawn with coarser meshes. The page
+draws only when something changed: a frame of the machine, the camera, the size, the theme; not while it is hidden,
+scrolled out of sight or paused. At most two pixels to one of the page's and three million in all are drawn.
+
+"Forces and torques" shows the app's arrows: the forces over 0.5 N the scene names (belts, rods, cables, joints, guides, the
+tool), and round each motor's shaft its torque from 0.01 N m, the way it turns the shaft. They grow with the logarithm of
+the value, and what hides one leaves it as a shade. Every value stands under the picture.
+
+The plain wheel scrolls the page (a hint over the view says how to zoom). Mouse: drag turns, Shift + drag or a drag
 with the right or middle button pans, Ctrl + wheel (Cmd on a Mac; a trackpad pinch does the same) zooms about the
-pointer, the "+" and "−" buttons zoom about the centre, a double-click or "Fit" fits the view again. Touch: a vertical
+pointer, the "+" and "−" buttons zoom about the centre, a double-click or "Fit" fits the view again. The picture
+widens where the tool leaves the start pose's box, unless the camera was moved. Keys, while the view has the focus: arrows
+turn, Shift + arrows pan, "+" and "-" zoom, 0 or Home fits, Space pauses and plays. Touch: a vertical
 swipe scrolls the page, a sideways swipe turns the machine about the vertical axis, two fingers pinch to zoom, drag
 sideways to pan and drag up or down to tilt (two fingers never scroll the page, and a touch screen has no vertical pan:
 tilt in its place). Pause/Play and Restart
 (which takes the config, the motion and the path in the editor). The legend shows the simulated time, the cycle time and
-the tool position; an orange cube marks the tool. The trail is the tool's path, one point a millisecond, coloured by its
+the tool position; an orange ball marks the tool. Where the system asks for less motion, the view starts paused and the camera jumps
+instead of gliding. Without WebGL2 a message stands in the picture's place, and the plots and analyses run all the same. The trail is the tool's path, one point a millisecond, coloured by its
 distance from the plan (the app's "following error" trail) on a fixed scale set on the page: blue at none, yellow at
 half, red at the value set (2 mm unless changed), magenta beyond it. The last 40,000 points are kept.
 
@@ -250,8 +267,9 @@ with the file and its line. Paths: the sizing check of a path against `analyse_t
 time-optimal too, the view standing where a native run of the path stands, an unreadable and an empty path refused.
 The frame: refused for an infinite, a NaN, a negative and an over-long time, and running afterwards. For the 3D view:
 the frame of every machine against its scene from a native simulation, at the start pose and after 0.5 s of its cycle
-(mesh, centre, stretch along each axis and colour of every part, the tool position), two records and a bounding box and
-an obstacle's record worked out by hand, an obstacle of the config in the frame, the view's cycle time against the
+(mesh, centre, stretch along each axis and colour of every part, the tool position), two records, a bounding box,
+an obstacle's record, the arrows of a force and a torque, the mesh and finish of each kind of part and the camera's mathematics
+(the page's own script, run in Node) worked out by hand, the arrows of every machine against its scene's forces and its drives' torques, an obstacle of the config in the frame, the view's cycle time against the
 sizing check's, and the samples of 0.5 s (500 at 1 ms, with the highest torque and lowest following error of a native
 run step by step). The sizing check's analyze columns against the native analysis, the torque-speed curve's corners by
 hand, the sweep against `frequency_sweep`, a trace without the simulator's columns refused, a JSON machine file giving
@@ -284,6 +302,12 @@ of 1.2.0 the scopes were of the changed config, and nothing was marked); Cancel 
 next run started; the search over twelve motors, one put in; the report saved; a machine file from the editor, still
 known after Cancel; the simple mode in both languages with a torn belt, repaired by "Make it work". With the torn belt and
 12 kg that answered after two minutes that nothing holds even at the slowest pace. Not tried: another browser, a phone.
+
+The 3D view was looked at in headless Chrome with software WebGL (SwiftShader) on 26 December 2026: a gantry, an arm, a delta
+and a cable robot, light and dark, 1100 and 375 pixels wide, in both languages, with no error in the console. Paused, it
+drew nothing in 1 s; playing, the T-gantry ran at real time and made no new buffer in 3 s; turning, panning, zooming at the
+pointer, a pinch (all as synthetic events) and the keys moved the camera, and a lost WebGL context came back. Not tried: a
+real graphics card, a real phone, another browser.
 
 The page itself was run in headless Chrome (puppeteer-core driving the installed Chrome, 14 November 2026): the
 T-gantry's cycle at real time with its plots, the sizing check passing every check with a cycle of 6.080 s; in German,

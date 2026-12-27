@@ -234,8 +234,8 @@ pub(crate) fn run_points(
         for ((path, low, high), u) in bounds.iter().zip(&points[r]) {
             set_bounded(&mut changed, path, low + (high - low) * u)?;
         }
-        let load = analyse_cycle_with(&mut Sim::new(entry, &changed)?, false)
-            .map_err(|e| ConfigError::Invalid(e.key.into()))?;
+        let mut sim = Sim::new(entry, &changed)?;
+        let load = analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
         Ok(results(&load, &verdicts(&changed, &load)?, &motors))
     });
     let mut table: Vec<(String, Vec<f64>)> = Vec::new();

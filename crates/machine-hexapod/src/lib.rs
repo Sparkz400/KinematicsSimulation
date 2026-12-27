@@ -783,6 +783,19 @@ impl Mechanism for Hexapod {
         (0..6).flat_map(|i| self.screw.rating_checks(MOTOR_IDS[i], i, self.required_life)).collect()
     }
 
+    /// The base, the platform with what it carries, and of each leg its cylinder with the motor and its rod.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..6).flat_map(|i| [(0, 3 + 2 * i), (3 + 2 * i, 4 + 2 * i), (1, 4 + 2 * i)]));
+        Some((joints, |part, k| match part.id {
+            "base" => Some(0),
+            "platform" => Some(1),
+            "tool" | "payload" => Some(2),
+            "cylinder" | "motor" => Some(3 + 2 * k),
+            "rod" => Some(4 + 2 * k),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["tool", "payload"]
     }
@@ -817,7 +830,7 @@ impl Mechanism for Hexapod {
             let foot = |f: f64, z: f64| [f * b[0], f * b[1], b[2] + z];
             draw::motor_cable(
                 &mut out.parts,
-                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)],
+                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.017), foot(2.0, -0.017)],
             );
             out.labels.push(Label {
                 pos: add(b, [0.0, 0.0, -0.1]),

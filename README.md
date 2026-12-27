@@ -40,7 +40,7 @@ The desktop app starts in a **simple mode** for people who know little about dri
 | Crank and cam | Servo press, toggle press (crank or ball screw), rotary knife, flying saw, disc cam, indexing table (Geneva drive, cam index drive) |
 | Other | Overhead crane with a swinging load, planar and spatial cable robots, winder with dancer, linear-motor mover track (independent movers on a closed loop), planar motor with a floating mover, storage and retrieval machine (stacker crane), driven belt conveyor, scissor lift |
 
-Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-oriented) and pneumatic cylinders. New machines can be described in a [machine file](docs/machine-files.md) without writing code.
+Drives: permanent-magnet servo motors, steppers, induction motors (V/f or field-oriented), pneumatic cylinders and hydraulic cylinders. New machines can be described in a [machine file](docs/machine-files.md) without writing code.
 
 ## Getting started
 
@@ -72,11 +72,14 @@ cargo run --release -p sim-cli -- verdicts t-gantry   # command line
 
 ```text
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1469,1.000,ok,1,not-stated,
-motor-thermal,a,1.272,100.0,ok,K,not-stated,
-gearbox-life,a,5596596881544,20000,ok,h,catalogue,life-above-1e6-h
-settling,,0.00004298,0.0001000,ok,m,not-stated,
-belt-tension,,333.9,1500,ok,N,placeholder,
+motor-peak,a,0.2090,1.000,ok,1,derived,
+motor-thermal,a,3.712,100.0,ok,K,catalogue,
+...
+gearbox-life,a,390827677228,20000,ok,h,catalogue,life-above-1e6-h
+...
+settling,,0.00008174,0.0001000,ok,m,fixed,
+...
+belt-tension,,282.1,1805,ok,N,catalogue,
 ...
 ```
 

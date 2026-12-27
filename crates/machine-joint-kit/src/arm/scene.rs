@@ -254,7 +254,10 @@ impl Arm {
             for j in 0..pieces {
                 let ends = [j, j + 1].map(|j| j as f64 / pieces as f64);
                 let [a, b] = ends.map(spot);
-                let mut part = Part::new("link", Shape::Segment { to: b, width }, a, LINK);
+                // What slides (a SCARA's quill) is a ground shaft, not a casting; the column on a track's carriage is one.
+                let slides = i > usize::from(self.track.is_some()) && self.chain.bodies[i - 1].prismatic;
+                let color = if slides { [0.75, 0.75, 0.78] } else { LINK };
+                let mut part = Part::new("link", Shape::Segment { to: b, width }, a, color);
                 if let Some(axes) = axes {
                     part = part.facing(axes);
                 }
@@ -299,11 +302,12 @@ impl Arm {
             if hung {
                 out.parts.push(Part::new("sling", Shape::Segment { to: centre, width: 0.01 }, flange, [0.1; 3]));
             }
-            if !hung {
-                draw::gripper(&mut out.parts, flange, centre, 0.04);
-            }
             let load = Shape::Box { size: box_of(&self.payload) };
-            out.parts.push(Part::new("payload", load, centre, [0.2, 0.7, 0.3]).facing(rot));
+            let load = Part::new("payload", load, centre, [0.2, 0.7, 0.3]).facing(rot);
+            if !hung {
+                draw::gripper(&mut out.parts, flange, &load, 0.04);
+            }
+            out.parts.push(load);
         }
         out.tool = Some(flange);
         out.labels.push(Label {
@@ -325,6 +329,10 @@ impl Arm {
             let foot = self.foot();
             let shape = Shape::Box { size: [foot, foot, 0.05] };
             out.parts.push(Part::new("base", shape, [0.0, 0.0, -0.025], FRAME));
+            // The foot of its column, bolted on the plate.
+            let ring = Shape::Cylinder { radius: (0.85 * self.link_width(0)).min(0.48 * foot), length: 0.024 };
+            let up = draw::facing([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+            out.parts.push(Part::new("base-ring", ring, [0.0, 0.0, 0.012], LINK).facing(up).seen());
             return;
         };
         let start = self.chain.bodies[0].origin_pos;

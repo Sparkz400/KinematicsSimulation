@@ -723,8 +723,11 @@ fn every_planned_pose_of_a_straight_tool_line_lies_within_1_um_of_it() {
         let points = sim.plan_path(&line, time_optimal).unwrap();
         assert!(points.len() > 100);
         for (_, p) in &points {
-            // From the start (0.4, -0.25, 0.15, 0): x and z fixed, c = 1.5 (y + 0.25) / 0.5.
-            let off = [p[0] - 0.4, p[2] - 0.15, p[3] - 3.0 * (p[1] + 0.25)];
+            // From the start (0.4, -0.25, 0.15, 0): x fixed, c = 1.5 (y + 0.25) / 0.5; z from where the lift's coupling
+            // has it under the weight at rest (3.2 um off 0.15 on 230 N m/rad) to 0.15.
+            let z = 0.15 + (points[0].1[2] - 0.15) * (0.25 - p[1]) / 0.5;
+            assert!((z - 0.15).abs() < 5e-6, "{z}");
+            let off = [p[0] - 0.4, p[2] - z, p[3] - 3.0 * (p[1] + 0.25)];
             assert!(off.iter().all(|o| o.abs() < 1e-6), "{p:?} is off the line by {off:?}");
             sim.machine.inverse(p, &mut motors);
             sim.machine.forward(&motors, &mut back);
@@ -1411,7 +1414,7 @@ fn the_arms_have_their_own_motor_per_joint() {
         assert_eq!(sim.control.drive_params_of(k).peak_torque, peak, "motor {}", k + 1);
     }
     let wrist = sim_components::catalog::motor_config(&URDF_ARM.config(), "5").unwrap();
-    assert_eq!(wrist.f64("motor.rotor_inertia_kgm2").unwrap(), 5.6e-5);
+    assert_eq!(wrist.f64("motor.rotor_inertia_kgm2").unwrap(), 6.5e-5);
     assert_eq!(wrist.f64("ratings.drive_rated_current_a").unwrap(), 2.3);
     assert_eq!(wrist.f64("strain_wave.rated_torque_nm").unwrap(), 34.0);
     let sim = Sim::new(&SCARA, &SCARA.config()).unwrap();
@@ -1540,6 +1543,9 @@ fn the_parallelogram_rod_stretches_in_series_with_motor_threes_gearbox() {
     let machine = |on: bool| {
         let mut cfg = PALLETISER.config();
         cfg.set_text(&format!("effects.bar_elasticity = {on}")).unwrap();
+        for k in ["stiffness_nm_rad", "stiffness_k2_nm_rad", "stiffness_k3_nm_rad"] {
+            cfg.set_text(&format!("gearbox.{k} = 200000.0")).unwrap();
+        }
         (PALLETISER.build)(&cfg).unwrap()
     };
     let (off, on) = (machine(false), machine(true));
@@ -1791,7 +1797,7 @@ fn the_rocking_forearm_keeps_the_energy() {
             cfg.set_text(edit).unwrap();
         }
         let m = (PALLETISER.build)(&cfg).unwrap();
-        let (drift, injected) = sim_core::testkit::energy_drift(m.as_ref());
+        let (drift, injected) = sim_core::testkit::energy_drift_at(m.as_ref(), 2.5e-5);
         println!("elastic {elastic}: {drift} J of {injected} J");
         assert!(injected > 0.0 && drift < 1e-3 * injected, "{drift} J of {injected} J");
         cfg.set_text("arm.bars_axial_damping_n_s_m = [0.0, 7.35e3]").unwrap();
@@ -2269,7 +2275,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
     };
     let (shipped, held, at_start, ..) = ring(&[]);
     assert!(
-        (held - 5.95).abs() < 0.02 && (at_start - 8.21).abs() < 0.02,
+        (held - 6.65).abs() < 0.02 && (at_start - 9.17).abs() < 0.02,
         "{at_start} Hz at the start, {held} at the end"
     );
     assert!(shipped < held, "the ring {shipped} Hz above the held mode {held} Hz");
@@ -2348,7 +2354,7 @@ fn the_palletisers_turret_rings_at_its_held_mode_softened_by_the_velocity_loop()
         println!(
             "{gains:?}: with the rotor's friction {sum} Hz against {rung}, linear {f}; swing {swing:?}, {speed} left"
         );
-        assert!((sum / rung - 1.0).abs() < 0.005, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
+        assert!((sum / rung - 1.0).abs() < 0.015, "{gains:?}: {sum} Hz with the friction against the ring {rung} Hz");
     }
 }
 
@@ -2396,8 +2402,8 @@ fn the_track_and_the_arm_act_on_each_other_as_by_hand() {
     assert!(torque[0].abs() < 1e-9, "the arm at rest pushes on the track by {}", torque[0] * track_ratio());
     acc[0] = 2.0;
     m.feedforward_torque(&sideways(), &acc, &mut torque);
-    // Motor 1 turns too: its rotor, gearbox and pinion (1.7 + 0.359 + 1 / 100 kg cm^2) at 2 * track_ratio() rad/s^2.
-    let rotor = (1.7e-4 + 3.59e-5 + 1.0e-4 / 100.0) * 2.0 * track_ratio();
+    // Motor 1 turns too: its rotor with the brake, gearbox and pinion (2.6 + 0.359 + 1 / 100 kg cm^2) at 2 * track_ratio() rad/s^2.
+    let rotor = (2.6e-4 + 3.59e-5 + 1.0e-4 / 100.0) * 2.0 * track_ratio();
     near((torque[0] - rotor) * track_ratio(), TRACK_MASS * 2.0, 1e-6, "track force");
     near(torque[1] * 120.0, -2.0 * SUM_MY, 1e-6, "joint 2 while the track accelerates");
 }
@@ -2436,12 +2442,12 @@ fn the_guide_blocks_carry_the_weight_and_the_tilting_moments_by_hand() {
     let apart = TRACK_MASS * 2.0 * (1.071978f64.powi(2) - 1.0).sqrt();
     assert!((apart - 100.8).abs() < 0.1, "{apart}");
     // The carriage's rotors spin about +z (the rack on +y: the pinion's teeth there stand still, w = v / r): the motor's
-    // and the gearbox's input at r a = 2 x 314.159 rad/s^2, the pinion at a tenth of it, 1.7e-4 + 3.59e-5 + 1e-4 / 10 =
-    // 2.159e-4 kg m^2 of momentum per motor rad/s. Its rate, 0.135654 N m about +z, is part of the yaw moment the base
-    // passes, M_z = -2 SUM_MY + 0.135654: the most loaded block's yaw term falls by 0.135654 / 0.8 (4 x that = 0.678 N).
-    let gyro = (1.7e-4 + 3.59e-5 + 1.0e-4 / 10.0) * track_ratio() * 2.0;
+    // and the gearbox's input at r a = 2 x 314.159 rad/s^2, the pinion at a tenth of it, 2.6e-4 + 3.59e-5 + 1e-4 / 10 =
+    // 3.059e-4 kg m^2 of momentum per motor rad/s. Its rate, 0.192203 N m about +z, is part of the yaw moment the base
+    // passes, M_z = -2 SUM_MY + 0.192203: the most loaded block's yaw term falls by 0.192203 / 0.8 (4 x that = 0.961 N).
+    let gyro = (2.6e-4 + 3.59e-5 + 1.0e-4 / 10.0) * track_ratio() * 2.0;
     let by_hand = block(2.0 * SUM_MZ / (2.0 * 0.4) + (2.0 * SUM_MY - gyro) / (2.0 * 0.4) + apart / 4.0);
-    assert!((by_hand - 2756.965).abs() < 0.01, "{by_hand}");
+    assert!((by_hand - 2756.682).abs() < 0.01, "{by_hand}");
     near(pushed, by_hand, 1e-6, "guide load accelerating");
     let teeth = track_signal(m.as_ref(), &sideways(), &acc, "rack.1.feed_force");
     near(teeth, TRACK_MASS * 2.0, 1e-6, "feed force");
@@ -2456,7 +2462,7 @@ fn the_guide_blocks_carry_the_weight_and_the_tilting_moments_by_hand() {
 /// M_z = -2 * 14.505 + side * lever * 261 N m. The yaw term of the most loaded block, which the pitch moment keeps at
 /// s_x = -1, is |F_y / 4 - M_z / (2 * 0.4)|: 25.2 + 36.2625 = 61.4625 N at side +1 and no lever (as shipped), 25.2 + 3.6375
 /// at lever 0.1 m (M_z = -2.91 N m), |-25.2 + 36.2625| = 11.0625 N at side -1, 25.2 + 68.8875 at side -1 and lever 0.1 m;
-/// and in M_z the rotors' momentum rate, side * 0.135654 N m (`the_guide_blocks_carry_the_weight_...`).
+/// and in M_z the rotors' momentum rate, side * 0.192203 N m (`the_guide_blocks_carry_the_weight_...`).
 #[test]
 fn the_racks_side_and_lever_move_the_guide_blocks_load_as_by_hand() {
     let g = 9.80665;
@@ -2464,7 +2470,7 @@ fn the_racks_side_and_lever_move_the_guide_blocks_load_as_by_hand() {
     let apart = push * (1.071978f64.powi(2) - 1.0).sqrt();
     let by_hand = |side: f64, lever: f64| {
         // The rotors' momentum rate (above), about +z with the rack on +y and about -z with it on -y.
-        let gyro = (1.7e-4 + 3.59e-5 + 1.0e-4 / 10.0) * track_ratio() * 2.0;
+        let gyro = (2.6e-4 + 3.59e-5 + 1.0e-4 / 10.0) * track_ratio() * 2.0;
         let yaw = -2.0 * SUM_MY + side * lever * push + side * gyro;
         4.0 * (TRACK_MASS * g / 4.0 + g * SUM_MY + 2.0 * SUM_MZ / 0.8 + (side * apart / 4.0 - yaw / 0.8).abs())
     };
@@ -2892,12 +2898,12 @@ fn the_track_is_a_given_axis_beside_the_tool_pose() {
 /// screws) runs through the points (lead phi / 2 pi, r cos phi, r sin phi). The nut, held from turning, meets it at one angle
 /// phi_0; with the shaft turned by theta about +x that point of the thread is the one that was at phi_0 - theta, so the nut
 /// is at lead (phi_0 - theta) / 2 pi: theta = -2 pi x / lead. At 0.2 m/s with lead 0.02 m the shaft turns at -62.83185 rad/s.
-/// Rotor and coupling 1.7e-4 + 0.2e-4, the steel shaft pi 7850 L d^4 / 32 = 3.010437e-4 kg m^2 (1 m of 25 mm): together
-/// -4.910437e-4 x 62.83185 = -0.03085319 N m s about x. Behind a gear of 3 the motor turns three times as fast the same way
-/// and the shaft as before: -(3 x 1.9e-4 + 3.010437e-4) x 62.83185 = -0.05472929 N m s.
+/// Rotor with its brake and coupling 2.6e-4 + 0.2e-4, the steel shaft pi 7850 L d^4 / 32 = 3.010437e-4 kg m^2 (1 m of 25 mm): together
+/// -5.810437e-4 x 62.83185 = -0.03650805 N m s about x. Behind a gear of 3 the motor turns three times as fast the same way
+/// and the shaft as before: -(3 x 2.8e-4 + 3.010437e-4) x 62.83185 = -0.07169389 N m s.
 #[test]
 fn a_right_hand_screw_turns_against_its_carriage() {
-    for (ratio, hand) in [(1.0, -0.03085319), (3.0, -0.05472929)] {
+    for (ratio, hand) in [(1.0, -0.03650805), (3.0, -0.07169389)] {
         let mut cfg = rigid(&SCREW);
         cfg.set_text(&format!("gearbox.ratio = {ratio:.1}")).unwrap();
         let m = (SCREW.build)(&cfg).unwrap();

@@ -2,6 +2,8 @@
 //! maximum speed along its torque-speed curve; the analysis gives each motor's peak current by its own motor; the
 //! `[bounds]` follow a part swapped in by name.
 
+mod hand;
+
 use sim_components::Sim;
 use sim_components::analysis::{analyse_cycle, bounds, verdict_bands};
 use sim_components::path::Piece;
@@ -54,7 +56,7 @@ fn the_time_optimal_plan_keeps_a_motor_within_its_maximum_speed() {
 #[test]
 fn the_time_optimal_plan_turns_a_motor_above_its_rated_speed_along_its_curve() {
     let entry = &machine_single_axis::ENTRY;
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set_text("effects.field_weakening = false").unwrap();
     let sim = Sim::new(entry, &cfg).unwrap();
     let peak = peak_speed(&plan_across(&sim, 0), 0);
@@ -67,16 +69,16 @@ fn the_time_optimal_plan_turns_a_motor_above_its_rated_speed_along_its_curve() {
 #[test]
 fn the_time_optimal_plan_holds_each_motor_to_its_own_drive() {
     let text = std::fs::read_to_string(root().join("machines/xyz-portal.toml")).unwrap();
-    // Behind the header's line, which ends in a comment.
-    let header = text.find("\n[drive.mz]").unwrap() + 1;
-    let at = header + text[header..].find('\n').unwrap() + 1;
+    let (before, table) = text.split_once("\n[drive.mz]").unwrap();
+    let slow = table.replacen("max_speed_rad_s = 837.758", "max_speed_rad_s = 100.0", 1);
+    assert_ne!(slow, table);
     let dir = std::env::temp_dir().join(format!("limits-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("xyz-portal-z-slow.toml");
-    std::fs::write(&path, format!("{}max_speed_rad_s = 100.0\n{}", &text[..at], &text[at..])).unwrap();
+    std::fs::write(&path, format!("{before}\n[drive.mz]{slow}")).unwrap();
     let entry = load_file(&path).unwrap_or_else(|e| panic!("{e}"));
     let sim = Sim::new(entry, &entry.config()).unwrap();
-    assert_eq!((sim.control.drive_params_of(2).max_speed, sim.control.drive_params_of(0).max_speed), (100.0, 420.0));
+    assert_eq!((sim.control.drive_params_of(2).max_speed, sim.control.drive_params_of(0).max_speed), (100.0, 542.768));
     let z = sim.machine.axes().iter().position(|a| a.id == "z").unwrap();
     let peak = peak_speed(&plan_across(&sim, z), z);
     assert!(peak <= 0.196955 * (1.0 + 1e-5) && peak > 0.196955 * (1.0 - 1e-3), "{peak} m/s");
@@ -87,9 +89,8 @@ fn the_time_optimal_plan_holds_each_motor_to_its_own_drive() {
 }
 
 /// A motor's peak current is its own motor's: on the XYZ portal with the Z motor held to 0.15 N m, its velocity loop asks
-/// for far more than 0.889 * 0.45 N m/A * 4.75 A = 1.90 N m, where its current curve tops out (torque constant 0.45, 11 %
-/// lost to saturation at its own maximum current of 4.75 A), so the current it asks for is that maximum, 4.75 A. Before,
-/// the shared motor's curve (maximum current 9.5 A) gave 9.5 A.
+/// for far more than 0.49367 N m/A * 3.95 A = 1.95 N m, where the 1FK2103-2AH's current curve tops out, so the current it
+/// asks for is its own maximum, 3.95 A, not the shared motor's 4.2 A.
 #[test]
 fn the_peak_current_is_each_motors_own() {
     let entry = file("xyz-portal.toml");
@@ -97,7 +98,7 @@ fn the_peak_current_is_each_motors_own() {
     cfg.set_text("drive.mz.peak_torque_nm = 0.15").unwrap();
     let load = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap();
     let z = load.motors.iter().find(|m| m.id == "mz").unwrap();
-    assert!((z.peak_current - 4.75).abs() < 1e-9, "{}", z.peak_current);
+    assert!((z.peak_current - 3.95).abs() < 1e-9, "{}", z.peak_current);
 }
 
 /// EXCT-30's braking threshold has bounds of 750 to 790 V, written for its 540 V bus and 770 V threshold. A 230 V motor

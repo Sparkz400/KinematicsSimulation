@@ -1406,7 +1406,9 @@ impl SweepFit {
 /// Stage 2 on a measured sweep, taken on `motor` with a torque `amplitude`: a dip of the measured sweep, and of the
 /// config's own sweep the dip of the same mode. The config's sweep has the measured frequencies and,
 /// at the step of each end, more beyond them up to a factor of √2: its dip of the same mode may lie near an end, where
-/// the range misses one of its flanks. Before, the config's lowest dip with both flanks was taken: on the T-shaped belt gantry with
+/// the range misses one of its flanks. `None` too where the config with another stiffness, from a quarter to four times its
+/// own, is nearer to the measured curve than with the found one (T-shaped belt gantry, belt 2.5 times as stiff, 50 to 130 Hz: its dip, 123 Hz, lacks a flank, and 73.5 Hz, another
+/// mode's, read × 0.839 ± 0.021 until 27 December 2026). Before, the config's lowest dip with both flanks was taken: on the T-shaped belt gantry with
 /// its belt at 0.8 of the stiffness, swept from 50 to 130 Hz, its dip at 55 Hz missed its lower flank by 0.1 of 726,
 /// and the next one, at 94 Hz, was set against the measured 61.5 Hz (factor 0.42 for 1.25). `None` where the measured
 /// sweep shows no dip with both flanks, or the config's none at all.
@@ -1423,7 +1425,7 @@ impl SweepFit {
 /// its second mode's dip, 70 Hz, rises by only 1.33 to the peak below it, and so spoke against the right pair.) Before, the measured sweep's lowest dip was the one: on the T-shaped belt gantry swept from 5 to 500 Hz that is
 /// a 22 Hz mode the belt hardly moves, and it was set against the config's 60 Hz belt mode (× 0.103 for 1). With no
 /// such dip, or no key `BELT_STIFFNESS_KEY` in the config, the nearest dip of all. The cost is a second sweep of the
-/// config. On the T-shaped belt gantry swept from 30 to 200 Hz this takes the 60 Hz dip for a belt from half to 2.5
+/// config, up to four of the secant and ten of a third of the points. On the T-shaped belt gantry swept from 30 to 200 Hz this takes the 60 Hz dip for a belt from half to 2.5
 /// times as stiff (`sweep.rs`); the nearest dip took the 102 Hz one beyond 1.8 times. The factor (`SweepFit::factor`) is
 /// then the one at which the config's dip lies at the measured frequency, found by sweeping the config at it (a secant,
 /// `SECANT_STEPS` sweeps at most); without the key, the pure belt law (f_measured / f_config)^2.
@@ -1455,9 +1457,9 @@ pub fn fit_sweep(
             f *= up;
         }
     }
-    let config = crate::analysis::frequency_sweep(entry, cfg, motor, &wider, amplitude)?;
+    let config_sweep = crate::analysis::frequency_sweep(entry, cfg, motor, &wider, amplitude)?;
     let apart = |r: &Resonance, m: &Resonance| (r.frequency / m.frequency).ln().abs();
-    let all = dips(&config, rise);
+    let all = dips(&config_sweep, rise);
     let nearest = || all.iter().copied().min_by(|a, b| apart(a, &lowest).total_cmp(&apart(b, &lowest)));
     let belt_law = |config: Resonance| SweepFit {
         config,
@@ -1551,7 +1553,43 @@ pub fn fit_sweep(
         .filter(|(kp, _)| (kp - k).abs() >= STIFFNESS_PROBE.ln())
         .min_by(|a, b| (a.0 - k).abs().total_cmp(&(b.0 - k).abs()))
         .map_or(slope, |(kp, fp)| (target - fp) / (k - kp));
+    // No linear mode rises faster than the root of one spring's stiffness (Rayleigh: s is half that spring's share of the
+    // mode's energy). A dip that does has jumped, as the backlash opens or closes, and says nothing about the belt (single
+    // axis, 3 N m: s = 1.87, × 0.954 ± 0.019 for a true 0.776). Where the dips' resolution only makes s a little more, 1/2
+    // counts, so that the error is not too small.
+    if exponent > 0.75 {
+        return Ok(None);
+    }
+    let exponent = exponent.min(0.5);
+    // The whole measured curve has the last word: where the right mode's dip lies outside the measured range, another's
+    // was taken for it, and the config at another stiffness, from 1/4 to 4, meets the measurement better than at that one.
+    // Every third frequency tells them apart (by 0.13 and more of 0.45 to 0.48 on the T-shaped belt gantry); a step that
+    // happens on the true stiffness is not better by enough.
+    let some: Vec<f64> = frequencies.iter().copied().step_by(3).collect();
+    let off = |k: f64| -> Result<f64, ConfigError> {
+        let mut at = cfg.clone();
+        at.set_text(&format!("{BELT_STIFFNESS_KEY} = {:?}", base * k.exp()))?;
+        Ok(misfit(&crate::analysis::frequency_sweep(entry, &at, motor, &some, amplitude)?, measured))
+    };
+    let found = off(k)?;
+    for step in -4..=4 {
+        if off(f64::from(step) * 0.5 * std::f64::consts::LN_2)? < 0.9 * found - 0.02 {
+            return Ok(None);
+        }
+    }
     Ok(Some(SweepFit { config, fitted, factor: k.exp(), exponent }))
+}
+
+/// How far a sweep's curve is from the measured one: the RMS of ln(gain / gain) over the frequencies both have, less its
+/// mean (a wrong mass or torque constant shifts the whole curve).
+fn misfit(sweep: &[SweepPoint], measured: &[SweepPoint]) -> f64 {
+    let logs: Vec<f64> = measured
+        .iter()
+        .filter_map(|m| sweep.iter().find(|p| p.frequency == m.frequency).map(|p| (p.gain / m.gain).ln()))
+        .filter(|l| l.is_finite())
+        .collect();
+    let mean = logs.iter().sum::<f64>() / logs.len().max(1) as f64;
+    (logs.iter().map(|l| (l - mean).powi(2)).sum::<f64>() / logs.len().max(1) as f64).sqrt()
 }
 
 /// The most sweeps `fit_sweep` takes to put the config's dip on the measured one after the probe.
@@ -1590,6 +1628,9 @@ impl MoveStiffness {
     }
 }
 
+/// Stretches of the trace the jackknife of `fit_move_stiffness` leaves out in turn.
+const STRETCHES: usize = 10;
+
 /// What is left of each motor torque after its mean over 10 ms on either side is taken off: the ringing of the load on
 /// its springs (12 ms a period at 84 Hz), without the rigid motion (ramps of tens of ms and more), which a wrong mass or
 /// friction would put in. Rows within the window of either end are left out.
@@ -1620,7 +1661,12 @@ fn ringing(trace: &Trace) -> Vec<f64> {
 /// standard error from the curvature 2 a of the last parabola: var(ln factor) = 2 σ² / (2 a), σ² = S / (N − 1) widened
 /// by (1 + ρ) / (1 − ρ) for the lag-one correlation ρ of the residuals (the ringing of neighbouring rows is not
 /// independent), plus the variance of the vertex from the points' scatter about the parabola (on a trace without noise
-/// that is all there is: 0.70 on the belt axis came out 0.681 ± 0.001 without it).
+/// that is all there is: 0.70 on the belt axis came out 0.681 ± 0.001 without it). Where the jackknife over ten stretches
+/// of the trace gives more, that is the error: what the config does not repeat (when the gearbox's play is taken up)
+/// shifts one stretch's ringing and not another's, and the residuals of all of it together do not show that. Where a rest
+/// has no minimum within ±10 % (which rounding decided on the belt axis' single move: 0.70 ± inf on Linux, 27 December
+/// 2026), the jackknife of the first, wider parabola stands. On the
+/// belt axis the factor lay up to 3.7 standard errors off without it.
 ///
 /// Refused with `fit-move-not-excited` where that error is above `MOVE_STIFFNESS_LIMIT` of the factor, the best
 /// factor lies at an end of the range, or the trace's ringing power is below `MOVE_RINGING_RATIO` times what the
@@ -1657,35 +1703,61 @@ pub fn fit_move_stiffness(
     // over. First between the grid's neighbours of its best point, then ±0.1 about that vertex.
     // Vertex, curvature (twice the square term) and the vertex's standard error from how far the points scatter about
     // the parabola: σ_p² (AᵀA)⁻¹ for the linear term over twice the square term, squared.
-    let parabola = |from: f64, to: f64| -> Result<Option<(f64, f64, f64)>, TraceError> {
+    let parabola = |from: f64, to: f64| -> Result<Option<(f64, f64, f64, f64)>, TraceError> {
         let mid = 0.5 * (from + to);
+        // Each replay's sum of squares, whole and by stretch of the trace.
         let points = (0..7)
             .map(|i| from + (to - from) * i as f64 / 6.0)
-            .map(|u| cost(u).map(|c| (u - mid, c.0)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let (mut a, mut b) = (vec![0.0; 9], vec![0.0; 3]);
-        for (x, c) in &points {
+            .map(|u| {
+                let (all, residuals) = cost(u)?;
+                let stretch = residuals.len().div_ceil(STRETCHES).max(1);
+                let parts: Vec<f64> = residuals.chunks(stretch).map(|r| r.iter().map(|x| x * x).sum()).collect();
+                Ok((u - mid, all, parts))
+            })
+            .collect::<Result<Vec<_>, TraceError>>()?;
+        let mut a = vec![0.0; 9];
+        for (x, ..) in &points {
             let row = [1.0, *x, x * x];
-            for r in 0..3 {
-                b[r] += row[r] * c;
-                (0..3).for_each(|k| a[3 * r + k] += row[r] * row[k]);
-            }
+            (0..9).for_each(|k| a[k] += row[k / 3] * row[k % 3]);
         }
-        let Some(v) = crate::chain::solve(&a, &b).filter(|v| v[2] > 0.0) else { return Ok(None) };
-        let scatter = points.iter().map(|(x, c)| (c - v[0] - v[1] * x - v[2] * x * x).powi(2)).sum::<f64>()
+        let through = |costs: &dyn Fn(usize) -> f64| {
+            let mut b = vec![0.0; 3];
+            for (i, (x, ..)) in points.iter().enumerate() {
+                [1.0, *x, x * x].iter().zip(&mut b).for_each(|(row, b)| *b += row * costs(i));
+            }
+            crate::chain::solve(&a, &b).filter(|v| v[2] > 0.0)
+        };
+        let Some(v) = through(&|i| points[i].1) else { return Ok(None) };
+        let scatter = points.iter().map(|(x, c, _)| (c - v[0] - v[1] * x - v[2] * x * x).powi(2)).sum::<f64>()
             / (points.len() - 3) as f64;
         let linear = crate::chain::solve(&a, &[0.0, 1.0, 0.0]).map_or(f64::INFINITY, |column| column[1]);
-        Ok(Some(((mid - 0.5 * v[1] / v[2]).clamp(from, to), 2.0 * v[2], (scatter * linear).sqrt() / (2.0 * v[2]))))
+        // The jackknife: the vertex without each stretch in turn. Without a minimum the stretch decided it alone.
+        let n = points[0].2.len();
+        let left: Option<Vec<f64>> =
+            (0..n).map(|k| through(&|i| points[i].1 - points[i].2[k]).map(|v| -0.5 * v[1] / v[2])).collect();
+        let by_stretch = left.map_or(f64::INFINITY, |left| {
+            let mean = left.iter().sum::<f64>() / n as f64;
+            ((n - 1) as f64 / n as f64 * left.iter().map(|u| (u - mean).powi(2)).sum::<f64>()).sqrt()
+        });
+        Ok(Some((
+            (mid - 0.5 * v[1] / v[2]).clamp(from, to),
+            2.0 * v[2],
+            (scatter * linear).sqrt() / (2.0 * v[2]),
+            by_stretch,
+        )))
     };
-    let curved =
-        |found: Option<(f64, f64, f64)>| found.ok_or_else(|| not_excited(format!("× {:.2} ± inf", grid[best].exp())));
-    let (first, ..) = curved(parabola(grid[best - 1], grid[best + 1])?)?;
-    let (u, curvature, jagged) = curved(parabola(first - 0.1, first + 0.1)?)?;
+    let curved = |found: Option<(f64, f64, f64, f64)>| {
+        found.ok_or_else(|| not_excited(format!("× {:.2} ± inf", grid[best].exp())))
+    };
+    let (first, _, _, wide) = curved(parabola(grid[best - 1], grid[best + 1])?)?;
+    let (u, curvature, jagged, near) = curved(parabola(first - 0.1, first + 0.1)?)?;
+    // Where a move's two ramps carry all the ringing, one without the other can be too jagged for a minimum this near.
+    let by_stretch = if near.is_finite() { near } else { wide };
     let (s, residuals) = cost(u)?;
     let rho = (residuals.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / s.max(f64::MIN_POSITIVE)).clamp(0.0, 0.98);
     let variance = s / (residuals.len() - 1) as f64 * (1.0 + rho) / (1.0 - rho);
     let factor = u.exp();
-    let error = factor * (2.0 * variance / curvature + jagged * jagged).sqrt();
+    let error = factor * (2.0 * variance / curvature + jagged * jagged).sqrt().max(by_stretch);
     let rms = |x: &[f64]| (x.iter().map(|v| v * v).sum::<f64>() / x.len().max(1) as f64).sqrt();
     let (ringing, residual) = (rms(&measured), rms(&residuals));
     if !(error <= MOVE_STIFFNESS_LIMIT * factor && ringing * ringing >= MOVE_RINGING_RATIO * residual * residual) {

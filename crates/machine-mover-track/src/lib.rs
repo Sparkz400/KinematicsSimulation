@@ -758,7 +758,7 @@ impl Mechanism for Movers {
                 beside(middle, -0.018, 0.0),
                 beside(middle, -0.045, 0.002),
                 beside(middle, -0.056, -0.004),
-                beside(middle, -0.056, -0.022),
+                beside(middle, -0.056, -0.0165),
             ];
             draw::motor_cable(&mut out.parts, &way);
         }
@@ -1081,6 +1081,9 @@ impl Machine for MoverTrack {
     fn motor_linear(&self, motor: usize) -> bool {
         self.inner.motor_linear(motor)
     }
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        self.inner.rigid_model()
+    }
     fn inverse(&self, tool: &[f64], motors: &mut [f64]) {
         self.inner.inverse(tool, motors)
     }
@@ -1185,6 +1188,9 @@ impl Machine for MoverTrack {
     fn set_dwelling(&mut self, dwelling: bool) {
         self.inner.set_dwelling(dwelling)
     }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.inner.set_feed_force(force)
+    }
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.inner.set_tool_force(force)
     }
@@ -1214,6 +1220,9 @@ impl Machine for MoverTrack {
     }
     fn contact_placed(&self, state: &[f64], at: &[f64], out: &mut Vec<f64>) {
         self.inner.contact_placed(state, at, out)
+    }
+    fn contact_tool(&self, state: &[f64], at: &[f64], tool: &mut [f64]) {
+        self.inner.contact_tool(state, at, tool)
     }
     fn push_substeps(&self) -> u32 {
         self.inner.push_substeps()
@@ -1471,6 +1480,9 @@ impl Machine for MoverTrack {
         out.push(current.iter().fold(0.0, |a: f64, b| a.max(*b)));
         out.push(self.settled.iter().fold(0.0, |a: f64, b| a.max(*b)));
     }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(state, torque, out)
+    }
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.inner.effect_signals(state, torque, out)
     }
@@ -1526,6 +1538,12 @@ impl Machine for MoverTrack {
     }
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(state, boxes, capsules)
+    }
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(state)
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
     }
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.inner.friction_contacts()

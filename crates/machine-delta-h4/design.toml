@@ -1,5 +1,5 @@
 # The four-arm delta's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
-# "design.toml"; the laws are the three-arm delta's, whose file says why). [estimate] every min and max: from half to at
+# "design.toml"; the laws are the three-arm delta's, whose file says why). [chosen] every min and max: from half to at
 # most two and a half times the shipped size.
 stays = [
     "geometry.forearm_spacing_m",

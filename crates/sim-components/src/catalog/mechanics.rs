@@ -1,6 +1,6 @@
 //! The catalogue's mechanics beyond the belts and belt axes: every maker's gearboxes and which motor each fits (by
 //! the motor's frame for the Siemens geared motors, by its shaft for the gearboxes fitted through an adapter plate),
-//! the motors' shafts, ball screws, profile rail guides and linear motors, and the axes a screw, rack or linear motor
+//! the motors' shafts, ball screws, electric cylinders, profile rail guides and linear motors, and the axes a screw, rack or linear motor
 //! machine can be built from (`mech_axes`).
 
 use super::{Parts, Row, number, rows, set, set_if_present, table, table_names, unknown, vendor_of, vendor_supply};
@@ -15,14 +15,39 @@ pub(super) struct Gearbox {
     pub row: Row,
 }
 
-/// The gearbox tables, `<maker>/gearbox_<series>.csv`, as (maker, series, path); Siemens' `gearbox_mass.csv` holds
-/// masses, not gearboxes.
+/// The gearbox tables, `<maker>/gearbox_<series>.csv` and `<maker>/worm_gearboxes.csv` (series `WORM`), as (maker, series,
+/// path); Siemens' `gearbox_mass.csv` holds masses, not gearboxes.
 fn gearbox_tables() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     table_names().filter_map(|name| {
         let (maker, file) = name.split_once('/')?;
+        if file == "worm_gearboxes.csv" {
+            return Some((maker, WORM, name));
+        }
         let series = file.strip_prefix("gearbox_")?.strip_suffix(".csv")?;
         (series != "mass").then_some((maker, series, name))
     })
+}
+
+const WORM: &str = "worm";
+
+pub(super) fn is_worm(g: &Gearbox) -> bool {
+    g.series == WORM
+}
+
+/// Makes a rotary table's gear (`table.gear`) the worm of a row, at its printed efficiency: with the config's lead angle g the
+/// friction angle on the flank is atan(tan g / eta) - g (`WormGear::efficiency` solved for it). A worm that locks itself,
+/// 2 - 1 / eta <= 0, is refused: no gearbox of the simulator holds its load without the motor.
+pub(super) fn apply_worm(cfg: &mut Config, name: &str, efficiency: f64) -> Result<(), ConfigError> {
+    if efficiency <= 0.5 {
+        return Err(super::elements::no_place("gearbox", name, format!("self-locking: efficiency = {efficiency}")));
+    }
+    if cfg.get("table.gear").is_err() {
+        return Ok(());
+    }
+    cfg.set_text("table.gear = \"worm\"")?;
+    let lead = cfg.positive("worm.lead_angle_deg")?.to_radians();
+    let friction = (lead.tan() / efficiency).atan() - lead;
+    set(cfg, "worm.friction_coefficient", friction.tan() * cfg.f64("worm.pressure_angle_deg")?.to_radians().cos())
 }
 
 /// The gearbox series a search can be limited to (`fitting`): each maker, then each of its tables as "maker-series".
@@ -120,7 +145,8 @@ fn siemens_fits(article: &str, g: &Gearbox) -> bool {
 /// The gearboxes that fit a motor, at every ratio, as (name, ratio). `series` picks them: "" every maker's; a maker's
 /// folder ("wittenstein", "neugart") all its tables; "<maker>-<series>" one table, by its file name
 /// (`wittenstein-sp` is `wittenstein/gearbox_sp.csv`, `neugart-ple`, `siemens-nrk`; any case); anything else a prefix of
-/// the size, as the search took it before (`NRK`, `NRK070`, `SP+100MF`).
+/// the size, as the search took it before (`NRK`, `NRK070`, `SP+100MF`). A worm gearbox turns the axis through a right angle
+/// and loses more than the others: it is picked by its series (`wittenstein-worm`) or size (`VH+050`) only.
 ///
 /// Siemens' gearboxes fit as Siemens sells them (`siemens_fits`). Another maker's fit any motor whose shaft
 /// (`motor_shaft_diameter`) the input's clamping hub takes, through the adapter plate the maker makes for the motor's
@@ -131,10 +157,9 @@ fn siemens_fits(article: &str, g: &Gearbox) -> bool {
 pub(super) fn fitting(article: &str, series: &str) -> Vec<(String, f64)> {
     let wanted = series.to_ascii_lowercase();
     let picked = |g: &Gearbox| {
-        series.is_empty()
-            || wanted == g.maker
+        (!is_worm(g) && (series.is_empty() || wanted == g.maker))
             || wanted == format!("{}-{}", g.maker, g.series)
-            || g.row["size"].starts_with(series)
+            || (!series.is_empty() && g.row["size"].starts_with(series))
     };
     let shaft = motor_shaft_diameter(article);
     let mut out = Vec::new();
@@ -278,6 +303,81 @@ pub(super) fn screw_row(name: &str) -> Option<Row> {
     rows_of("ball_screws.csv").into_iter().find(|r| r["part_number"] == name)
 }
 
+pub(super) fn cylinder_row(name: &str) -> Option<Row> {
+    rows_of("electric_cylinders.csv").into_iter().find(|r| r["part_number"] == name)
+}
+
+/// The weight of an electric cylinder without its motor at a config's stroke, kg.
+pub(super) fn cylinder_weight(cfg: &Config, r: &Row) -> Option<f64> {
+    Some(number(r, "mass_at_zero_stroke_kg")? + number(r, "mass_per_stroke_kg_m")? * stroke(cfg))
+}
+
+/// An electric cylinder as the ball screw of a slide (`[screw]`, `[slide]`): its lead and screw, its efficiency at the
+/// largest force F and torque M, F lead / (2 pi M), and its piston on the carriage. The maker's largest force and speed stand
+/// behind the screw's static load and critical speed, whose checks then hold the cylinder to them. The core diameter is that of
+/// a steel shaft of the printed inertia per metre of stroke, less the piston's share [estimate]; the life rating and the
+/// stiffness of the nut are printed nowhere and stay the config's.
+/// A stroke or an acceleration the cylinder does not have is refused, and so is a lead screw that locks itself.
+fn apply_cylinder(cfg: &mut Config, r: &Row) -> Result<(), ConfigError> {
+    let name = r["part_number"];
+    let need = |column: &str| number(r, column).ok_or_else(|| unknown("axis", name));
+    let refuse = |why: String| super::elements::no_place("axis", name, why);
+    if let Some(key) =
+        ["screw.lead_m", "slide.stroke_m", "mass.carriage_kg"].into_iter().find(|key| cfg.get(key).is_err())
+    {
+        return Err(refuse(key.into()));
+    }
+    let (travel, least, most) = (cfg.positive("slide.stroke_m")?, need("stroke_min_m")?, need("stroke_max_m")?);
+    if !(least - 1e-9..=most + 1e-9).contains(&travel) {
+        return Err(refuse(format!("slide.stroke_m = {travel}, {least} ... {most}")));
+    }
+    let (acceleration, highest) = (axis_limits(cfg, None).1, need("max_acceleration_m_s2")?);
+    if acceleration > highest + 1e-9 {
+        return Err(refuse(format!("max_acceleration_m_s2 = {acceleration}, {highest}")));
+    }
+    let (lead, nominal, force) = (need("lead_m")?, need("screw_diameter_m")?, need("max_force_n")?);
+    let arm = lead / std::f64::consts::TAU;
+    let efficiency = force * arm / need("max_input_torque_nm")?;
+    if r["screw"] == "lead" && efficiency <= 0.5 {
+        return Err(refuse(format!("self-locking: efficiency = {efficiency:.2}")));
+    }
+    let moved = need("moved_mass_per_stroke_kg_m")?;
+    let turning = (need("inertia_per_stroke_kgm2_m")? - moved * arm * arm).max(0.0);
+    let core = (32.0 * turning / (std::f64::consts::PI * crate::transmission::STEEL_DENSITY)).powf(0.25).min(nominal);
+    // As `WormGear`: the friction angle that gives the efficiency at this lead angle (effects.screw_lead_efficiency).
+    let lead_angle = (lead / (std::f64::consts::PI * nominal)).atan();
+    let friction = ((lead_angle.tan() / efficiency).atan() - lead_angle).tan();
+    // As long as the travel, or longer until the shaft has the printed inertia at this stroke, J0 + JH s, less the piston's.
+    let piston = need("moved_mass_at_zero_stroke_kg")? + moved * travel;
+    let printed = need("inertia_at_zero_stroke_kgm2")? + need("inertia_per_stroke_kgm2_m")? * travel;
+    let per_metre = std::f64::consts::PI * crate::transmission::STEEL_DENSITY * nominal.powi(4) / 32.0;
+    let length = travel.max((printed - piston * arm * arm) / per_metre);
+    let load = force * cfg.positive("screw.static_safety_factor")?;
+    for (key, value) in [
+        ("lead_m", lead),
+        ("nominal_diameter_m", nominal),
+        ("root_diameter_m", core),
+        ("length_m", length),
+        ("efficiency", efficiency),
+        ("static_load_rating_n", load),
+        ("preload_n", 0.0),
+        ("max_dn", 0.0),
+    ] {
+        set(cfg, &format!("screw.{key}"), super::in_unit(value, 1.0))?;
+    }
+    set_if_present(cfg, "screw.friction_coefficient", friction)?;
+    set(cfg, "mass.carriage_kg", cfg.positive("mass.carriage_kg")? + piston)?;
+    // The speed of the longest stroke where the maker lets it fall with the stroke.
+    let speed = number(r, "max_speed_longest_stroke_m_s").map_or_else(|| need("max_speed_m_s"), Ok)?;
+    let critical = BallScrew::from_config(cfg)?.critical_speed_rpm();
+    set(cfg, "screw.critical_speed_factor", speed / lead * 60.0 / critical)
+}
+
+/// What a mechanical axis by name leaves to estimates (`estimate-<name>`).
+pub(super) fn estimated_axis_data(name: &str) -> Vec<&'static str> {
+    if cylinder_row(name).is_some() { vec!["cylinder-screw"] } else { Vec::new() }
+}
+
 /// A guide set by name, "<part_number>x<carriages>" (e.g. "HGH25CAx4"): the row and the number of carriages.
 pub(super) fn guide_set(name: &str) -> Option<(Row, f64)> {
     let (part, count) = name.rsplit_once('x')?;
@@ -386,8 +486,12 @@ fn rates_guides(cfg: &Config) -> bool {
 }
 
 /// Puts a mechanical axis into a config: its parts by name, joined by "+": ball screws (`ball_screws.csv`, part
-/// number) and guide sets ("<part number>x<carriages>" of `linear_guides.csv`). `None` where a part is in no table.
+/// number) and guide sets ("<part number>x<carriages>" of `linear_guides.csv`); or one electric cylinder. `None` where a part
+/// is in no table.
 pub(super) fn apply_mech_axis(cfg: &mut Config, name: &str) -> Option<Result<(), ConfigError>> {
+    if let Some(cylinder) = cylinder_row(name) {
+        return Some(apply_cylinder(cfg, &cylinder));
+    }
     let mut screws = Vec::new();
     let mut guides = Vec::new();
     for part in name.split('+') {
@@ -410,9 +514,9 @@ pub(super) fn apply_mech_axis(cfg: &mut Config, name: &str) -> Option<Result<(),
 }
 
 /// The parts a mechanical axis's name (`apply_mech_axis`) buys, by part number with how many: each screw once, each
-/// guide's carriages. `None` for another name.
+/// guide's carriages, an electric cylinder. `None` for another name.
 pub(super) fn mech_axis_parts(name: &str) -> Option<Vec<(String, f64)>> {
-    let piece = |part: &str| match screw_row(part) {
+    let piece = |part: &str| match screw_row(part).or_else(|| cylinder_row(part)) {
         Some(_) => Some((part.to_string(), 1.0)),
         None => guide_set(part).map(|(row, count)| (row["part_number"].to_string(), count)),
     };
@@ -449,10 +553,10 @@ fn screw_refusal(cfg: &Config, r: &Row) -> &'static str {
     let lift = with.f64("slide.incline_deg").unwrap_or(0.0).to_radians().sin().abs() * 9.81;
     for t in screw_tables(&with) {
         // `BallScrew` reads `[screw]`: the config with this table copied there.
-        let shell = with.to_text().ok().and_then(|text| text.parse::<toml::Table>().ok()).and_then(|mut all| {
-            let own = all.get(&t)?.clone();
-            all.insert("screw".into(), own);
-            Config::parse(&toml::to_string(&all).ok()?).ok()
+        let shell = with.get(&t).ok().map(|own| {
+            let mut all = with.clone();
+            all.table_mut().insert("screw".into(), own.clone());
+            all
         });
         let Some(Ok(screw)) = shell.map(|c| BallScrew::from_config(&c)) else { return "config" };
         let (speed, acceleration) = axis_limits(&with, t.strip_prefix("screw_"));

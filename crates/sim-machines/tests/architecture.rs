@@ -127,6 +127,7 @@ fn no_machine_name_outside_its_crate() {
         let name = crate_name.trim_start_matches("machine-");
         [name.to_string(), name.replace('-', "_"), name.replace('-', " "), name.replace('-', "")]
     };
+    let mut found = Vec::new();
     // `sim-netlist` is no machine of its own to be named, but is scanned like the machines for the others' names.
     for machine in names.iter().filter(|n| n.starts_with("machine-")) {
         // A machine may not name another machine either, but the one it is built on.
@@ -153,24 +154,31 @@ fn no_machine_name_outside_its_crate() {
                 let named = text
                     .match_indices(variant.as_str())
                     .any(|(at, _)| !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric()));
-                assert!(!named, "{} names the machine '{variant}'", file.display());
+                if named {
+                    found.push(format!("{} names the machine '{variant}'", file.display()));
+                }
             }
         }
     }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from
 /// methods the wrapper does forward, or asks both machines. The mass matrix and the momenta are asked by the base alone, of
-/// the machine it carries; the cylinders are on the base.
+/// the machine it carries; the cylinders are on the base. The tool under a contact stands aside with the base and with the rods, which `tool_state` puts in. A rigid model of the machine alone would be without its cylinders,
+/// so the default refuses it.
 const NOT_FORWARDED: &[(&str, &str)] = &[
     ("*", "signals"),
     ("*", "adopt_state"),
     ("MoverTrack", "modes_small_amplitude"),
     ("MoverTrack", "sway_modes"),
+    ("Based", "contact_tool"),
     ("Based", "speed_mass"),
     ("Based", "speed_momenta"),
+    ("Pneumatic", "contact_tool"),
     ("Pneumatic", "speed_mass"),
     ("Pneumatic", "speed_momenta"),
+    ("Pneumatic", "rigid_model"),
 ];
 
 /// The names of the methods in the block that opens at `from`, up to the brace that closes it at the line's start.

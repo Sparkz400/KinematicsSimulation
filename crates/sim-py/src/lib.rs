@@ -6,6 +6,7 @@
 //! Every long call releases the GIL, so Python threads can run several at once.
 
 mod design;
+mod export;
 mod insight;
 mod practice;
 
@@ -147,7 +148,7 @@ impl PyConfig {
             (Some(text), None) => (Some(text.to_string()), Some("text".to_string())),
             (None, Some(path)) => (
                 Some(
-                    std::fs::read_to_string(&path)
+                    sim_core::files::read_to_string(&path)
                         .map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))?,
                 ),
                 Some(path.display().to_string()),
@@ -495,6 +496,7 @@ fn run(
                     sim.command(Command::Disable).map_err(|e| tr.tr(e.key).to_string())?;
                 }
                 sim.step();
+                sim.check().map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             }
             Ok((ids, columns, sim.pick_refused.map(|why| tr.tr(why).to_string())))
         })
@@ -543,7 +545,8 @@ fn analyze(
                 Some(points) => analyse_trajectory_with(&mut sim, points, false),
                 None => analyse_cycle_with(&mut sim, false),
             }
-            .map_err(|e| tr.tr(e.key).to_string())?;
+            .map_err(|e| sim.told(e))
+            .map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             Ok((motors, load))
         })
         .map_err(PyValueError::new_err)?;
@@ -1040,7 +1043,7 @@ fn sizing(
 }
 
 /// Every catalogue part of a kind ("coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain",
-/// "scale", "cable_chain", "buffer", "screw_bearing" or "rope")
+/// "scale", "cable_chain", "buffer", "screw_bearing", "rope", "pulley", "safety_device" or "safety_relay")
 /// in place of the config's on its cycle, all else as it is, as `sim-cli search --part` tries them: the passing ones first,
 /// the lightest at the top. Columns "part_number" (the name for `parts.<kind>`), "maker", "mass_kg", "passes",
 /// "tightest_check", "tightest_utilisation", "refused" (why the machine does not take the part or cannot run with it, else
@@ -1197,14 +1200,14 @@ fn optimise(
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    sim_core::files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A drive trace: through the mapping file `map` (a vendor export, docs/measurement-procedure.md), or without one in the
 /// simulator's own columns for `motors`; with a mapping and `motors`, its motors have to be as many.
 fn load_trace(tr: &Translations, path: &Path, map: Option<&Path>, motors: &[MotorInfo]) -> Result<Imported, String> {
     let traced = |e: TraceError| tr.tr_arg(e.key, &e.detail).to_string();
-    let text = decode(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let text = decode(&sim_core::files::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     match map {
         Some(map) => {
             let imported = import(&text, &Mapping::parse(&read_text(map)?).map_err(traced)?).map_err(traced)?;
@@ -1770,8 +1773,14 @@ fn modes(py: Python<'_>, config: &PyConfig, axis_index: usize, points: usize) ->
     let rows = py
         .detach(|| -> Result<_, ConfigError> {
             let (sim, pose) = (Sim::new(entry, &cfg)?, cfg.f64s("start.pose")?);
-            let rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, i, points);
-            let small = sim_components::analysis::small_amplitude_along(sim.machine.as_ref(), &pose, i, &rows);
+            let mut rows = sim_components::analysis::modes_along(sim.machine.as_ref(), &pose, i, points);
+            let mut small = sim_components::analysis::small_amplitude_along(sim.machine.as_ref(), &pose, i, &rows);
+            let attached = sim_components::attachment_modes(
+                &sim_components::catalog::resolve(entry, &cfg)?,
+                sim.machine.as_ref(),
+            )?;
+            let places = rows.iter_mut().map(|r| &mut r.1).chain(small.iter_mut().flatten());
+            sim_components::join_modes(&attached, places);
             Ok((rows, small))
         })
         .map_err(|e| config_error(entry, e))?;
@@ -2144,7 +2153,8 @@ fn fmu_parts(config: &PyConfig, binaries: &[PathBuf], fmi: u8, lang: &str) -> Py
     let model = sim_fmi::Model::for_export(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
     let read = |binary: &PathBuf| {
         let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
+        let bytes =
+            sim_core::files::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
         Ok::<_, PyErr>((name, bytes?))
     };
     Ok((model, binaries.iter().map(read).collect::<PyResult<_>>()?))
@@ -2226,6 +2236,7 @@ fn fault_run<'py>(
             }
             for _ in 0..steps as u64 {
                 sim.step();
+                sim.check().map_err(|e| tr.tr_arg(e.key(), e.detail()))?;
             }
             Ok(sim)
         })
@@ -2398,6 +2409,7 @@ impl PySim {
         }
         for _ in 0..steps as u64 {
             self.sim.step();
+            self.sim.check().map_err(|e| PyValueError::new_err(texts(self.entry).tr_arg(e.key(), e.detail())))?;
             self.tally.step(&self.sim);
         }
         self.signal_dict(py)
@@ -2682,11 +2694,13 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::profile_choices, m)?)?;
     m.add_function(wrap_pyfunction!(design::capability, m)?)?;
     m.add_function(wrap_pyfunction!(design::cad, m)?)?;
+    m.add_function(wrap_pyfunction!(export::export, m)?)?;
     m.add_function(wrap_pyfunction!(design::linearise, m)?)?;
     m.add_function(wrap_pyfunction!(design::error_budget, m)?)?;
     m.add_function(wrap_pyfunction!(design::learn, m)?)?;
     m.add_function(wrap_pyfunction!(aas, m)?)?;
     m.add_function(wrap_pyfunction!(design::line, m)?)?;
+    m.add_function(wrap_pyfunction!(design::cell, m)?)?;
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
@@ -2696,6 +2710,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::supply_networks, m)?)?;
     m.add_function(wrap_pyfunction!(practice::performance_level, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::contact_limits, m)?)?;
     m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
     m.add_function(wrap_pyfunction!(practice::strength, m)?)?;
     m.add_function(wrap_pyfunction!(practice::full_physics, m)?)?;

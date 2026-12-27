@@ -350,38 +350,40 @@ fn the_default_cycle_keeps_its_figures() {
     // peak path error rises from 8.484 to 8.745 µm. Same tolerance for both.
     let mut previous = ENTRY.config();
     previous.set_text("drive.velocity_kp_nm_s_rad=0.36").unwrap();
+    previous.set_text("motor.rotor_inertia_kgm2 = 1.7e-4").unwrap();
     assert_figures("hexapod", &cycle_figures(previous), &BEFORE, 1e-3);
+    // 27 December 2026: recorded with the rotors' holding brakes (motor_brake), peak torques up to a fifth higher.
     const RETUNED: [f64; 30] = [
-        1.0069284605655067,
-        0.30208786898600726,
-        12.661392943979859,
-        1.1140894318270276,
-        0.6706727557403372,
-        0.24813294054633103,
-        4.272222070021199,
-        0.24146124454337606,
-        1.12891291859744,
-        0.4745571729667485,
-        30.85887334239439,
-        4.277683116396131,
-        0.9732882226606403,
-        0.4355322316291119,
-        29.974625855078443,
-        3.3581276736023056,
-        0.8817201187499555,
-        0.34844408321002446,
-        20.44548192517746,
-        0.6825549080940911,
-        1.108158146060473,
-        0.3589589990558158,
-        15.197673644158593,
-        0.9671698687707001,
-        8.745483787236222e-06,
-        2.1658137547989636e-06,
-        1.1827454447298219e-05,
-        1.3457058948282667e-05,
-        3.9170003262964984e-06,
-        2.560986292031868e-05,
+        1.1361345460521486,
+        0.3391112249612925,
+        13.372596054307035,
+        1.7531066154135606,
+        0.7013480148356008,
+        0.25959930217863025,
+        4.384980994404631,
+        0.33720706941192374,
+        1.354152406198979,
+        0.5373689870361166,
+        32.77379561079604,
+        6.004653121675465,
+        1.1871340938524493,
+        0.4925648043989697,
+        31.614030542175282,
+        4.838369745268321,
+        0.9945436995330935,
+        0.37933308897317364,
+        21.153692691521506,
+        1.32354568809672,
+        1.2145596031405936,
+        0.3894033669280928,
+        15.760611072893035,
+        1.4645533499528807,
+        9.200223019937387e-6,
+        2.259526290225297e-6,
+        1.2327497027775464e-5,
+        1.3810894059350323e-5,
+        4.03950935050955e-6,
+        2.6371228297793785e-5,
     ];
     assert_figures("hexapod", &cycle_figures(ENTRY.config()), &RETUNED, 1e-3);
 }
@@ -419,25 +421,25 @@ fn assert_figures(id: &str, got: &[f64], want: &[f64], tol: f64) {
 /// couple's force F_i = -(M_i x u_i) / L_i at the joint, moment b_i x F_i. `rotor_gyroscopic` gives that wrench to 1e-7,
 /// each leg's force square to its joint's velocity (no power), and the dynamics' bias moves by -J^-T of it.
 /// h is the chain's: on a rigid state the frame momentum of the machine (`JointMachine`: the drive's rotor inertia times
-/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = -0.185583 N m s per m/s: the screw, a
+/// its speed, ratio times q') is the mechanism's with J i q' along each leg. J i = -0.242132 N m s per m/s: the screw, a
 /// right-hand thread, turns about -u as the nut pushes the leg out along u; the rotor's
-/// 2.9537e-4 kg m^2 (the motor's 1.7e-4 with the screw's and the coupling's) times 2 pi / 0.01 m.
+/// 3.8537e-4 kg m^2 (the motor's 2.6e-4 with the screw's and the coupling's) times 2 pi / 0.01 m.
 /// By hand at home (leg 1: u = (-0.471222, -0.090806, 0.877328), L = 0.5471158 m), the platform moving at 0.1 m/s
 /// along x: q' = u . v = -0.0471222 m/s, u' = (v - u q') / L = (0.142191, -0.0078209, 0.0755628) 1/s, h = J i q' =
-/// 8.7451e-3 N m s, so the leg gives its rotor h |u'| = 1.410e-3 N m and the platform F = h (u x u') / L =
-/// (0, 2.56312e-3, 2.65289e-4) N at its joint.
+/// 1.14098e-2 N m s, so the leg gives its rotor h |u'| = 1.840e-3 N m and the platform F = h (u x u') / L =
+/// (0, 3.34412e-3, 3.46125e-4) N at its joint.
 #[test]
 fn the_rotors_turning_with_their_legs_push_the_platform_as_their_momentum_turns() {
     let mut cfg = ENTRY.config();
     cfg.set_text("effects.rotor_gyroscopic = true").unwrap();
     let mech = mechanism(&cfg);
-    assert!((mech.rotor_spin + 0.185583).abs() < 1e-6, "{}", mech.rotor_spin);
+    assert!((mech.rotor_spin + 0.242132).abs() < 1e-6, "{}", mech.rotor_spin);
     let home = [0.0, 0.0, 0.48, 0.0, 0.0, 0.0];
     let at_home = mech.geo.legs(&home);
     let v = [0.1, 0.0, 0.0, 0.0, 0.0, 0.0];
     let rates: [f64; 6] = std::array::from_fn(|i| dot(at_home.u[i], [0.1, 0.0, 0.0]));
     let first = mech.rotor_gyroscopic(&at_home, &v, &[rates[0], 0.0, 0.0, 0.0, 0.0, 0.0]);
-    let hand = [0.0, 2.56312e-3, 2.65289e-4];
+    let hand = [0.0, 3.34412e-3, 3.46125e-4];
     for k in 0..3 {
         assert!((first[k] - hand[k]).abs() < 1e-8, "leg 1 at home: {first:?} against {hand:?} by hand");
     }

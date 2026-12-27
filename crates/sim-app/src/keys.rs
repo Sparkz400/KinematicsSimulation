@@ -26,6 +26,7 @@ enum What {
     Isolate,
     ShowAll,
     Follow,
+    SaveView,
     Export,
 }
 
@@ -48,7 +49,7 @@ const fn of(keys: (Modifiers, Key), what: What, help: &'static str, writing: boo
 }
 
 /// Those with more modifiers first: Ctrl+Z also fits Ctrl+Shift+Z.
-const SHORTCUTS: [Shortcut; 18] = [
+const SHORTCUTS: [Shortcut; 19] = [
     of((CTRL_SHIFT, Key::S), What::SaveAs, "key-save-as", true, true),
     of((CTRL, Key::S), What::Save, "key-save", true, true),
     of((CTRL, Key::O), What::Open, "key-open", true, true),
@@ -67,10 +68,16 @@ const SHORTCUTS: [Shortcut; 18] = [
     of((Modifiers::NONE, Key::H), What::Hide, "key-hide", false, true),
     of((Modifiers::NONE, Key::I), What::Isolate, "key-isolate", false, true),
     of((Modifiers::NONE, Key::F), What::Follow, "key-follow", false, true),
+    of((Modifiers::NONE, Key::V), What::SaveView, "key-save-view", false, true),
 ];
 
+/// The views saved of the machine, first to ninth.
+const VIEWS: [Key; 9] =
+    [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+
 /// What works by itself, by egui or by the 3D view, and is worth knowing: the names of the keys, and what they do.
-const ELSEWHERE: [(&[&str], &str); 6] = [
+const ELSEWHERE: [(&[&str], &str); 7] = [
+    (&["key-name-digits"], "key-show-view"),
     (&["key-name-ctrl", "C", "X", "V"], "key-clipboard"),
     (&["key-name-tab"], "key-tab"),
     (&["key-name-enter"], "key-enter"),
@@ -125,6 +132,10 @@ pub fn pressed(
             actions.extend(action(s.what, model, panels, timeline, (overlays, measuring), span));
         }
     }
+    if !writing && !focused && !panels.simple {
+        let shown = VIEWS.iter().position(|key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, *key)));
+        actions.extend(shown.map(Action::ShowView));
+    }
 }
 
 fn action(
@@ -160,6 +171,7 @@ fn action(
         What::Isolate => Action::IsolatePicked,
         What::ShowAll => Action::Shown(Default::default()),
         What::Follow => Action::Overlays(Overlays { follow: !overlays.follow, ..overlays }),
+        What::SaveView => Action::SaveView(String::new()),
         What::Leave if measuring => Action::Measure(None),
         What::Leave if panels.place => Action::Panels(PanelState { place: false, place_after: None, ..panels }),
         What::Leave if panels.part.is_some() => Action::Panels(PanelState { part: None, ..panels }),

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Machine simulator</title>
 <style>
-  :root { --bg: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #d9d9de; --ok: #1a7f37; --fail: #c62828; --accent: #2457c5; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ececf0; --muted: #a0a0a8; --line: #36363c; --ok: #4cc26a; --fail: #ff6b6b; --accent: #7ea2ff; } }
+  :root { --bg: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #d9d9de; --ok: #1a7f37; --fail: #c62828; --accent: #2457c5; --back: #f3f5f8; --slab: #c3c8cf; --force: #d32f2f; --torque: #7b46dd; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ececf0; --muted: #a0a0a8; --line: #36363c; --ok: #4cc26a; --fail: #ff6b6b; --accent: #7ea2ff; --back: #22272f; --slab: #39424e; --force: #ff5a52; --torque: #b28cff; } }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
   main { max-width: 1100px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 1.3rem; margin: 0 0 4px; }
@@ -28,11 +28,18 @@
   #status { color: var(--muted); white-space: pre-line; } #error { color: var(--fail); white-space: pre-wrap; }
   .scroll { overflow-x: auto; }
   .view { position: relative; margin: 8px 0 16px; }
-  canvas#view { display: block; width: 100%; height: min(60vh, 520px); border: 1px solid var(--line); border-radius: 6px; touch-action: pan-y; cursor: grab; }
+  canvas#view { display: block; width: 100%; height: min(60vh, 520px); border: 1px solid var(--line); border-radius: 6px; background: var(--back); touch-action: pan-y; cursor: grab; }
   #viewtools { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+  #viewtools[hidden] { display: none; }
   #viewtools button { padding: 2px 9px; font-size: 16px; line-height: 1.3; }
   #viewhint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0; transition: opacity .3s; background: rgba(0,0,0,.35); color: #fff; font-size: 18px; text-align: center; border-radius: 6px; }
   #viewhint.on { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { #viewhint { transition: none; } }
+  canvas#view:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; } canvas#view:active { cursor: grabbing; }
+  #noview { position: absolute; inset: 0; margin: 0; padding: 24px; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 1.05rem; } #noview[hidden] { display: none; }
+  #forcelist { margin: -8px 0 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #forcelist span { display: inline-block; margin-right: 14px; } #forcerows b { display: inline-block; min-width: 3.5em; text-align: right; }
+  #forcelist i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; background: var(--force); } #forcelist i.torque { border-radius: 50%; background: var(--torque); }
   canvas.plot[hidden] { display: none; }
   canvas.plot { display: block; width: 100%; height: 190px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
   #legend { position: absolute; left: 8px; top: 8px; padding: 4px 8px; border-radius: 6px; background: var(--bg); opacity: .85; font: 13px/1.4 ui-monospace, monospace; pointer-events: none; white-space: pre; }
@@ -55,7 +62,7 @@
   .figures div { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; min-width: 150px; } .figures b { display: block; font-size: 1.25rem; }
   .light { font-size: 1.1rem; font-weight: 600; } .light::before { content: "●"; margin-right: 8px; font-size: 1.4rem; vertical-align: -2px; }
   .light.red::before { color: var(--fail); } .light.amber::before { color: #e0a100; } .light.green::before { color: var(--ok); }
-  @media (max-width: 600px) { main { padding: 12px; } th, td { padding: 3px 4px; } }
+  @media (max-width: 600px) { main { padding: 12px; } th, td { padding: 3px 4px; } #viewtools { top: auto; bottom: 8px; right: auto; left: 8px; } #scale { width: 120px; } }
 </style>
 </head>
 <body>
@@ -105,12 +112,17 @@ line,0.5,-0.4</textarea>
   </div>
   <div class="row">
     <button id="play" disabled data-t="web-pause">Pause</button> <button id="restart" disabled data-t="web-restart">Restart</button>
+    <label data-th="web-forces-hint"><input type="checkbox" id="forces"> <span data-t="web-forces">Forces and torques</span></label>
     <span id="viewnote" class="muted" data-t="web-view-help">Drag to turn, Ctrl + wheel to zoom.</span>
   </div>
   <p id="stale-view" class="stalenote" role="status" hidden data-t="web-stale-view"></p>
-  <div class="view"><canvas id="view" aria-label="The machine in 3D"></canvas><div id="legend"></div><div id="scale" title=""></div>
+  <div class="view"><canvas id="view" tabindex="0" role="img" data-tl="web-view-label" aria-label="The machine in 3D"></canvas><p id="noview" role="alert" hidden></p><div id="legend"></div><div id="scale" title=""></div>
     <div id="viewtools"><button id="zin" data-ta="web-zoom-in">+</button><button id="zout" data-ta="web-zoom-out">−</button><button id="vfit" data-t="web-view-fit">Fit</button></div>
     <div id="viewhint" aria-hidden="true"></div></div>
+  <div id="forcelist" hidden>
+    <p class="muted"><span><i class="force"></i><span data-t="web-force-key"></span></span><span><i class="torque"></i><span data-t="web-torque-key"></span></span></p>
+    <div id="forcerows"></div>
+  </div>
   <div class="expert">
   <div class="row">
     <label for="trailscale" data-t="web-trail-scale">Trail red at following error [mm]</label> <input type="number" id="trailscale" value="2" min="0.0001" step="any">
@@ -215,11 +227,12 @@ onmessage = ({ data }) => {
     return;
   }
   if (data.frame !== undefined) {
-    // Steps batched per message; the frame goes back as a transferred copy, the module's memory stays here.
-    const ptr = wasm.frame(data.frame);
+    // Steps batched per message; the frame goes back as a copy in the room the page sent, the module's memory stays here.
+    const ptr = wasm.frame(data.frame), size = wasm.frame_len();
     if (!ptr) { postMessage({ id: data.id, error: JSON.parse(answer()).error }); return; }
-    const frame = new Float32Array(wasm.memory.buffer, ptr, wasm.frame_len()).slice();
-    postMessage({ id: data.id, frame }, [frame.buffer]);
+    const frame = data.room?.byteLength >= 4 * size ? data.room : new ArrayBuffer(6 * 4 * Math.ceil(size / 4));
+    new Float32Array(frame).set(new Float32Array(wasm.memory.buffer, ptr, size));
+    postMessage({ id: data.id, frame }, [frame]);
     return;
   }
   current = data.id;
@@ -227,10 +240,76 @@ onmessage = ({ data }) => {
   postMessage(code === 0 ? { id: data.id, json } : { id: data.id, error: JSON.parse(json).error });
 };
 </script>
+<!-- The 3D view's arithmetic, without the page: the test `the_camera_by_hand` runs it in Node. -->
+<script id="camera">
+"use strict";
+const FOV = 0.8; // the picture's height, rad
+const unit = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// The camera { yaw, pitch, zoom, pan, fitted } looks at the machine's middle and `pan` (m) from `zoom` times the distance
+// `fitted`. The picture's right, its up and the way back to the camera, in the scene (z up).
+function cameraAxes({ yaw, pitch }) {
+  const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+  return [[-sy, cy, 0], [-sp * cy, -sp * sy, cp], [cp * cy, cp * sy, sp]];
+}
+// How far off the box from `low` to `high` fills a picture `aspect` times as wide as high, with a margin.
+function fitDistance(low, high, camera, aspect) {
+  const [right, up, back] = cameraAxes(camera), t = Math.tan(FOV / 2), half = high.map((v, i) => (v - low[i]) / 2);
+  let most = 1e-3;
+  for (let i = 0; i < 8; i++) {
+    const corner = half.map((v, k) => i >> k & 1 ? v : -v);
+    most = Math.max(most, dot(corner, back) + Math.max(Math.abs(dot(corner, right)) / aspect, Math.abs(dot(corner, up))) / t);
+  }
+  return 1.08 * most;
+}
+// Widens the box, about its middle, to the point (x, y, z) of a frame `f`, where a machine reaches out of its start pose's;
+// whether it had to (a machine without a tool point has NaN there).
+function reachOut({ centre, low, high }, f, first) {
+  let out = false;
+  for (let i = 0; i < 3; i++) {
+    const far = Math.abs(f[first + i] - centre[i]);
+    if (far > high[i] - centre[i] + 1e-6) { low[i] = centre[i] - far; high[i] = centre[i] + far; out = true; }
+  }
+  return out;
+}
+// Moves the camera so that the scene follows a drag by (x, y), in halves of the picture's height, y down.
+function panCamera(camera, x, y) {
+  const [right, up] = cameraAxes(camera), k = camera.fitted * camera.zoom * Math.tan(FOV / 2);
+  camera.pan = camera.pan.map((v, i) => v - right[i] * x * k + up[i] * y * k);
+}
+// Zooms so that what lies at (x, y) of the picture (-1 to 1, y up), as far off as the machine's middle, stays there.
+function zoomCamera(camera, zoom, x = 0, y = 0, aspect = 1) {
+  const was = camera.zoom, [right, up] = cameraAxes(camera);
+  camera.zoom = Math.max(0.05, Math.min(20, zoom));
+  const k = camera.fitted * (was - camera.zoom) * Math.tan(FOV / 2);
+  camera.pan = camera.pan.map((v, i) => v + (right[i] * x * aspect + up[i] * y) * k);
+}
+// The matrix (column by column, as WebGL takes it) of the camera that looks at `at`, and where it stands.
+function cameraMatrix(out, eye, { yaw, pitch, zoom, fitted }, at, aspect, near, far) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), d = fitted * zoom;
+  const f = 1 / Math.tan(FOV / 2), a = (far + near) / (near - far), b = 2 * far * near / (near - far);
+  eye[0] = at[0] + d * cp * cy; eye[1] = at[1] + d * cp * sy; eye[2] = at[2] + d * sp;
+  const across = -sy * at[0] + cy * at[1], high = -sp * cy * at[0] - sp * sy * at[1] + cp * at[2], back = cp * cy * at[0] + cp * sy * at[1] + sp * at[2] + d;
+  out[0] = -f / aspect * sy; out[4] = f / aspect * cy; out[8] = 0; out[12] = -f / aspect * across;
+  out[1] = -f * sp * cy; out[5] = -f * sp * sy; out[9] = f * cp; out[13] = -f * high;
+  out[2] = a * cp * cy; out[6] = a * cp * sy; out[10] = a * sp; out[14] = b - a * back;
+  out[3] = -cp * cy; out[7] = -cp * sy; out[11] = -sp; out[15] = back;
+}
+// The matrix of a map drawn with parallel rays that come from `from` (length 1): `wide` either way of `at` and `deep` before
+// and behind it.
+function flatCamera(out, from, at, wide, deep) {
+  const right = Math.abs(from[2]) > 0.999 ? [1, 0, 0] : unit([-from[1], from[0], 0]);
+  const up = [from[1] * right[2] - from[2] * right[1], from[2] * right[0] - from[0] * right[2], from[0] * right[1] - from[1] * right[0]];
+  for (let i = 0; i < 3; i++) { out[4 * i] = right[i] / wide; out[4 * i + 1] = up[i] / wide; out[4 * i + 2] = -from[i] / deep; out[4 * i + 3] = 0; }
+  out[12] = -dot(right, at) / wide; out[13] = -dot(up, at) / wide; out[14] = dot(from, at) / deep; out[15] = 1;
+}
+// The floor grid's cell for a machine of this radius, m: a power of ten, some five to fifty over the machine.
+const gridCell = (radius) => 10 ** Math.floor(Math.log10(radius * 0.4));
+</script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const HEAD = 8, RECORD = 20, OBSTACLE_MESH = 2, SAMPLE_HEAD = 5, MOTOR_SIGNALS = 5;
+const HEAD = 9, RECORD = 24, SAMPLE_HEAD = 5, MOTOR_SIGNALS = 5;
 let T = {}; // the page's texts in the chosen language (request 7)
 const tr = (key, arg) => (T[key] ?? key).replace("{ $arg }", arg ?? "");
 
@@ -260,7 +339,7 @@ function worker() {
   };
   // progress(seconds, runs, of): the seconds simulated so far and the runs done, while the request runs; early(json): what it
   // says before its answer.
-  return { call: (kind, text, progress, early) => send({ kind, text }, [], progress, early), frame: (seconds) => send({ frame: seconds }), load: (module) => send({ module }), stop };
+  return { call: (kind, text, progress, early) => send({ kind, text }, [], progress, early), frame: (seconds, room) => send({ frame: seconds, room }, room ? [room] : []), load: (module) => send({ module }), stop };
 }
 const viewer = worker(), desk = worker();
 let analyst = worker();
@@ -306,6 +385,7 @@ async function loadTexts() {
   for (const el of document.querySelectorAll("[data-th]")) el.title = tr(el.dataset.th);
   for (const el of document.querySelectorAll("[data-tp]")) el.placeholder = tr(el.dataset.tp);
   for (const el of document.querySelectorAll("[data-ta]")) el.setAttribute("aria-label", el.title = tr(el.dataset.ta));
+  for (const el of document.querySelectorAll("[data-tl]")) el.setAttribute("aria-label", tr(el.dataset.tl));
   $("play").textContent = tr(view.playing ? "web-pause" : "web-play");
 }
 
@@ -457,20 +537,20 @@ function plot(canvas, opts) {
 const store = { data: null, size: 0, count: 0, start: 0, cap: 0 };
 function resetStore(sample) {
   store.size = sample; store.cap = 60000; store.data = new Float32Array(sample * store.cap); store.count = store.start = 0;
-  trail.points = []; trail.dirty = true;
+  trail.clear();
 }
 function storeSamples(frame, from, n) {
   for (let i = 0; i < n; i++) {
-    const s = frame.subarray(from + i * store.size, from + (i + 1) * store.size);
-    store.data.set(s, ((store.start + store.count) % store.cap) * store.size);
+    const s = from + i * store.size, to = ((store.start + store.count) % store.cap) * store.size;
+    for (let k = 0; k < store.size; k++) store.data[to + k] = frame[s + k];
     if (store.count < store.cap) store.count++; else store.start = (store.start + 1) % store.cap;
-    if (Number.isFinite(s[1])) trail.add(s[1], s[2], s[3], s[4]);
+    if (Number.isFinite(frame[s + 1])) trail.add(frame[s + 1], frame[s + 2], frame[s + 3], frame[s + 4]);
   }
 }
 // Per pixel column of a time plot: the lowest and highest of one signal (`at`: its float in a sample, lowest; +1 highest).
-function columns(t0, t1, width, at) {
+function columns(from, t0, t1, width, at) {
   const lo = new Float32Array(width).fill(NaN), hi = new Float32Array(width).fill(NaN);
-  for (let i = 0; i < store.count; i++) {
+  for (let i = from; i < store.count; i++) {
     const o = ((store.start + i) % store.cap) * store.size, t = store.data[o];
     if (t < t0) continue;
     const c = Math.floor((t - t0) / (t1 - t0) * width);
@@ -482,17 +562,19 @@ function columns(t0, t1, width, at) {
   return [lo, hi];
 }
 function drawTimePlots() {
-  if (!view.fit || !store.count) return;
-  const last = store.data[((store.start + store.count - 1) % store.cap) * store.size];
+  if (!view.fit || !store.count || !$("plot-torque").clientWidth) return; // the simple mode hides them
+  const time = (i) => store.data[((store.start + i) % store.cap) * store.size], last = time(store.count - 1);
   const span = Math.min(60, Math.max(0.1, +$("window").value || 5)), t0 = Math.max(0, last - span), t1 = Math.max(t0 + span, last);
+  let from = 0; // the window's first sample, by halves
+  for (let to = store.count; from < to;) { const m = (from + to) >> 1; if (time(m) < t0) from = m + 1; else to = m; }
   const plots = [["plot-torque", 0, 1, "web-torque-axis"], ["plot-speed", 2, 3, "web-speed-axis"], ["plot-error", 4, null, "web-error-axis"]];
   for (const [id, actual, set, ylabel] of plots) {
     const canvas = $(id), width = Math.max(1, Math.round((canvas.clientWidth - 66) * devicePixelRatio));
     const series = [];
     view.fit.motors.forEach((_, k) => {
       const base = SAMPLE_HEAD + 2 * MOTOR_SIGNALS * k, colour = COLOURS[k % COLOURS.length];
-      if (set !== null) series.push({ colour, dash: true, cols: columns(t0, t1, width, base + 2 * set) });
-      series.push({ colour, cols: columns(t0, t1, width, base + 2 * actual) });
+      if (set !== null) series.push({ colour, dash: true, cols: columns(from, t0, t1, width, base + 2 * set) });
+      series.push({ colour, cols: columns(from, t0, t1, width, base + 2 * actual) });
     });
     plot(canvas, { x: [t0, t1], xlabel: tr("web-time-axis"), ylabel: tr(ylabel), series });
   }
@@ -503,73 +585,272 @@ function showKeys() {
   $("sweepmotor").innerHTML = (view.fit?.motors ?? []).map((m, k) => `<option value="${k}">${esc(m.name)}</option>`).join("");
 }
 
-// The trail's colour: following error over the scale set on the page, blue at none, yellow at half, red at the
-// scale, magenta beyond it (as the app's heat scale, scene::heat_color).
-function trailColour(gap, scale) {
-  const h = gap / scale;
-  if (!Number.isFinite(h)) return [0.6, 0.6, 0.6];
-  if (h > 1) return [0.9, 0.2, 0.9];
-  const S = [[0.15, 0.3, 0.75], [0.95, 0.8, 0.1], [0.95, 0.1, 0.05]], at = 2 * Math.max(0, h), i = at < 1 ? 0 : 1, f = at - i;
-  return S[i].map((c, j) => c + (S[i + 1][j] - c) * f);
-}
+// ---- The 3D view: the viewer worker steps the machine; each frame holds a head, one record per part, per obstacle and per
+// arrow of a force or torque, then the samples since the last frame (lib.rs). Scene axes: z up.
+const cam = { yaw: -0.9, pitch: 0.45, zoom: 1, pan: [0, 0, 0], fitted: 1 };
+const HOME = { ...cam, pan: [0, 0, 0] };
+// `goal`: the camera a button, a key or a double-click asked for, glided to; `changed`: the picture is no longer what is drawn;
+// `fresh`: the frame is not in the graphics card's buffers yet; `seen`: the canvas is on screen.
+const view = { gl: null, fit: null, frame: null, spare: null, goal: null, width: 0, height: 0, seen: true, changed: false, fresh: false, plots: false, playing: true, last: 0, owed: 0, pending: false, run: 0, plotted: 0, names: [], naming: false };
+const calm = matchMedia("(prefers-reduced-motion: reduce)"), dark = matchMedia("(prefers-color-scheme: dark)"), touch = matchMedia("(pointer: coarse)");
+
+// The tool's trail: x, y, z and its distance from the plan a sample, -1 where nothing is planned; `from` on is not uploaded yet.
+const TRAIL = 40000;
 const trail = {
-  points: [], dirty: true,
+  data: new Float32Array(4 * TRAIL), count: 0, from: 0,
   add(x, y, z, gap) {
-    if (this.points.length >= 4 * 40000) this.points.splice(0, 4 * 20000);
-    this.points.push(x, y, z, gap); this.dirty = true;
+    if (this.count === TRAIL) { this.data.copyWithin(0, 2 * TRAIL); this.count = TRAIL / 2; this.from = 0; }
+    const o = 4 * this.count++;
+    this.data[o] = x; this.data[o + 1] = y; this.data[o + 2] = z; this.data[o + 3] = Number.isFinite(gap) ? gap : -1;
   },
+  clear() { this.count = this.from = 0; change(); },
 };
 
-// ---- The 3D view: the viewer worker steps the machine; each frame holds a head, one record per part and per
-// obstacle (mesh, 4 × 4 matrix column by column, colour), then the samples since the last frame. Scene axes: z up.
-const view = { gl: null, meshes: [], fit: null, frame: null, yaw: -0.9, pitch: 0.45, zoom: 1, pan: [0, 0, 0], pans: false, playing: true, last: 0, owed: 0, pending: false, run: 0, plotted: 0 };
-
-const VS = `#version 300 es
-in vec3 p; in vec3 n; uniform mat4 vp, model; out vec3 wn;
-void main() { wn = normalize(transpose(inverse(mat3(model))) * n); gl_Position = vp * model * vec4(p, 1.0); }`;
-const FS = `#version 300 es
-precision mediump float; in vec3 wn; uniform vec3 color, light; uniform float alpha; out vec4 o;
-void main() { float d = abs(dot(normalize(wn), light)); o = vec4(color * (0.35 + 0.65 * d), alpha); }`;
-const LINE_VS = `#version 300 es
-in vec3 p; in vec3 c; uniform mat4 vp; out vec3 vc;
-void main() { vc = c; gl_Position = vp * vec4(p, 1.0); }`;
-const LINE_FS = `#version 300 es
-precision mediump float; in vec3 vc; out vec4 o;
-void main() { o = vec4(vc, 1.0); }`;
-
-// Unit cube (side 1) and cylinder (diameter and length 1, axis y), centred on the origin: [positions, normals].
-function cube() {
-  const p = [], n = [];
-  for (let axis = 0; axis < 3; axis++) for (const s of [-0.5, 0.5]) {
-    const [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
-    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
-      const q = [0, 0, 0], m = [0, 0, 0];
-      q[axis] = s; q[u] = a / 2; q[v] = b / 2; m[axis] = Math.sign(s);
-      p.push(...q); n.push(...m);
+// The meshes by the numbers lib.rs gives (`*_MESH`). A vertex has its place in the unit mesh, which the record's matrix
+// stretches to the part, and beside it a way in the part's own `edge` (m): a bevel, a bolt, a rim or a ball keeps its shape
+// whatever the part's proportions, and every part of a kind is one mesh drawn many times.
+const [BOX, ROUND, OBSTACLE, WEDGE, LINE, SCREW, PROFILE, PLATE, MOTOR, ROUND_MOTOR, PULLEY, ROD, GEARBOX, FORCE, TORQUE] = Array(15).keys();
+const [BODY, STEEL, BLACK, BOLT, PLAIN] = Array(5).keys(); // what a vertex is of; PLAIN: the body without its pattern
+const push = (out, skin, p, o, n) => out.push(...p, skin, ...o, ...n);
+// A box from `lo` to `hi`, its edges bevelled by `b` edges; a bevel has the normals of the faces beside it, so that it
+// catches the light as a rounded edge does.
+function block(out, skin, lo, hi, b) {
+  const corner = (s, axis) => push(out, skin, s.map((v, i) => v > 0 ? hi[i] : lo[i]), s.map((v, i) => i === axis ? 0 : -v * b), s.map((v, i) => i === axis ? v : 0));
+  const quad = (...c) => { for (const i of [0, 1, 2, 0, 2, 3]) corner(...c[i]); };
+  for (let a = 0; a < 3; a++) {
+    const [u, v] = [(a + 1) % 3, (a + 2) % 3], at = (x, y, z) => { const s = []; s[a] = x; s[u] = y; s[v] = z; return s; };
+    for (const s of [1, -1]) {
+      quad([at(s, -1, -1), a], [at(s, 1, -1), a], [at(s, 1, 1), a], [at(s, -1, 1), a]);
+      for (const t of [1, -1]) quad([at(s, t, -1), a], [at(s, t, -1), u], [at(s, t, 1), u], [at(s, t, 1), a]);
     }
   }
-  return [p, n];
+  for (let i = 0; i < 8; i++) { const s = [i & 1, i & 2, i & 4].map((v) => v ? 1 : -1); for (const a of [0, 1, 2]) corner(s, a); }
 }
-function cylinder(k = 32) {
-  const p = [], n = [];
-  for (let i = 0; i < k; i++) {
-    const [a, b] = [2 * Math.PI * i / k, 2 * Math.PI * (i + 1) / k];
-    const [x0, z0, x1, z1] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
-    for (const [x, y, z] of [[x0, -1, z0], [x1, -1, z1], [x1, 1, z1], [x0, -1, z0], [x1, 1, z1], [x0, 1, z0]]) { p.push(x / 2, y / 2, z / 2); n.push(x, 0, z); }
-    for (const y of [-1, 1]) for (const [x, z] of [[0, 0], [x0, z0], [x1, z1]]) { p.push(x / 2, y / 2, z / 2); n.push(0, y, 0); }
+// A turned piece about y: its outline from the bottom to the top as [radius, height, both again in edges, the normal's way
+// out and up where the surface is round]. `at` and `off` move it, `up` = -1 turns it upside down.
+function lathe(out, skin, sides, outline, at = [0, 0, 0], off = [0, 0, 0], up = 1) {
+  const E = 0.05; // the edge the slopes between are taken at
+  for (let i = 1; i < outline.length; i++) {
+    const [a, b] = [outline[i - 1], outline[i]], rise = b[1] - a[1] + E * ((b[3] ?? 0) - (a[3] ?? 0)), way = a[0] - b[0] + E * ((a[2] ?? 0) - (b[2] ?? 0));
+    const l = Math.hypot(rise, way);
+    const point = ([r, y, dr = 0, dy = 0, nr = rise / l, ny = way / l], k) => {
+      const c = Math.cos(2 * Math.PI * k / sides), s = Math.sin(2 * Math.PI * k / sides);
+      push(out, skin, [at[0] + r * c, at[1] + up * y, at[2] + r * s], [off[0] + dr * c, off[1] + up * dy, off[2] + dr * s], [nr * c, up * ny, nr * s]);
+    };
+    for (let k = 0; k < sides; k++) {
+      if (a[0] || a[2]) { point(a, k); point(a, k + 1); point(b, k + 1); }
+      if (b[0] || b[2]) { point(a, k); point(b, k + 1); point(b, k); }
+    }
   }
-  return [p, n];
+}
+// The half circle of a ball or a rounded end of radius 1 edge about height `y`, `r` of its radius in the unit mesh instead.
+const bow = (y, from, to, steps, r = 0) => Array.from({ length: steps + 1 }, (_, i) => {
+  const a = from + (to - from) * i / steps, [c, s] = [Math.max(0, Math.cos(a)), Math.sin(a)];
+  return [r * c, y, r ? 0 : c, s, c, s];
+});
+// Every mesh, its round pieces with `n` sides (small ones with half as many).
+function makeMeshes(n) {
+  const m = Array.from({ length: 15 }, () => []), few = Math.max(6, n / 4), half = n / 2, H = Math.PI / 2;
+  const [lo, hi] = [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]];
+  for (const k of [BOX, OBSTACLE, PROFILE]) block(m[k], BODY, lo, hi, 1);
+  const bar = [[0, -0.5], [0.5, -0.5, -1], [0.5, -0.5, 0, 1], [0.5, 0.5, 0, -1], [0.5, 0.5, -1], [0, 0.5]];
+  for (const k of [ROUND, SCREW]) lathe(m[k], BODY, n, bar);
+  // Half the cube, cut along y: a plate of any outline is drawn as its triangles.
+  const [a, b, c] = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5]], none = [0, 0, 0], q = Math.SQRT1_2;
+  for (const y of [-0.5, 0.5]) for (const [x, z] of [a, b, c]) push(m[WEDGE], BODY, [x, y, z], none, [0, Math.sign(y), 0]);
+  for (const [[x0, z0], [x1, z1], w] of [[a, b, [0, 0, -1]], [b, c, [q, 0, q]], [c, a, [-1, 0, 0]]])
+    for (const p of [[x0, -0.5, z0], [x1, -0.5, z1], [x1, 0.5, z1], [x0, -0.5, z0], [x1, 0.5, z1], [x0, 0.5, z0]]) push(m[WEDGE], BODY, p, none, w);
+  // A strip of a rope, cable or hose: its rounded ends fill the bend to the next one.
+  lathe(m[LINE], BODY, half, [...bow(-0.5, -H, 0, 3, 0.5), ...bow(0.5, 0, H, 3, 0.5)]);
+  // A plate or block, thin along y, a bolt in each corner of both faces.
+  block(m[PLATE], BODY, lo, hi, 0.15);
+  const head = [[0, 0, 0.75, 0], [0, 0, 0.75, 0.5], [0, 0, 0.65, 0.6], [0, 0, 0.35, 0.6], [0, 0, 0.3, 0.3], [0, 0, 0, 0.3]];
+  for (const x of [-1, 1]) for (const z of [-1, 1]) {
+    for (const y of [-1, 1]) lathe(m[PLATE], BOLT, few, head, [x / 2, y / 2, z / 2], [-1.7 * x, 0, -1.7 * z], y);
+    lathe(m[MOTOR], BOLT, few, head, [x / 2, -0.41, z / 2], [-1.25 * x, 0, -1.25 * z]);
+  }
+  // Motors, the shaft towards -y: flange, ribbed body, encoder cap, connector on top (+z).
+  block(m[MOTOR], STEEL, lo, [0.5, -0.41, 0.5], 0.15);
+  block(m[MOTOR], BODY, [-0.43, -0.41, -0.43], [0.43, 0.4, 0.43], 0.5);
+  block(m[MOTOR], BLACK, [-0.4, 0.4, -0.4], [0.4, 0.5, 0.4], 0.3);
+  block(m[MOTOR], BLACK, [-0.1, 0.24, 0.42], [0.1, 0.38, 0.5], 0.2);
+  lathe(m[ROUND_MOTOR], STEEL, n, [[0, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0, 0.5], [0.5, -0.4], [0, -0.4]]);
+  lathe(m[ROUND_MOTOR], BODY, n, [[0.44, -0.4], [0.44, 0.34]]);
+  lathe(m[ROUND_MOTOR], BLACK, n, [[0.44, 0.34], [0.41, 0.34], [0.41, 0.5, 0, -1], [0.41, 0.5, -1], [0, 0.5]]);
+  // A toothed pulley between two flanges.
+  for (const up of [-1, 1]) lathe(m[PULLEY], PLAIN, n, [[0.5, 0.41, -1], [0.5, 0.41, 0.7], [0.5, 0.46, 1], [0.5, 0.5, 0.6], [0, 0.5]], none, none, up);
+  lathe(m[PULLEY], BODY, n, [[0.5, -0.42, -0.3], [0.5, 0.42, -0.3]]);
+  // A thin tube with a ball joint at each end.
+  lathe(m[ROD], BODY, half, [[0.5, -0.5], [0.5, 0.5]]);
+  for (const up of [-1, 1]) {
+    lathe(m[ROD], STEEL, half, bow(0, -H, H, 6), [0, up / 2, 0]);
+    lathe(m[ROD], STEEL, half, [[0.5, 0.5, 0, -2.8], [0.6, 0.5, 0, -2.6], [0.6, 0.5, 0, -1.1], [0.4, 0.5, 0, -0.8]], none, none, up);
+  }
+  // A planetary gearbox: a stepped housing with a ring gear's groove.
+  lathe(m[GEARBOX], BODY, n, [[0, -0.5], [0.48, -0.5], [0.5, -0.48], [0.5, -0.31], [0.465, -0.3], [0.465, -0.02], [0.48, 0], [0.48, 0.25], [0.5, 0.27], [0.5, 0.48], [0.48, 0.5], [0, 0.5]]);
+  lathe(m[FORCE], BODY, few + 4, [[0, 0], [0, 0, 1, 0], [0, 1, 1, -6], [0, 1, 2.4, -6], [0, 1, 0, 0]]);
+  // A torque's arrow, bent by the shader: x the share of its way round, beside it the way out, along the axis and ahead.
+  const rings = n, ring = (u, k, r, ahead, w) => { const t = 2 * Math.PI * k / few, [e, s] = [Math.cos(t), Math.sin(t)]; push(m[TORQUE], BODY, [u, 0, 0], [r * e, r * s, ahead], w ?? [e, s, 0]); };
+  for (let i = 0; i < rings; i++) for (let k = 0; k < few; k++) for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) ring((i + u) / rings, k + v, 1, 0);
+  for (let k = 0; k < few; k++) {
+    for (const v of [0, 1]) { const t = 2 * Math.PI * (k + v) / few; ring(1, k + v, 2.4, 0, [0.93 * Math.cos(t), 0.93 * Math.sin(t), 0.37]); }
+    ring(1, k, 0, 6, [0, 0, 1]);
+    ring(1, k, 2.4, 0, [0, 0, -1]); ring(1, k + 1, 2.4, 0, [0, 0, -1]); ring(1, k, 0, 0, [0, 0, -1]);
+    ring(0, k, 1, 0, [0, 0, -1]); ring(0, k + 1, 1, 0, [0, 0, -1]); ring(0, k, 0, 0, [0, 0, -1]);
+  }
+  return m.map((v) => new Float32Array(v));
 }
 
-// Half the cube, cut along y (WEDGE_MESH): a plate of any outline is drawn as its triangles.
-function wedge() {
-  const p = [], n = [], q = Math.SQRT1_2;
-  const [a, b, c] = [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5]];
-  for (const y of [-0.5, 0.5]) for (const [x, z] of [a, b, c]) { p.push(x, y, z); n.push(0, Math.sign(y), 0); }
-  for (const [[x0, z0], [x1, z1], m] of [[a, b, [0, 0, -1]], [b, c, [q, 0, q]], [c, a, [-1, 0, 0]]])
-    for (const [x, y, z] of [[x0, -0.5, z0], [x1, -0.5, z1], [x1, 0.5, z1], [x0, -0.5, z0], [x1, 0.5, z1], [x0, 0.5, z0]]) { p.push(x, y, z); n.push(...m); }
-  return [p, n];
+// ---- Shaders. A record's floats are the instance's attributes as they are.
+const PLACE = `#version 300 es
+layout(location=0) in vec4 p; layout(location=1) in vec3 o; layout(location=2) in vec3 n;
+layout(location=3) in mat4 m; layout(location=7) in vec4 c; layout(location=8) in vec3 d;
+uniform mat4 vp; uniform int kind;
+vec3 place(out vec3 normal, out vec3 own, out vec3 size) {
+  mat3 s = mat3(m);
+  size = vec3(length(s[0]), length(s[1]), length(s[2]));
+  mat3 r = mat3(s[0] / size.x, s[1] / size.y, s[2] / size.z);
+  if (kind == ${TORQUE}) { // about the matrix's y, c.b radians round
+    float a = c.b * p.x, way = sign(c.b);
+    vec3 dir = r[0] * cos(a) + r[2] * sin(a), on = (r[2] * cos(a) - r[0] * sin(a)) * way;
+    normal = dir * n.x + r[1] * n.y + on * n.z;
+    return m[3].xyz + dir * (size.x + o.x * d.y) + (r[1] * o.y + on * o.z) * d.y;
+  }
+  own = p.xyz * size + o * d.y;
+  // The triangles of a plate are askew, so their normals go with the cofactors.
+  normal = kind == ${WEDGE} ? (cross(s[1], s[2]) * n.x + cross(s[2], s[0]) * n.y + cross(s[0], s[1]) * n.z) * sign(dot(cross(s[0], s[1]), s[2])) : r * n;
+  return m[3].xyz + s * p.xyz + r * (o * d.y);
 }
+`;
+const PART_VS = PLACE + `out vec3 w, wn, q; flat out vec3 half_; flat out vec4 tint; flat out vec2 look; flat out int skin;
+void main() { vec3 size; w = place(wn, q, size); half_ = size / 2.0; tint = c; look = d.xz; skin = int(p.w); gl_Position = vp * vec4(w, 1.0); }`;
+const DEPTH_VS = PLACE + `void main() { vec3 a, b, e; gl_Position = vp * vec4(place(a, b, e), 1.0); }`;
+const DEPTH_FS = `#version 300 es
+void main() {}`;
+// What of the key lamp's light gets to `p`: the shadow is sharp where its part is near and softer further off (the mean depth
+// of what is in the way sets how wide the map is read).
+const LAMP = `#version 300 es
+precision highp float; precision highp int;
+uniform mat4 lamp; uniform highp sampler2DShadow shade; uniform highp sampler2D depths; uniform float texel, nudge; uniform int taps;
+float grain() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
+vec2 spot(int i, int of, float turn) { float a = float(i) * 2.399963 + turn; return sqrt((float(i) + 0.5) / float(of)) * vec2(cos(a), sin(a)); }
+float lit(vec3 p, vec3 n, float facing) {
+  vec3 s = (lamp * vec4(p + n * nudge, 1.0)).xyz * 0.5 + 0.5;
+  if (abs(s.x - 0.5) > 0.49 || abs(s.y - 0.5) > 0.49 || s.z > 1.0) return 1.0;
+  float turn = 6.2831853 * grain(), slope = 0.75 * min(sqrt(1.0 - facing * facing) / max(facing, 0.05), 4.0), before = 0.0, many = 0.0;
+  const float wide = 0.012;
+  for (int i = 0; i < 12; i++) {
+    vec2 o = spot(i, 12, turn) * wide;
+    float z = texture(depths, s.xy + o).r;
+    if (z < s.z - 0.0008 - slope * length(o)) { before += z; many += 1.0; }
+  }
+  if (many == 0.0) return 1.0;
+  float r = clamp((s.z - before / many) * 0.07, 1.5 * texel, wide), sum = 0.0;
+  for (int i = 0; i < taps; i++) { vec2 o = spot(i, taps, turn) * r; sum += texture(shade, vec3(s.xy + o, s.z - 0.0006 - slope * length(o))); }
+  return sum / float(taps);
+}
+`;
+const PART_FS = `
+in vec3 w, wn, q; flat in vec3 half_; flat in vec4 tint; flat in vec2 look; flat in int skin;
+uniform int kind; uniform vec3 eye, sun, sky, ground; uniform vec4 flat_; uniform float alpha, low, radius, key; out vec4 o;
+const float TAU = 6.2831853;
+// A dark groove where \`f\`, a distance from its middle, is below \`wide\`, as sharp as the pixel \`aa\` lets it be.
+float groove(float f, float wide, float aa) { return (1.0 - smoothstep(wide - aa, wide + aa, f)) * clamp(2.0 * wide / aa, 0.0, 1.0); }
+// The studio a metal mirrors: floor, wall, a softbox overhead and a strip of light behind.
+vec3 studio(vec3 r, float rough) {
+  vec3 e = mix(ground, sky, smoothstep(-0.25 - rough, 0.35 + rough, r.z));
+  float box = smoothstep(0.86 - 0.6 * rough, 0.98 - 0.1 * rough, dot(r, normalize(vec3(-0.35, -0.55, 1.0))));
+  float strip = smoothstep(0.14 + 0.4 * rough, 0.0, abs(r.z - 0.3)) * smoothstep(0.1, 0.8, dot(r.xy, vec2(0.75, 0.66)));
+  return e + (box * 2.2 + strip * 0.9) * (1.0 - 0.7 * rough) * sky;
+}
+void main() {
+  vec3 n = normalize(wn), v = normalize(eye - w);
+  if (flat_.a > 0.0) { o = vec4(flat_.rgb * (0.62 + 0.38 * max(dot(n, v), 0.0)), alpha); return; }
+  vec3 base = pow(tint.rgb, vec3(2.2)); float metal = tint.a, rough = look.x, deep = 0.0, small = length(fwidth(q));
+  int of = skin;
+  if (kind == ${PROFILE}) { // T-slots in the middle of each module of every side, caps on the ends
+    float module = 2.0 * min(half_.x, half_.z);
+    bool side = abs(q.x) * half_.z > abs(q.z) * half_.x;
+    float t = side ? q.z : q.x, wide = 2.0 * (side ? half_.z : half_.x), stride = wide / max(1.0, floor(wide / module + 0.5));
+    if (abs(q.y) > half_.y - 0.05 * module) of = ${BLACK};
+    else deep = 0.93 * groove(abs(fract((t + 0.5 * wide) / stride) - 0.5) * stride, 0.1025 * module, small);
+  } else if (kind == ${SCREW} && abs(q.y) < half_.y - 1e-4) { // a right-handed thread, look.y a turn
+    float aa = small / look.y, f = (fract(q.y / look.y - atan(q.x, q.z) / TAU) - 0.5) / 0.25, g = clamp(1.0 - aa, 0.0, 1.0);
+    if (abs(f) < 1.0) deep = 0.55 * (1.0 - f * f) * g;
+  } else if (kind == ${PULLEY} && of == ${BODY}) {
+    float teeth = floor(TAU * half_.x / look.y + 0.5), aa = small * teeth / (TAU * half_.x);
+    deep = 0.75 * groove(abs(fract(atan(q.x, q.z) / TAU * teeth) - 0.5), 0.25, aa);
+  } else if (kind == ${MOTOR} && of == ${BODY}) {
+    bool side = abs(q.x) * half_.z > abs(q.z) * half_.x;
+    float t = side ? q.z : q.x, wide = 1.72 * (side ? half_.z : half_.x);
+    if (abs(t) < 0.46 * wide) deep = 0.55 * groove(abs(fract(t / wide * 7.0) - 0.5), 0.13, small / wide * 7.0);
+  } else if (kind == ${ROUND_MOTOR} && of == ${BODY}) {
+    deep = 0.55 * groove(abs(fract(atan(q.x, q.z) / TAU * 28.0) - 0.5), 0.17, small / (TAU * 0.88 * half_.x) * 28.0);
+  }
+  if (of == ${STEEL}) { base = vec3(0.53, 0.513, 0.494); metal = 1.0; rough = 0.34; }
+  if (of == ${BLACK}) { base = vec3(0.022); metal = 0.0; rough = 0.5; }
+  if (of == ${BOLT}) { base = vec3(0.09); metal = 0.7; rough = 0.42; }
+  base *= 1.0 - deep;
+  // What bends within a pixel is as rough as that makes it, or thin rods glitter (Tokuyoshi and Kaplanyan 2019).
+  vec3 bx = dFdx(n), by = dFdy(n);
+  rough = sqrt(sqrt(min(rough * rough * rough * rough + min(0.5 * (dot(bx, bx) + dot(by, by)), 0.5), 1.0)));
+  float nl = max(dot(n, sun), 0.0), nv = max(dot(n, v), 0.03), a = rough * rough;
+  vec3 h = normalize(sun + v), f0 = mix(vec3(0.04), base, metal);
+  float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0), k = nh * nh * (a * a - 1.0) + 1.0;
+  float shine = min(a * a / (k * k) / (4.0 * mix(nl * nv, 1.0, a) + 0.02) , 12.0);
+  float open = nl > 0.0 ? lit(w, n, nl) : 0.0, near = mix(0.6, 1.0, smoothstep(0.0, 0.22, (w.z - low) / radius + 0.12 * max(n.z, 0.0)));
+  vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0), rim = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+  vec3 around = mix(ground, sky, 0.5 + 0.5 * n.z) + sky * 0.35 * max(dot(n, vec3(0.8, 0.35, 0.3)), 0.0);
+  vec3 light = base * (1.0 - metal) * (around * near + key * nl * open) + fresnel * shine * nl * open * key * 0.8 + studio(reflect(-v, n), rough) * rim * near * (1.0 - deep) * (0.45 + 0.55 * max(open, 0.35));
+  light = light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14);
+  o = vec4(pow(clamp(light, 0.0, 1.0), vec3(1.0 / 2.2)) + (grain() - 0.5) / 255.0, alpha);
+}`;
+// The floor: the lamp's shadow, the shade under what stands close over it, a grid, and the way it fades into the backdrop.
+const FLOOR_VS = `#version 300 es
+uniform mat4 vp; uniform vec4 floor_; out vec3 w;
+void main() { vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; w = vec3(floor_.xy + c * floor_.w * 7.0, floor_.z); gl_Position = vp * vec4(w, 1.0); }`;
+const FLOOR_FS = `
+in vec3 w; uniform vec4 floor_; uniform vec3 back, slab; uniform float cell, dim, line, facing; uniform sampler2D contact; out vec4 o;
+float grid(vec2 at) { vec2 aa = fwidth(at), g = abs(fract(at - 0.5) - 0.5) / aa; return (1.0 - min(min(g.x, g.y), 1.0)) * (1.0 - smoothstep(0.12, 0.5, max(aa.x, aa.y))); }
+void main() {
+  float away = distance(w.xy, floor_.xy) / floor_.w;
+  if (away > 5.2) { o = vec4(back, 1.0); return; }
+  vec2 at = (w.xy - floor_.xy) * vec2(1.0, -1.0) / (3.0 * floor_.w) + 0.5; // the map is seen from below
+  vec3 colour = slab * mix(1.05, 0.97, smoothstep(0.0, 2.5, away));
+  colour += line * (0.55 * grid(w.xy / cell) + grid(w.xy / (10.0 * cell)));
+  colour *= mix(dim, 1.0, lit(w, vec3(0.0, 0.0, 1.0), facing)) * (1.0 - 0.6 * texture(contact, at).r);
+  o = vec4(mix(colour, back, smoothstep(1.3, 5.2, away)) + (grain() - 0.5) / 255.0, 1.0);
+}`;
+// How close over the floor the machine is, from a depth map seen from below, blurred.
+const CONTACT_VS = `#version 300 es
+void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
+const CONTACT_FS = `#version 300 es
+precision highp float; uniform highp sampler2D below; out vec4 o;
+void main() {
+  float sum = 0.0, all = 0.0;
+  for (int x = -4; x <= 4; x++) for (int y = -4; y <= 4; y++) {
+    float g = exp(-float(x * x + y * y) / 9.0);
+    sum += g * exp(-9.0 * texture(below, (gl_FragCoord.xy + vec2(x, y)) / 256.0).r); all += g;
+  }
+  o = vec4(sum / all);
+}`;
+// The trail: a strip between each sample and the next, a few pixels wide, coloured by the tool's distance from the plan over
+// the scale set on the page: blue at none, yellow at half, red at the scale, magenta beyond it, grey where nothing is planned.
+const TRAIL_VS = `#version 300 es
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; uniform mat4 vp; uniform vec2 size; uniform float scale, thick; out vec3 colour;
+void main() {
+  vec4 s = vp * vec4(a.xyz, 1.0), e = vp * vec4(b.xyz, 1.0);
+  vec2 way = (e.xy / e.w - s.xy / s.w) * size; way = length(way) > 1e-4 ? normalize(way) : vec2(1.0, 0.0);
+  bool end = gl_VertexID > 1; float side = float(gl_VertexID & 1) * 2.0 - 1.0;
+  vec4 at = end ? e : s;
+  at.xy += (vec2(-way.y, way.x) * side + way * (end ? 0.5 : -0.5)) * thick / size * at.w; at.z -= 0.0005 * at.w;
+  float h = (end ? b.w : a.w) / scale;
+  colour = h < 0.0 ? vec3(0.6) : h > 1.0 ? vec3(0.9, 0.2, 0.9) : h < 0.5 ? mix(vec3(0.15, 0.4, 0.95), vec3(0.95, 0.8, 0.1), 2.0 * h) : mix(vec3(0.95, 0.8, 0.1), vec3(0.95, 0.1, 0.05), 2.0 * h - 1.0);
+  gl_Position = at;
+}`;
+const TRAIL_FS = `#version 300 es
+precision mediump float; in vec3 colour; out vec4 o;
+void main() { o = vec4(colour, 1.0); }`;
 
 function program(gl, vs, fs) {
   const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
@@ -577,82 +858,167 @@ function program(gl, vs, fs) {
   gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
   gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("3D view: " + gl.getProgramInfoLog(prog));
-  return prog;
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("3D view: " + gl.getProgramInfoLog(prog));
+  const u = {}; // where its uniforms are, by name
+  for (let i = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const { name } = gl.getActiveUniform(prog, i); u[name] = gl.getUniformLocation(prog, name); }
+  return { prog, u };
 }
-
-function setupView() {
-  const gl = $("view").getContext("webgl2");
-  if (!gl) { $("viewnote").textContent = tr("web-no-webgl"); $("viewnote").dataset.t = "web-no-webgl"; return; }
-  try { view.prog = program(gl, VS, FS); view.line = program(gl, LINE_VS, LINE_FS); }
-  catch (e) { $("viewnote").textContent = e.message; return; }
-  for (const [p, n] of [cube(), cylinder(), wedge()]) {
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    for (const [name, data] of [["p", p], ["n", n]]) {
+// The most triangles a frame may have of the finer meshes; above it the coarser ones are drawn.
+const BUDGET = touch.matches ? 60e3 : 300e3;
+const SHADE = touch.matches ? 1024 : 2048, CONTACT = 256; // the maps' sides, texels
+// All the graphics card holds: built when the page starts, and again where the browser took it away.
+function buildView(gl) {
+  const g = { part: program(gl, PART_VS, LAMP + PART_FS), depth: program(gl, DEPTH_VS, DEPTH_FS), floor: program(gl, FLOOR_VS, LAMP + FLOOR_FS), contact: program(gl, CONTACT_VS, CONTACT_FS), trail: program(gl, TRAIL_VS, TRAIL_FS), empty: gl.createVertexArray() };
+  const sets = (touch.matches ? [20, 12] : [32, 16]).map(makeMeshes);
+  g.meshes = sets[0].map((_, kind) => {
+    const mesh = { kind, count: 0, room: 0, data: new Float32Array(RECORD * 16), buffer: gl.createBuffer(), vaos: [], vertices: sets.map((s) => s[kind].length / 10) };
+    for (const set of sets) {
+      const vao = gl.createVertexArray();
+      mesh.vaos.push(vao);
+      gl.bindVertexArray(vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-      const at = gl.getAttribLocation(view.prog, name);
-      gl.enableVertexAttribArray(at);
-      gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0);
+      gl.bufferData(gl.ARRAY_BUFFER, set[kind], gl.STATIC_DRAW);
+      [[4, 0], [3, 4], [3, 7]].forEach(([n, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, 4 * at); });
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+      [[4, 1], [4, 5], [4, 9], [4, 13], [4, 17], [3, 21]].forEach(([n, at], i) => { gl.enableVertexAttribArray(3 + i); gl.vertexAttribPointer(3 + i, n, gl.FLOAT, false, 4 * RECORD, 4 * at); gl.vertexAttribDivisor(3 + i, 1); });
     }
-    view.meshes.push([vao, p.length / 3]);
-  }
-  view.meshes.splice(2, 0, view.meshes[0]); // OBSTACLE_MESH: the cube, drawn see-through; WEDGE_MESH after it
-  view.u = Object.fromEntries(["vp", "model", "color", "light", "alpha"].map((k) => [k, gl.getUniformLocation(view.prog, k)]));
-  view.trailVao = gl.createVertexArray();
-  gl.bindVertexArray(view.trailVao);
-  view.trailBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, view.trailBuffer);
-  for (const [name, offset] of [["p", 0], ["c", 12]]) {
-    const at = gl.getAttribLocation(view.line, name);
-    gl.enableVertexAttribArray(at);
-    gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 24, offset);
-  }
-  view.lineVp = gl.getUniformLocation(view.line, "vp");
+    return mesh;
+  });
+  const map = (size, inner, format, type, filter) => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, inner, size, size, 0, format, type, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    return t;
+  };
+  const target = (texture, at) => {
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, at, gl.TEXTURE_2D, texture, 0);
+    return f;
+  };
+  const depth = (size) => map(size, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST);
+  g.shade = depth(SHADE); g.below = depth(CONTACT); g.near = map(CONTACT, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR);
+  g.shadeTarget = target(g.shade, gl.DEPTH_ATTACHMENT); g.belowTarget = target(g.below, gl.DEPTH_ATTACHMENT); g.nearTarget = target(g.near, gl.COLOR_ATTACHMENT0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  // The lamp's map is read twice: as it is, and compared with a depth.
+  g.compare = gl.createSampler();
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.samplerParameteri(g.compare, k, v);
+  g.trailVao = gl.createVertexArray(); g.trailBuffer = gl.createBuffer();
+  gl.bindVertexArray(g.trailVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, g.trailBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, trail.data.byteLength, gl.DYNAMIC_DRAW);
+  for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 16, 16 * i); gl.vertexAttribDivisor(i, 1); }
   gl.enable(gl.DEPTH_TEST);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  view.gl = gl;
+  trail.from = 0;
+  Object.assign(view, { gl, g, coarse: 0, fresh: !!view.frame });
+}
+// The theme's colours of the picture (the style sheet's), read where the theme changes.
+const ink = {};
+function readTheme() {
+  const style = getComputedStyle(document.documentElement);
+  for (const name of ["back", "slab", "force", "torque"]) ink[name] = new Float32Array([1, 3, 5].map((i) => parseInt(style.getPropertyValue(`--${name}`).trim().slice(i, i + 2), 16) / 255));
+  Object.assign(ink, dark.matches ? { sky: [0.34, 0.38, 0.45], ground: [0.09, 0.1, 0.115], key: 1.5, dim: 0.42, line: 0.05 } : { sky: [0.62, 0.66, 0.72], ground: [0.3, 0.3, 0.3], key: 1.7, dim: 0.6, line: -0.07 });
+  change();
+}
+
+// ---- When to draw: only where something is another. The loop runs while the machine moves or the camera glides, and stops.
+let looping = false;
+function wake() { if (!looping) { looping = true; view.last = performance.now(); requestAnimationFrame(tick); } }
+function change() { view.changed = true; wake(); }
+function tick(now) {
+  const dt = Math.min(Math.max(now - view.last, 0) / 1000, 0.25), runs = view.playing && !!view.fit;
+  view.last = now;
+  if (runs) { view.owed += dt; requestFrame(); }
+  const glides = glide(dt);
+  if (view.changed && view.seen) {
+    view.changed = false;
+    if (view.gl && !view.gl.isContextLost()) paint(view.gl, view.g);
+  }
+  if (view.plots && now - view.plotted > 100) { view.plotted = now; view.plots = false; showNumbers(); drawTimePlots(); }
+  if (runs || glides || view.plots) requestAnimationFrame(tick); else looping = false;
+}
+
+// Goes on towards the camera asked for: nine tenths of the way in 0.18 s; at once where the system asks for less motion.
+function glide(dt) {
+  if (!view.goal) return false;
+  const f = calm.matches ? 1 : 1 - Math.exp(-dt / 0.08), to = view.goal;
+  let left = 0;
+  const go = (a, b, unit) => { left = Math.max(left, Math.abs(b - a) / unit); return a + (b - a) * f; };
+  cam.yaw = go(cam.yaw, to.yaw, 1); cam.pitch = go(cam.pitch, to.pitch, 1);
+  cam.zoom = Math.exp(go(Math.log(cam.zoom), Math.log(to.zoom), 1));
+  for (let i = 0; i < 3; i++) cam.pan[i] = go(cam.pan[i], to.pan[i], cam.fitted);
+  if (left * (1 - f) < 5e-4) { Object.assign(cam, to, { pan: [...to.pan], fitted: cam.fitted }); view.goal = null; }
+  view.changed = true;
+  return !!view.goal;
+}
+// Asks for a camera: `with_` changes a copy of the one asked for last, or of the present one.
+function ask(with_) {
+  if (!view.fit) return;
+  const goal = view.goal ?? { ...cam, pan: [...cam.pan] };
+  with_(goal);
+  view.goal = goal;
+  wake();
+}
+// The camera moved by hand, at once.
+function hold(with_) { if (view.fit) { view.goal = null; with_(cam); change(); } }
+const fitView = () => ask((to) => Object.assign(to, HOME, { pan: [0, 0, 0], fitted: cam.fitted, yaw: HOME.yaw + 2 * Math.PI * Math.round((to.yaw - HOME.yaw) / 2 / Math.PI) }));
+
+function setupView() {
   const c = $("view");
+  const without = (text, key) => { $("noview").textContent = text; if (key) $("noview").dataset.t = key; $("noview").hidden = false; $("viewtools").hidden = $("legend").hidden = $("scale").hidden = true; };
+  const gl = c.getContext("webgl2", { alpha: false, antialias: true });
+  try { if (gl) buildView(gl); else without(tr("web-no-webgl"), "web-no-webgl"); }
+  catch (e) { without(e.message); }
+  // The browser may take the graphics card's memory away (another program, a long sleep) and give it back.
+  c.addEventListener("webglcontextlost", (e) => e.preventDefault());
+  c.addEventListener("webglcontextrestored", () => { buildView(gl); change(); });
+  // Two pixels to one of the page's are as fine as an eye tells a moving picture; a phone's three cost twice as much.
+  const size = () => {
+    const k = Math.min(devicePixelRatio, 2, Math.sqrt(3e6 / Math.max(1, c.clientWidth * c.clientHeight)));
+    view.width = Math.round(c.clientWidth * k); view.height = Math.round(c.clientHeight * k); view.scale = k;
+    frameIt(); view.plots = true; change();
+  };
+  new ResizeObserver(size).observe(c);
+  addEventListener("resize", size); // the zoom of the page: other pixels, the same size
+  new IntersectionObserver(([e]) => { view.seen = e.isIntersecting; if (view.seen) change(); }).observe(c);
+  dark.addEventListener("change", () => { readTheme(); view.plots = true; });
+  calm.addEventListener("change", () => play(!calm.matches));
+  readTheme();
   // Pointers by id: one turns (a mouse with Shift or another button pans), two pinch (zoom about their middle), pan
   // sideways with the middle and tilt with its vertical movement. One touch or pen only turns about the vertical axis:
   // a one-finger vertical swipe belongs to the page (touch-action: pan-y), and the browser then sends pointercancel.
   const ptrs = new Map();
-  const grip = () => {
-    const [a, b] = [...ptrs.values()];
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  };
-  const spread = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y) || 1; };
+  let pans = false;
+  const grip = () => { const [a, b] = ptrs.values(); return [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y) || 1]; };
+  const at = (x, y) => { const b = c.getBoundingClientRect(); return [(x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2, b.width / b.height]; };
+  const tilt = (to, dy) => { to.pitch = Math.max(-1.5, Math.min(1.5, to.pitch + dy)); };
   c.addEventListener("pointerdown", (e) => {
     c.setPointerCapture(e.pointerId);
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, touch: e.pointerType !== "mouse" });
-    view.pans = e.pointerType === "mouse" && (e.shiftKey || e.button > 0);
+    pans = e.pointerType === "mouse" && (e.shiftKey || e.button > 0);
   });
-  const lift = (e) => { ptrs.delete(e.pointerId); view.pans = false; };
+  const lift = (e) => { ptrs.delete(e.pointerId); pans = false; };
   c.addEventListener("pointerup", lift);
   c.addEventListener("pointercancel", lift);
   c.addEventListener("pointermove", (e) => {
     const p = ptrs.get(e.pointerId);
     if (!p) return;
+    const [dx, dy] = [e.clientX - p.x, e.clientY - p.y], k = 2 / c.clientHeight;
     if (ptrs.size >= 2) {
-      const [was, wasSpread] = [grip(), spread()];
-      Object.assign(p, { x: e.clientX, y: e.clientY });
-      const now = grip();
-      zoomAt(view.zoom * wasSpread / spread(), now.x, now.y);
-      panBy(now.x - was.x, 0);
-      view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch + (now.y - was.y) * 0.01));
-    } else if (view.pans) panBy(e.clientX - p.x, e.clientY - p.y);
-    else {
-      view.yaw -= (e.clientX - p.x) * 0.01;
-      if (!p.touch) view.pitch = Math.max(-1.5, Math.min(1.5, view.pitch + (e.clientY - p.y) * 0.01));
+      const [x, y, apart] = grip();
+      p.x = e.clientX; p.y = e.clientY;
+      const [nowX, nowY, now] = grip();
+      hold((to) => { zoomCamera(to, to.zoom * apart / now, ...at(nowX, nowY)); panCamera(to, (nowX - x) * k, 0); tilt(to, (nowY - y) * 0.01); });
+      return;
     }
-    Object.assign(p, { x: e.clientX, y: e.clientY });
+    p.x = e.clientX; p.y = e.clientY;
+    hold((to) => { if (pans) panCamera(to, dx * k, dy * k); else { to.yaw -= dx * 0.01; if (!p.touch) tilt(to, dy * 0.01); } });
   });
   // touch-action: pan-y still lets the browser scroll the page under two fingers (it only forbids its own pinch-zoom),
   // and it then cancels the pointers; stopping the touch events of a two-finger gesture keeps the page where it is.
-  c.addEventListener("touchmove", (e) => {
-    if (e.touches.length >= 2 && e.cancelable) e.preventDefault();
-  }, { passive: false });
+  c.addEventListener("touchmove", (e) => { if (e.touches.length >= 2 && e.cancelable) e.preventDefault(); }, { passive: false });
   c.addEventListener("contextmenu", (e) => e.preventDefault());
   c.addEventListener("mousedown", (e) => { if (e.button === 1) e.preventDefault(); }); // no middle-button autoscroll
   c.addEventListener("dblclick", fitView);
@@ -666,163 +1032,256 @@ function setupView() {
       return;
     }
     e.preventDefault(); // a trackpad pinch arrives as a wheel with ctrlKey
-    zoomAt(view.zoom * Math.exp(e.deltaY * (e.deltaMode === 1 ? 33 : 1) * 0.003), e.clientX, e.clientY);
+    hold((to) => zoomCamera(to, to.zoom * Math.exp(e.deltaY * (e.deltaMode === 1 ? 33 : 1) * 0.003), ...at(e.clientX, e.clientY)));
   }, { passive: false });
-  $("zin").addEventListener("click", () => zoomAt(view.zoom / 1.25));
-  $("zout").addEventListener("click", () => zoomAt(view.zoom * 1.25));
+  const nearer = (f) => ask((to) => zoomCamera(to, to.zoom * f));
+  // The keys, while the view has the focus: the arrows turn, with Shift they pan.
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+  c.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const way = ARROWS[e.key];
+    if (way) ask((to) => { if (e.shiftKey) panCamera(to, -0.12 * way[0], 0.12 * way[1]); else { to.yaw += 0.15 * way[0]; tilt(to, 0.12 * way[1]); } });
+    else if (e.key === "+" || e.key === "=") nearer(1 / 1.25);
+    else if (e.key === "-") nearer(1.25);
+    else if (e.key === "0" || e.key === "Home") fitView();
+    else if (e.key === " ") play(!view.playing);
+    else return;
+    e.preventDefault();
+  });
+  $("zin").addEventListener("click", () => nearer(1 / 1.25));
+  $("zout").addEventListener("click", () => nearer(1.25));
   $("vfit").addEventListener("click", fitView);
-  $("play").addEventListener("click", () => { view.playing = !view.playing; $("play").textContent = tr(view.playing ? "web-pause" : "web-play"); });
+  $("play").addEventListener("click", () => play(!view.playing));
   $("restart").addEventListener("click", startView);
+  $("forces").addEventListener("change", () => { showForces(); change(); });
   $("play").disabled = $("restart").disabled = false;
-  requestAnimationFrame(drawView);
+  play(!calm.matches);
 }
-
-// The camera looks at the fit's centre plus view.pan from view.zoom times the fitted distance.
-const FOV = 0.8;
-const viewDist = () => Math.max(view.fit.radius, 1e-3) / Math.sin(FOV / 2) * view.zoom;
-// The screen's right and up in the world.
-function viewAxes() {
-  const [cy, sy, cp, sp] = [Math.cos(view.yaw), Math.sin(view.yaw), Math.cos(view.pitch), Math.sin(view.pitch)];
-  return [[-sy, cy, 0], [-sp * cy, -sp * sy, cp]];
+function play(on) {
+  view.playing = on;
+  $("play").textContent = tr(on ? "web-pause" : "web-play");
+  wake();
 }
-// Move the target so the scene follows a drag of (dx, dy) screen pixels.
-function panBy(dx, dy) {
-  if (!view.fit) return;
-  const [r, u] = viewAxes(), k = 2 * viewDist() * Math.tan(FOV / 2) / $("view").clientHeight;
-  view.pan = view.pan.map((v, i) => v - r[i] * dx * k + u[i] * dy * k);
+// The machine's box seen whole from the first camera, whatever the picture's proportions.
+function frameIt() {
+  if (view.fit && view.height) cam.fitted = HOME.fitted = fitDistance(view.fit.low, view.fit.high, HOME, view.width / view.height);
 }
-// Zoom to `zoom`; the world point under the client position (the view's centre if none) stays under it.
-function zoomAt(zoom, cx, cy) {
-  if (!view.fit) return;
-  const was = view.zoom, d = viewDist();
-  view.zoom = Math.max(0.05, Math.min(20, zoom));
-  if (cx === undefined) return;
-  const box = $("view").getBoundingClientRect(), [r, u] = viewAxes();
-  const nx = (cx - box.left) / box.width * 2 - 1, ny = 1 - (cy - box.top) / box.height * 2;
-  const t = Math.tan(FOV / 2) * d * (1 - view.zoom / was);
-  view.pan = view.pan.map((v, i) => v + (r[i] * nx * box.width / box.height + u[i] * ny) * t);
-}
-function fitView() { view.zoom = 1; view.pan = [0, 0, 0]; view.yaw = -0.9; view.pitch = 0.45; }
 
 // The machine of the selection, with the config in the editor and the cycle or the path, at its start pose; the
 // camera fitted to it, plots and trail cleared.
 async function startView() {
   const run = ++view.run, at = inputs(true);
-  view.fit = null; view.frame = null;
+  view.fit = null; view.names = [];
   $("error").textContent = "";
   try {
     const fit = await viewer.call(3, body(at));
     if (run !== view.run) return;
     belongsTo("view", at);
-    view.fit = fit; view.zoom = 1; view.pan = [0, 0, 0]; view.owed = 0;
+    fit.centre = fit.low.map((v, i) => (v + fit.high[i]) / 2);
+    fit.radius = Math.max(1e-3, Math.hypot(...fit.high.map((v, i) => v - fit.low[i])) / 2);
+    view.fit = fit; view.goal = null; view.owed = 0;
+    layFloor(fit);
+    frameIt();
+    Object.assign(cam, HOME, { pan: [0, 0, 0] });
     resetStore(fit.sample);
     showKeys();
     showBusy();
+    requestFrame();
+    wake();
   } catch (e) { if (run === view.run) $("error").textContent = e.message; }
 }
 
 // Asks the worker for the simulated time owed since the last frame, one request at a time. A machine too slow for
-// real time falls behind (at most 0.25 s of simulated time a request) rather than pile up work.
+// real time falls behind (at most 0.25 s of simulated time a request) rather than pile up work. The frame shown before goes
+// along, for the worker to write the next one into.
 function requestFrame() {
   if (view.pending || !view.fit) return;
-  const run = view.run, owed = Math.min(view.owed, 0.25);
-  view.owed = 0; view.pending = true;
-  viewer.frame(owed).then((frame) => {
+  const run = view.run, owed = Math.min(view.owed, 0.25), room = view.spare;
+  view.owed = 0; view.pending = true; view.spare = null;
+  viewer.frame(owed, room).then((buffer) => {
     view.pending = false;
-    if (run !== view.run) return;
-    view.frame = frame;
-    const n = frame[5] + frame[6];
-    storeSamples(frame, HEAD + RECORD * n, frame[7]);
+    if (run !== view.run) { view.spare = buffer; if (view.fit) requestFrame(); return; }
+    view.spare = view.frame?.buffer ?? null;
+    const frame = view.frame = new Float32Array(buffer);
+    if (reachOut(view.fit, frame, 2)) {
+      const was = cam.fitted, home = !view.goal && cam.zoom === 1 && cam.yaw === HOME.yaw && cam.pitch === HOME.pitch && !cam.pan.some((v) => v);
+      frameIt();
+      if (!home && !view.goal) cam.zoom *= was / cam.fitted; // a view the person chose stays
+    }
+    storeSamples(frame, HEAD + RECORD * (frame[5] + frame[6] + frame[8]), frame[7]);
+    view.fresh = view.plots = true;
+    change();
   }, (e) => { view.pending = false; $("error").textContent = e.message; });
 }
 
-// Column-major 4 × 4 matrices, as WebGL takes them.
-function mul(a, b) {
-  const o = new Float32Array(16);
-  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
-  return o;
+// ---- Drawing. Nothing is made anew for a frame: the matrices, the records by mesh and the card's buffers stay.
+const looks = new Float32Array(16), lamp = new Float32Array(16), under = new Float32Array(16), eye = new Float32Array(3), aim = new Float32Array(3);
+const SUN = new Float32Array(unit([-0.42, -0.62, 1.05]));
+const slab = new Float32Array(4); // the floor: its middle, its height, the machine's radius
+const none = new Float32Array(4), arrowInk = new Float32Array(4);
+function room(mesh) {
+  if ((mesh.count + 1) * RECORD > mesh.data.length) { const was = mesh.data; mesh.data = new Float32Array(2 * was.length); mesh.data.set(was); }
+  return RECORD * mesh.count++;
 }
-function perspective(fov, aspect, near, far) {
-  const f = 1 / Math.tan(fov / 2);
-  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0]);
+// The frame's records sorted by mesh into the card's buffers, with a ball where the tool is.
+function sortFrame(gl, g, f) {
+  for (const mesh of g.meshes) mesh.count = 0;
+  const end = HEAD + RECORD * (f[5] + f[6] + f[8]);
+  for (let r = HEAD; r < end; r += RECORD) {
+    const mesh = g.meshes[f[r]], o = room(mesh);
+    for (let i = 0; i < RECORD; i++) mesh.data[o + i] = f[r + i];
+  }
+  if (!Number.isNaN(f[2])) {
+    const mesh = g.meshes[LINE], o = room(mesh), d = mesh.data, r = view.fit.radius * 0.014;
+    d.fill(0, o, o + RECORD);
+    d[o + 1] = d[o + 11] = 2 * r; d[o + 6] = 1e-6; d[o + 16] = 1;
+    d[o + 13] = f[2]; d[o + 14] = f[3]; d[o + 15] = f[4];
+    d[o + 17] = 1; d[o + 18] = 0.42; d[o + 19] = 0.08; d[o + 21] = 0.35; d[o + 22] = r;
+  }
+  let triangles = 0;
+  for (const mesh of g.meshes) {
+    triangles += mesh.count * mesh.vertices[0] / 3;
+    if (!mesh.count) continue;
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
+    if (mesh.room < mesh.data.length) { mesh.room = mesh.data.length; gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.DYNAMIC_DRAW); }
+    else gl.bufferSubData(gl.ARRAY_BUFFER, 0, mesh.data, 0, mesh.count * RECORD);
+  }
+  view.coarse = triangles > BUDGET ? 1 : 0;
 }
-const sub = (a, b) => a.map((v, i) => v - b[i]);
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const unit = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-function lookAt(eye, at, up) {
-  const f = unit(sub(at, eye)), s = unit(cross(f, up)), u = cross(s, f);
-  return new Float32Array([s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, eye), -dot(u, eye), dot(f, eye), 1]);
+function drawMesh(gl, u, mesh) {
+  if (!mesh.count) return;
+  gl.uniform1i(u.kind, mesh.kind);
+  gl.bindVertexArray(mesh.vaos[view.coarse]);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, mesh.vertices[view.coarse], mesh.count);
+}
+const solid = (kind) => kind !== OBSTACLE && kind < FORCE;
+function drawDepth(gl, g, target, size, matrix) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  gl.viewport(0, 0, size, size);
+  gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(g.depth.prog);
+  gl.uniformMatrix4fv(g.depth.u.vp, false, matrix);
+  for (const mesh of g.meshes) if (solid(mesh.kind)) drawMesh(gl, g.depth.u, mesh);
+}
+// The floor under the machine, the lamp over it, and the map of what stands close over the floor, seen from below.
+function layFloor({ centre, low, radius: r }) {
+  slab.set([centre[0], centre[1], low[2] - 1e-3 * r, r]);
+  flatCamera(lamp, SUN, centre, 1.5 * r, 2 * r);
+  flatCamera(under, [0, 0, -1], [centre[0], centre[1], slab[2] + 0.25 * r], 1.5 * r, 0.25 * r);
+}
+// The lamp's shadows and the shade close over the floor, once a frame of the machine.
+function drawShade(gl, g) {
+  drawDepth(gl, g, g.shadeTarget, SHADE, lamp);
+  drawDepth(gl, g, g.belowTarget, CONTACT, under);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, g.nearTarget);
+  gl.useProgram(g.contact.prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, g.below);
+  gl.bindVertexArray(g.empty);
+  gl.disable(gl.DEPTH_TEST);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.DEPTH_TEST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+// What the floor's and the parts' shaders know of the lamp and the camera.
+function useLit(gl, g, { prog, u }) {
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(u.vp, false, looks); gl.uniformMatrix4fv(u.lamp, false, lamp);
+  gl.uniform1i(u.shade, 0); gl.uniform1i(u.depths, 1); gl.uniform1i(u.contact, 2);
+  gl.uniform1f(u.texel, 1 / SHADE); gl.uniform1f(u.nudge, 4.5 * view.fit.radius / SHADE); gl.uniform1i(u.taps, touch.matches ? 9 : 16);
+}
+function paint(gl, g) {
+  const c = $("view"), { width: w, height: h, fit, frame } = view;
+  if (!w || !h) return; // hidden
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  if (fit && frame && view.fresh) { sortFrame(gl, g, frame); drawShade(gl, g); view.fresh = false; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(ink.back[0], ink.back[1], ink.back[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!fit || !frame) return;
+  for (let i = 0; i < 3; i++) aim[i] = fit.centre[i] + cam.pan[i];
+  const far = cam.fitted * cam.zoom, r = fit.radius;
+  cameraMatrix(looks, eye, cam, aim, w / h, Math.max(far - 6 * r, far / 100), far + 12 * r);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, g.shade); gl.bindSampler(0, g.compare);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, g.shade);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, g.near);
+  const { u } = g.part;
+  useLit(gl, g, g.part);
+  gl.uniform3fv(u.eye, eye); gl.uniform3fv(u.sun, SUN); gl.uniform3fv(u.sky, ink.sky); gl.uniform3fv(u.ground, ink.ground);
+  gl.uniform1f(u.key, ink.key); gl.uniform1f(u.low, slab[2]); gl.uniform1f(u.radius, r); gl.uniform1f(u.alpha, 1); gl.uniform4fv(u.flat_, none);
+  for (const mesh of g.meshes) if (solid(mesh.kind)) drawMesh(gl, u, mesh);
+  if (eye[2] > slab[2]) { // from below it is not there
+    const f = g.floor;
+    useLit(gl, g, f);
+    gl.uniform4fv(f.u.floor_, slab); gl.uniform3fv(f.u.back, ink.back); gl.uniform3fv(f.u.slab, ink.slab);
+    gl.uniform1f(f.u.cell, gridCell(r)); gl.uniform1f(f.u.dim, ink.dim); gl.uniform1f(f.u.line, ink.line); gl.uniform1f(f.u.facing, SUN[2]);
+    gl.bindVertexArray(g.empty);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  if (trail.count > 1) {
+    const { prog, u } = g.trail;
+    if (trail.from < trail.count) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, g.trailBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 16 * trail.from, trail.data, 4 * trail.from, 4 * (trail.count - trail.from));
+      trail.from = trail.count;
+    }
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(u.vp, false, looks); gl.uniform2f(u.size, w / 2, h / 2); gl.uniform1f(u.thick, 1.1 * view.scale);
+    gl.uniform1f(u.scale, Math.max(1e-7, +$("trailscale").value || 2) * 1e-3);
+    gl.bindVertexArray(g.trailVao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, trail.count - 1);
+  }
+  // Last, without writing depth: what hides an arrow leaves it as a shade of itself; obstacles are see-through, grey, red
+  // while a part touches one.
+  gl.useProgram(g.part.prog);
+  if ($("forces").checked) for (const [kind, colour] of [[FORCE, ink.force], [TORQUE, ink.torque]]) {
+    arrowInk.set(colour); arrowInk[3] = 1;
+    gl.uniform4fv(u.flat_, arrowInk);
+    drawMesh(gl, u, g.meshes[kind]);
+    gl.depthFunc(gl.GREATER); gl.depthMask(false); gl.enable(gl.BLEND); gl.uniform1f(u.alpha, 0.28);
+    drawMesh(gl, u, g.meshes[kind]);
+    gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(u.alpha, 1);
+  }
+  gl.enable(gl.BLEND); gl.depthMask(false);
+  gl.uniform4fv(u.flat_, none); gl.uniform1f(u.alpha, 0.3);
+  drawMesh(gl, u, g.meshes[OBSTACLE]);
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  gl.bindSampler(0, null);
 }
 
+// ---- The figures beside the picture, ten times a second at most.
 const mm = (v) => Number.isNaN(v) ? "–" : (v * 1000).toFixed(1);
-function drawView(now) {
-  requestAnimationFrame(drawView);
-  const gl = view.gl, c = $("view");
-  if (view.playing && view.fit) view.owed += Math.min((now - view.last) / 1000, 0.25);
-  view.last = now;
-  if (view.playing) requestFrame();
-  if (now - view.plotted > 100) { view.plotted = now; drawTimePlots(); }
-  const w = Math.round(c.clientWidth * devicePixelRatio), h = Math.round(c.clientHeight * devicePixelRatio);
-  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
-  gl.viewport(0, 0, w, h);
-  const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g).map((v) => v / 255);
-  gl.clearColor(bg[0], bg[1], bg[2], 1);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+const write = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+function showNumbers() {
   const f = view.frame;
   if (!view.fit || !f) return;
-  const { radius } = view.fit, fov = FOV, dist = viewDist();
-  const centre = view.fit.centre.map((v, i) => v + view.pan[i]);
-  const eye = [Math.cos(view.pitch) * Math.cos(view.yaw), Math.cos(view.pitch) * Math.sin(view.yaw), Math.sin(view.pitch)].map((v, i) => centre[i] + dist * v);
-  const vp = mul(perspective(fov, w / h, dist / 100, dist * 10), lookAt(eye, centre, [0, 0, 1]));
-  gl.useProgram(view.prog);
-  gl.uniformMatrix4fv(view.u.vp, false, vp);
-  gl.uniform3fv(view.u.light, unit(sub(eye, centre).map((v, i) => v + [0, 0, dist][i])));
-  const draw = (mesh, model, color, alpha) => {
-    gl.bindVertexArray(view.meshes[mesh][0]);
-    gl.uniformMatrix4fv(view.u.model, false, model);
-    gl.uniform3fv(view.u.color, color);
-    gl.uniform1f(view.u.alpha, alpha);
-    gl.drawArrays(gl.TRIANGLES, 0, view.meshes[mesh][1]);
-  };
-  const records = f[5] + f[6];
-  for (let i = 0; i < f[5]; i++) {
-    const r = HEAD + RECORD * i;
-    draw(f[r], f.subarray(r + 1, r + 17), f.subarray(r + 17, r + 20), 1);
+  const cell = gridCell(view.fit.radius);
+  write("legend", `t ${f[0].toFixed(2)} s · ${tr("web-cycle")} ${Number.isNaN(f[1]) ? "–" : f[1].toFixed(3) + " s"}\n` +
+    `${tr("web-tool")} x ${mm(f[2])} y ${mm(f[3])} z ${mm(f[4])} mm\n${tr("web-grid")} ${cell < 1 ? cell * 1000 + " mm" : cell + " m"}`);
+  showForces();
+}
+// Each force's and torque's size under the picture, those of one name together; the names are asked for as they turn up.
+function showForces() {
+  const on = $("forces").checked, f = view.frame, rows = new Map();
+  $("forcelist").hidden = !on;
+  if (!on || !view.fit || !f) return;
+  const first = HEAD + RECORD * (f[5] + f[6]);
+  let unknown = false;
+  for (let r = first; r < first + RECORD * f[8]; r += RECORD) {
+    const turns = f[r] === TORQUE, name = turns ? view.fit.motors[f[r + 18]].name : view.names[f[r + 18]];
+    if (name === undefined) { unknown = true; continue; }
+    const key = (turns ? "t" : "f") + name;
+    if (!rows.has(key)) rows.set(key, { turns, name, values: [] });
+    rows.get(key).values.push(turns ? f[r + 17].toFixed(2) : f[r + 17].toFixed(0));
   }
-  const tool = [f[2], f[3], f[4]];
-  if (!Number.isNaN(tool[0])) {
-    const s = radius * 0.03;
-    draw(0, new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, ...tool, 1]), [0.95, 0.35, 0.1], 1);
-  }
-  // The trail: one vertex per sample (1 ms), coloured by the tool's distance from the plan.
-  const points = trail.points;
-  if (points.length >= 8) {
-    if (trail.dirty) {
-      const data = new Float32Array(points.length / 4 * 6), scale = Math.max(1e-7, +$("trailscale").value || 2) * 1e-3;
-      for (let i = 0, j = 0; i < points.length; i += 4, j += 6) {
-        data[j] = points[i]; data[j + 1] = points[i + 1]; data[j + 2] = points[i + 2];
-        data.set(trailColour(points[i + 3], scale), j + 3);
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, view.trailBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      trail.dirty = false;
-    }
-    gl.useProgram(view.line);
-    gl.uniformMatrix4fv(view.lineVp, false, vp);
-    gl.bindVertexArray(view.trailVao);
-    gl.drawArrays(gl.LINE_STRIP, 0, points.length / 4);
-    gl.useProgram(view.prog);
-  }
-  // Obstacles last, see-through, without writing depth: grey, red while a part touches one.
-  gl.enable(gl.BLEND); gl.depthMask(false);
-  for (let i = f[5]; i < records; i++) {
-    const r = HEAD + RECORD * i;
-    draw(OBSTACLE_MESH, f.subarray(r + 1, r + 17), f.subarray(r + 17, r + 20), 0.3);
-  }
-  gl.disable(gl.BLEND); gl.depthMask(true);
-  $("legend").textContent = `t ${f[0].toFixed(2)} s · ${tr("web-cycle")} ${Number.isNaN(f[1]) ? "–" : f[1].toFixed(3) + " s"}\n` +
-    `${tr("web-tool")} x ${mm(tool[0])} y ${mm(tool[1])} z ${mm(tool[2])} mm`;
+  if (unknown) askNames();
+  const html = [...rows.values()].map(({ turns, name, values }) => `<span><i class="${turns ? "torque" : "force"}"></i>${esc(name)} <b>${values.join(" / ")}</b> ${turns ? "N m" : "N"}</span>`).join("");
+  if (view.listed !== html) { view.listed = html; $("forcerows").innerHTML = html; }
+}
+async function askNames() {
+  if (view.naming) return;
+  view.naming = true;
+  const run = view.run;
+  try { const names = await viewer.call(17, `${$("machine").value}\n${lang()}`); if (run === view.run) view.names = names; } finally { view.naming = false; }
 }
 
 // ---- The analyses, one at a time, in the analyst worker, which Cancel ends and replaces.
@@ -1376,8 +1835,9 @@ async function readHash() {
     $("useeditor").addEventListener("click", () => useFile("pasted.toml", $("config").value));
     for (const kind of ["trace", "map", "sweep"]) $(kind === "trace" ? "trace" : "trace" + kind).addEventListener("change", async (e) => { const f = e.target.files[0]; if (f) await fitTrace(kind, f); e.target.value = ""; });
     for (const radio of document.querySelectorAll("input[name=mode]")) radio.addEventListener("change", () => { $("path-box").hidden = $("optimal-box").hidden = !pathMode(); markStale(); updateHash(); });
-    $("trailscale").addEventListener("input", () => { trail.dirty = true; });
-    $("cleartrail").addEventListener("click", () => { trail.points = []; trail.dirty = true; });
+    $("trailscale").addEventListener("input", change);
+    $("window").addEventListener("input", () => { view.plots = true; wake(); });
+    $("cleartrail").addEventListener("click", () => trail.clear());
     setupView();
     startView();
   } catch (e) { $("status").textContent = ""; $("error").textContent = e.message; }

@@ -237,7 +237,10 @@ def sizing(
 
 def search_parts(
     config: Config,
-    kind: Literal["coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain"],
+    kind: Literal[
+        "coupling", "brake", "pinion", "rack", "valve", "cup", "ejector", "bearing", "chain", "scale", "cable_chain",
+        "buffer", "screw_bearing", "rope", "pulley", "safety_device", "safety_relay",
+    ],
 ) -> dict[str, Any]:
     """Every catalogue part of a kind in place of the config's on its cycle, passing first, the lightest at the top:
     part_number, maker, mass_kg, passes, tightest_check, tightest_utilisation, refused and estimated."""
@@ -343,8 +346,8 @@ def parts(
     config: Config, *, prices: str | None = None, report: str | None = None, lang: Literal["en", "de"] = "en"
 ) -> dict[str, Any]:
     """The catalogue parts the config names: part, part_number, count, maker, mass_kg (of all pieces, NaN where unknown),
-    table, estimated (what the maker does not print), with `prices` (a price list's text) price; and total (mass_kg,
-    mass_missing, price, currency, price_missing; price None where one is missing)."""
+    table, estimated (what the maker does not print), with `prices` (a price list's text) price and, where it has CO2, co2_kg; and total (mass_kg,
+    mass_missing, price, currency, price_missing, co2_kg, co2_missing; price and co2_kg None where one is missing)."""
 
 def transmission(
     config: Config, *, key: Literal["gearbox.ratio", "geometry.pulley_radius_m"] = "gearbox.ratio",
@@ -528,9 +531,32 @@ def line(
     machine simulated in full that long. With `size` instead tried (columns; fits None where the runs do not decide it),
     line, the text of the line with the fewest machines, or None, and sentences."""
 
+def cell(
+    text: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    time_s: float | None = None,
+    report: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Several robots in one space, from the text of a cell file (its `machine` as in `line`): each robot's cycle alone and
+    with the waiting at the shared zones, the smallest distance between two of them with the bodies and the time. As
+    `safety` gives its findings."""
+
 def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
-    """Writes the machine as it is drawn to a .step, .stp or .glb file: envelope bodies by name and in place, not a
+    """Writes the machine as it is drawn to a .step, .stp, .glb or .3mf file: envelope bodies by name and in place, not a
     manufacturing drawing."""
+
+def export(
+    config: Config, out: str | PathLike[str], *, path: str | None = None, path_file: str | None = None,
+    time_optimal: bool = False, time: float | None = None, every: int | None = None, lang: Literal["en", "de"] = "en",
+) -> None:
+    """Writes the machine, its cycle or its results for another program, by the ending of `out`: .xlsx (`analyze`, `verdicts`,
+    `parts` and `run`, a sheet each), .3mf, .xml (MuJoCo), .urdf, .zip (a ROS 2 package), .yaml (a ROS 2 JointTrajectory),
+    .src (KUKA KRL), .mod (ABB RAPID) or .nc, .ngc, .gcode. `path` (the text of a path or program, `path_file` its name) goes
+    in place of the cycle; `time` (2 s) and `every` (16 steps) are `run`'s, for .xlsx alone. What a format cannot hold is
+    refused with the reason. Test a robot program at low speed on the real cell."""
 
 def linearise(
     config: Config, *, pose: Sequence[float] | None = None, friction: Literal["none", "stuck"] = "none",
@@ -620,6 +646,13 @@ def performance_level(config: Config, *, report: str | None = None, lang: Litera
     """Performance level of the stop function (ISO 13849-1:2023): required and reached, findings as `safety` gives them, the
     levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate
     for the layout, no proof."""
+
+def contact_limits(
+    config: Config, *, bands: int = 0, seed: int = 1, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """How fast the tool may hit each region of the body along the cycle (ISO/TS 15066, the transient contact of two bodies
+    and a spring), where the cycle is faster, and how long it takes held to it. As `safety` gives its findings; settings in
+    [body_contact] and [[body_contact.region]]. An estimate that replaces no measurement."""
 
 def coupled_margins(
     config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en"

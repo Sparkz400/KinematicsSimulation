@@ -17,6 +17,8 @@ pub enum Request {
     Pause(bool),
     /// Simulated seconds per real second: 1 is real time, below 1 slow motion.
     Speed(f64),
+    /// The run is so many simulated seconds behind the one it is compared with, and makes them up; below 0 it waits.
+    Late(f64),
     /// How many times larger the 3D view draws the parts' deflections (`Scene::exaggeration`).
     Exaggeration(f64),
     /// The 3D view shows the machine swinging in its mode (`mode_scene`) in place of the live state, which waits.
@@ -32,9 +34,13 @@ pub enum Request {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Event {
-    /// One row of every signal, in the order of the signal list.
-    Sample(Vec<f64>),
-    Scene(Scene),
+    /// One row of every signal, in the order of the signal list (the first is the time), and where the tool was.
+    Sample(Vec<f64>, Option<[f64; 3]>),
+    /// The machine as it is drawn, and where its tool truly is, however much larger its deflections are drawn; `None` in
+    /// a mode shown, which is no moment of the run.
+    Scene(Scene, Option<[f64; 3]>),
+    /// A command that moves or stops the machine was taken, at this simulated time in s.
+    Taken(f64),
     /// The travelled path starts anew at this place in the scene: the machine has taken a trajectory. `None`
     /// ends it: the machine was reconfigured, started its cycle, or has no place for its tool in the scene.
     TrailStart(Option<[f64; 3]>),
@@ -178,11 +184,11 @@ pub struct Outbox {
 impl Outbox {
     pub fn push(&mut self, event: Event) {
         match &event {
-            Event::Scene(_) if self.scenes == SCENES => {
-                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Scene(_)));
+            Event::Scene(..) if self.scenes == SCENES => {
+                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Scene(..)));
                 oldest.and_then(|at| self.events.remove(at));
             }
-            Event::Scene(_) => self.scenes += 1,
+            Event::Scene(..) => self.scenes += 1,
             // The points that wait belong to the path that ends here.
             Event::TrailStart(_) => self.events.retain(|waiting| !matches!(waiting, Event::Trail(_))),
             Event::Trail(points) => {
@@ -192,11 +198,11 @@ impl Outbox {
                     return extend_trail(waiting, points);
                 }
             }
-            Event::Sample(_) if self.samples == BACKLOG => {
-                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Sample(_)));
+            Event::Sample(..) if self.samples == BACKLOG => {
+                let oldest = self.events.iter().position(|waiting| matches!(waiting, Event::Sample(..)));
                 oldest.and_then(|at| self.events.remove(at));
             }
-            Event::Sample(_) => self.samples += 1,
+            Event::Sample(..) => self.samples += 1,
             _ => {}
         }
         self.events.push_back(event);
@@ -269,9 +275,17 @@ impl Runner {
         match request {
             Request::Command(command) => {
                 // A path the machine takes starts the travelled path anew, a cycle ends it; refused, neither.
-                let (path, cycle) = (matches!(command, Command::Trajectory(_)), matches!(command, Command::StartCycle));
+                let (path, cycle) = (
+                    matches!(command, Command::Trajectory(_) | Command::FedTrajectory(..)),
+                    matches!(command, Command::StartCycle),
+                );
                 let running = self.sim.control.busy();
-                match self.sim.command(command) {
+                let turns = !matches!(command, Command::Stop | Command::Enable | Command::Setpoint(_));
+                let done = self.sim.command(command);
+                if turns && done.is_ok() {
+                    events.push(Event::Taken(self.sim.time()));
+                }
+                match done {
                     Err(e) => events.push(Event::Refused(e.key, String::new())),
                     Ok(()) if path || cycle => {
                         self.start_trail(if path { self.sim.tool_point() } else { None }, events)
@@ -284,6 +298,7 @@ impl Runner {
             Request::Reconfigure(cfg) => self.reconfigure(&mut vec![cfg], events),
             Request::Pause(_)
             | Request::Speed(_)
+            | Request::Late(_)
             | Request::Exaggeration(_)
             | Request::Mode(_)
             | Request::ModeShape(_)
@@ -411,7 +426,7 @@ impl Runner {
             if self.sim.step.is_multiple_of(self.sample_every) {
                 let mut sample = Vec::new();
                 self.sim.sample(&mut sample);
-                events.push(Event::Sample(sample));
+                events.push(Event::Sample(sample, self.sim.tool_point()));
             }
             // A trip takes every drive off, which otherwise shows only as a machine that stops. Said once
             // per trip; the drives stay tripped until they are enabled.
@@ -562,6 +577,10 @@ impl Driver {
                     Ok(Request::Quit) | Err(TryRecvError::Disconnected) => return,
                     Ok(Request::Pause(on)) => paused = on,
                     Ok(Request::Speed(factor)) => speed = factor.clamp(0.0, 100.0),
+                    // A run that waits is told so again at every picture: not one wait after the other.
+                    Ok(Request::Late(by)) if by.is_finite() => {
+                        owed = if by < 0.0 { f64::min(owed, by) } else { owed + by }
+                    }
                     Ok(Request::Exaggeration(factor)) => exaggeration = factor.clamp(1.0, 1.0e4),
                     Ok(Request::Mode(on)) => mode = if on { mode.or(Some(Instant::now())) } else { None },
                     Ok(Request::ModeShape(shape)) => picked = shape,
@@ -582,7 +601,7 @@ impl Driver {
             last = now;
             // A machine too slow for the requested speed falls behind instead of piling up work.
             owed = f64::min(owed, 0.05);
-            let whole = (owed / runner.sim.dt).floor() * runner.sim.dt;
+            let whole = (owed.max(0.0) / runner.sim.dt).floor() * runner.sim.dt;
             owed -= whole;
             // Scenes at even simulated times, however late this thread wakes: `SCENE_EVERY` apart as the user sees
             // them, so that a slowed run has as many to a second as a fast one.
@@ -590,7 +609,7 @@ impl Driver {
             due = f64::clamp(due, runner.sim.time(), runner.sim.time() + every);
             while due <= until && !paused && mode.is_none() {
                 runner.advance(due - runner.sim.time(), &mut batch);
-                batch.push(Event::Scene(runner.scene(exaggeration)));
+                batch.push(Event::Scene(runner.scene(exaggeration), runner.sim.tool_point()));
                 (due, last_scene) = (due + every, now);
             }
             runner.advance(until - runner.sim.time(), &mut batch);
@@ -604,7 +623,10 @@ impl Driver {
                         picked.as_ref(),
                     )
                 });
-                batch.push(Event::Scene(swinging.unwrap_or_else(|| runner.scene(exaggeration))));
+                batch.push(match swinging {
+                    Some(scene) => Event::Scene(scene, None),
+                    None => Event::Scene(runner.scene(exaggeration), runner.sim.tool_point()),
+                });
                 last_scene = now;
             }
             if still || now - last_mode > Duration::from_millis(100) {
@@ -633,6 +655,11 @@ impl Driver {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    /// Where the tool truly is at the last step made for `scene_at`.
+    pub fn tool(&self) -> Option<[f64; 3]> {
+        self.runner.sim.tool_point()
     }
 
     /// The machine at the simulated time `time`, which only goes on: between two steps mixed of both, so that a film slowed
@@ -677,7 +704,10 @@ impl Session {
     /// The machine simulated in real time, on a thread of its own.
     pub fn start(entry: &'static MachineEntry, cfg: &Config) -> Result<Self, ConfigError> {
         let (mut session, driver) = Self::driven(entry, cfg)?;
-        session.thread = Some(std::thread::spawn(move || driver.live()));
+        session.thread = Some(std::thread::spawn(move || {
+            crate::threads::go_first();
+            driver.live()
+        }));
         Ok(session)
     }
 
@@ -751,7 +781,7 @@ mod tests {
             loop {
                 let events = session.drain();
                 if let Some(scene) =
-                    events.into_iter().find_map(|e| if let Event::Scene(s) = e { Some(s) } else { None })
+                    events.into_iter().find_map(|e| if let Event::Scene(s, _) = e { Some(s) } else { None })
                 {
                     break scene;
                 }
@@ -781,7 +811,7 @@ mod tests {
         let (session, mut driver) = Session::driven(entry, &cfg).unwrap();
         session.send(Request::Command(Command::StartCycle));
         let samples = |events: Vec<Event>| -> Vec<Vec<f64>> {
-            events.into_iter().filter_map(|e| if let Event::Sample(s) = e { Some(s) } else { None }).collect()
+            events.into_iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s) } else { None }).collect()
         };
         assert_eq!(driver.scene_at(0.0, 1.0).time, 0.0);
         let mut last = driver.scene_at(0.3, 1.0);
@@ -812,9 +842,9 @@ mod tests {
         let mut outbox = Outbox::default();
         outbox.push(Event::Refused("first", String::new()));
         for n in 0..3 * BACKLOG {
-            outbox.push(Event::Sample(vec![n as f64]));
+            outbox.push(Event::Sample(vec![n as f64], None));
             if n % 8 == 0 {
-                outbox.push(Event::Scene(Scene::default()));
+                outbox.push(Event::Scene(Scene::default(), None));
             }
             if n == BACKLOG {
                 outbox.push(Event::Configured(Ok(Vec::new())));
@@ -823,19 +853,19 @@ mod tests {
         }
         let events = outbox.drain();
         let samples: Vec<f64> =
-            events.iter().filter_map(|e| if let Event::Sample(s) = e { Some(s[0]) } else { None }).collect();
+            events.iter().filter_map(|e| if let Event::Sample(s, _) = e { Some(s[0]) } else { None }).collect();
         assert_eq!(
             (samples.len(), samples[0], samples[BACKLOG - 1]),
             (BACKLOG, (2 * BACKLOG) as f64, (3 * BACKLOG - 1) as f64)
         );
         assert!(samples.windows(2).all(|w| w[1] == w[0] + 1.0), "the samples that are left are out of order");
-        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(..))).count()));
         assert!(
             matches!(events[0], Event::Refused("first", _))
                 && events.iter().any(|e| matches!(e, Event::Configured(Ok(_))))
         );
         // Read, the queue starts anew.
-        outbox.push(Event::Sample(vec![0.0]));
+        outbox.push(Event::Sample(vec![0.0], None));
         assert_eq!(outbox.drain().len(), 1);
     }
 
@@ -853,7 +883,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         // Looked at, not read: the oldest sample waiting is of 0.5 s once the first 500 have been dropped.
-        let time = |e: &Event| if let Event::Sample(s) = e { Some(s[0]) } else { None };
+        let time = |e: &Event| if let Event::Sample(s, _) = e { Some(s[0]) } else { None };
         while session.events.lock().unwrap().events.iter().find_map(time).is_none_or(|oldest| oldest < 0.5) {
             assert!(session.events.lock().unwrap().events.len() <= BACKLOG + SCENES + 1, "more waits than is kept");
             patience();
@@ -863,7 +893,7 @@ mod tests {
         let mut times: Vec<f64> = events.iter().filter_map(time).collect();
         assert_eq!(times.len(), BACKLOG);
         assert!(events.len() <= BACKLOG + SCENES + 1, "{} events waited", events.len());
-        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(_))).count()));
+        assert!((1..=SCENES).contains(&events.iter().filter(|e| matches!(e, Event::Scene(..))).count()));
         // What was read first reaches up to where the next read goes on: nothing newer was dropped. (Unless this thread
         // did not run for so long that the queue was full again: then the read after that one tells.)
         let newer = loop {

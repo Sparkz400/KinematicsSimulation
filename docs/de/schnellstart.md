@@ -1,7 +1,7 @@
 # Erste Auslegung in 10 Minuten
 
-Eine Maschine, eine Änderung, ein Urteil. Die Zahlen unten sind echte Ausgaben von `sim-cli` 1.1.0 vom 13. Dezember 2026
-(Einzelachse, ihre Standardkonfiguration). Ändern sich die Konfigurationen, ändern sich die Zahlen; die Schritte nicht.
+Eine Maschine, eine Änderung, ein Urteil. Die Zahlen unten sind echte Ausgaben eines `sim-cli`, das am 27. Dezember
+2026 aus dem Quelltext gebaut wurde, nach der Version 1.2.1 (Einzelachse, ihre Standardkonfiguration). Ändern sich die Konfigurationen, ändern sich die Zahlen; die Schritte nicht.
 
 ## 1. Werkzeug wählen
 
@@ -33,10 +33,10 @@ Im Browser unter „Parameter“ die Nutzlast ändern (das Feld, dessen Schlüss
 ```text
 > sim-cli analyze single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=1.5
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,...
-m,1.770000,0.601860,0.260123,375.3250,0.1587,...
+m,1.770000,0.953632,0.489561,377.0943,0.2614,...
 ```
 
-Eine schnellere Achse: Der Zyklus fällt von 2,2 s auf 1,77 s, das Spitzenmoment steigt auf 0,60 N m.
+Eine schnellere Achse: Der Zyklus fällt von 2,2 s auf 1,77 s, das Spitzenmoment steigt von 0,77 N m auf 0,95 N m.
 
 ## 4. Prüfen
 
@@ -46,22 +46,23 @@ etwa 12 s. Auf der Kommandozeile:
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=1.5
 check,motor,value,limit,result,unit,source,note
-motor-peak,m,0.1588,1.000,ok,1,not-stated,
-motor-thermal,m,3.055,100.0,ok,K,not-stated,
-motor-s1,m,0.2599,1.270,ok,N m,estimate,
-motor-speed,m,375.3,420.0,ok,rad/s,estimate,
+motor-peak,m,0.2614,1.000,ok,1,derived,
+motor-thermal,m,11.24,100.0,ok,K,catalogue,
+motor-s1,m,0.4896,1.270,ok,N m,catalogue,
+motor-speed,m,377.1,542.8,ok,rad/s,derived,
 ...
 ```
 
-Jetzt 2 m/s:
+Jetzt 2,2 m/s:
 
 ```text
-> sim-cli verdicts single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=2
+> sim-cli verdicts single-axis --set mass.payload_kg=3 --set axis.x.max_velocity_m_s=2.2
 ...
-motor-speed,m,500.2,420.0,FAIL,rad/s,estimate,
+motor-speed,m,553.0,542.8,FAIL,rad/s,derived,
+...
 ```
 
-Der Exit-Code ist 1. Der Motor müsste 500 rad/s drehen; zulässig sind 420.
+Der Exit-Code ist 1. Der Motor müsste 553 rad/s drehen; an den 540 V des Zwischenkreises erreicht er 543.
 
 ## 5. Urteile lesen
 
@@ -76,13 +77,17 @@ Der Exit-Code ist 1. Der Motor müsste 500 rad/s drehen; zulässig sind 420.
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --bands
 check,motor,value,limit,result,low,high,worst_case,limit_low,limit_high,unit,source,note
-motor-peak,m,0.1423,1.000,ok,0.1361,0.1539,ok,1.000,1.000,1,not-stated,
-motor-thermal,m,1.910,100.0,ok,1.437,3.193,ok,100.0,100.0,K,not-stated,
+motor-peak,m,0.2176,1.000,ok,0.2034,0.2390,ok,1.000,1.000,1,derived,
+motor-thermal,m,7.499,100.0,ok,5.751,10.07,ok,100.0,100.0,K,catalogue,
+...
+pulley-bearing-life,m,51599,20000,ok,10001,99298,FAIL,20000,20000,h,catalogue,fails-within-bounds
 ...
 ```
 
-`low` und `high` sind das Band des Werts; `worst_case` sagt, ob die Prüfung auch am schlechten Ende besteht. Der Browser
-rechnet keine Bänder.
+`low` und `high` sind das Band des Werts; `worst_case` sagt, ob die Prüfung auch am schlechten Ende besteht. Hier besteht
+eine nicht: Das Lager der Scheibenwelle hält wie geschrieben 51599 h, mit seinem Fett am dünnen Ende des Bands
+(`ratings.bearing_lubricant_viscosity_mm2_s` 30 statt 60) aber nur 10001 h, und 20000 h sind verlangt. Der Exit-Code ist
+darum 1. Der Browser rechnet keine Bänder.
 
 Ein „–“ in der Lasttabelle des Browsers heißt: Der Effekt dieser Größe ist aus (etwa die Erwärmung des Gehäuses ohne
 `effects.motor_thermal_nodes`), nicht 0.
@@ -95,8 +100,8 @@ den leichtesten zuerst. Nur auf der Kommandozeile:
 ```text
 > sim-cli search single-axis --set mass.payload_kg=3 --series 1FK2
 axis,motor,gearbox,drive,vendor,supply,mass_kg,cost_kg,result,tightest_check,tightest_utilisation,peak_torque_nm,...
-,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.16,1.16,ok,gearbox-radial-load,0.4190,0.5156,...
-,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.18,1.18,ok,gearbox-radial-load,0.4188,0.5162,...
+,1FK2203-2AK,,6SL3210-5HE10-4UF0,siemens,400v,1.53,1.53,ok,motor-s1,0.6939,0.7621,...
+,1FK2103-2AH,,6SL3210-5HE10-4UF0,siemens,400v,1.55,1.55,ok,motor-s1,0.6126,0.7344,...
 ...
 ```
 
@@ -105,8 +110,8 @@ Die erste Zeile in die Konfiguration übernehmen:
 ```text
 > sim-cli verdicts single-axis --set mass.payload_kg=3 --set 'parts.motor="1FK2203-2AK"' --set 'parts.drive="6SL3210-5HE10-4UF0"'
 check,motor,value,limit,result,unit,source,note
-motor-peak,m,0.2797,1.000,ok,1,not-stated,
-motor-thermal,m,16.22,100.0,ok,K,not-stated,
+motor-peak,m,0.4125,1.000,ok,1,derived,
+motor-thermal,m,41.15,100.0,ok,K,catalogue,
 ...
 ```
 

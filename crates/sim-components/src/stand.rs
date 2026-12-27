@@ -1007,7 +1007,7 @@ pub fn beam_choices(entry: &MachineEntry, cfg: &Config) -> Result<Vec<Choice>, C
         crate::set_config_text(entry, &mut asked, line)?;
     }
     let mut sim = crate::Sim::new(entry, &asked)?;
-    let load = crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
     let peak = |check: &str| {
         load.checks.iter().find(|(c, _)| c.check == check).map(|(_, v)| *v).ok_or(ConfigError::Missing("beam".into()))
     };

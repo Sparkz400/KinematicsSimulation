@@ -267,6 +267,33 @@ pub fn line(out: &mut Vec<Part>, id: &'static str, points: &[V3], width: f64, co
     out.extend(points.windows(2).map(|p| Part::new(id, Shape::Segment { to: p[1], width }, p[0], color)));
 }
 
+thread_local! {
+    static ONLY_SOLID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether what is only to be seen may be left out of the drawing (`Scene::solid`): the machine's cables, hoses and cable
+/// chains here, and in a machine what costs as much.
+pub fn only_solid() -> bool {
+    ONLY_SOLID.get()
+}
+
+impl crate::Scene {
+    /// What `draw` draws, for a look at what can touch: without the cables and hoses, whose way round the motors costs
+    /// more than the rest of a machine and which no collision check takes.
+    pub fn solid(draw: impl FnOnce(&mut Self)) -> Self {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                ONLY_SOLID.set(self.0);
+            }
+        }
+        let _back = Back(ONLY_SOLID.replace(true));
+        let mut out = Self::default();
+        draw(&mut out);
+        out
+    }
+}
+
 /// The colours of a cable's and a hose's jacket.
 pub const CABLE_COLOR: [f32; 3] = [0.95, 0.45, 0.05];
 pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
@@ -274,6 +301,9 @@ pub const HOSE_COLOR: [f32; 3] = [0.15, 0.35, 0.75];
 /// A motor's cable through `points`, laid in bends of some 5 cm; only to be seen. [estimate] 9 mm thick, a servo motor's
 /// hybrid cable of some 1.5 mm2, which may be bent to six times that where it stays. It goes round the motors drawn so far.
 pub fn motor_cable(out: &mut Vec<Part>, points: &[V3]) {
+    if only_solid() {
+        return;
+    }
     let from = out.len();
     let mut way = laid(points, 0.15, 6);
     let before = way.clone();
@@ -286,6 +316,9 @@ pub fn motor_cable(out: &mut Vec<Part>, points: &[V3]) {
     out[from..].iter_mut().for_each(|p| p.visual = true);
     // Its connector where it leaves the machine or goes into a chain, along the cable's end.
     if let [.., before, end] = way[..] {
+        // One that comes down at a slant to where it ends lies there level, not with its nose in the floor.
+        let on = sub(end, before);
+        let before = if on[2].abs() < on[0].hypot(on[1]) { [before[0], before[1], end[2]] } else { before };
         let plug = Part::new("cable-plug", Shape::Box { size: PLUG }, end, [0.2, 0.21, 0.23]);
         out.push(plug.facing(facing(sub(end, before), [0.0, 0.0, 1.0])).seen());
     }
@@ -388,6 +421,9 @@ fn go_round(line: &mut [V3], part: &Part) {
 
 /// A vacuum or air hose through `points`; only to be seen. [estimate] 8 mm outside, the common size for a small gripper.
 pub fn hose(out: &mut Vec<Part>, points: &[V3]) {
+    if only_solid() {
+        return;
+    }
     let from = out.len();
     line(out, "hose", &laid(points, 0.12, 6), 0.008, HOSE_COLOR);
     out[from..].iter_mut().for_each(|p| p.visual = true);
@@ -419,7 +455,7 @@ pub fn cable_chain(out: &mut Vec<Part>, fixed: V3, moving: V3, along: V3, side: 
     let links = (length / 0.03).round().clamp(4.0, 160.0) as usize;
     let link = (runs + PI * radius) / links as f64;
     let across = cross(along, side);
-    for k in 0..links {
+    for k in (0..links).filter(|_| !only_solid()) {
         let (spot, heading) = at((k as f64 + 0.5) * link);
         let rot = facing(across, cross(heading, across));
         let size = [0.92 * link, 0.04, 0.025f64.min(1.2 * radius)];
@@ -550,14 +586,51 @@ pub fn electric_cylinder(
     m.plug(&rot, place)
 }
 
-/// What holds a load at a flange, a stem from `from` to `to`, `wide` across; only to be seen. Nothing where they touch.
-pub fn gripper(out: &mut Vec<Part>, from: V3, to: V3, wide: f64) {
-    let way = sub(to, from);
-    if norm(way) > 1e-3 {
-        let stem = Shape::Cylinder { radius: 0.5 * wide, length: norm(way) };
-        let stem = Part::new("gripper", stem, mix(from, to, 0.5), [0.35, 0.36, 0.4]);
-        out.push(stem.facing(facing(way, [0.0, 0.0, 1.0])).seen());
+/// What holds the box `load` at the flange `from`, `wide` across; only to be seen. Where there is room between them, a stem
+/// with a plate of four suction cups on the load's nearest face; where they touch, two jaws about its narrower sides.
+pub fn gripper(out: &mut Vec<Part>, from: V3, load: &Part, wide: f64) {
+    let Shape::Box { size } = load.shape else { return };
+    let (alloy, half) = ([0.35, 0.36, 0.4], size.map(|s| 0.5 * s));
+    // All in the load's own frame, from its middle; `up` is the edge along which the flange lies outside it.
+    let tool = apply(&transpose(&load.rot), sub(from, load.pos));
+    let up = (1..3).fold(0, |a, b| if tool[b].abs() * half[a] > tool[a].abs() * half[b] { b } else { a });
+    let (u, v) = ((up + 1) % 3, (up + 2) % 3);
+    let gap = tool[up].abs() - half[up];
+    let on = |by: f64, a: f64, b: f64| {
+        let mut p = [0.0; 3];
+        (p[up], p[u], p[v]) = (if tool[up] < 0.0 { -by } else { by }, a, b);
+        p
+    };
+    let slab = |id, size: V3, at| Part::new(id, Shape::Box { size: size.map(f64::abs) }, at, alloy);
+    let mut parts = Vec::new();
+    if gap > 0.02 {
+        let (deep, plate) = ((0.35 * gap).min(0.03), (0.7 * size[u].min(size[v])).clamp(0.02, 0.3));
+        let near = |i: usize| tool[i].clamp(0.5 * plate - half[i], half[i] - 0.5 * plate);
+        let (a, b) = (near(u), near(v));
+        parts.push(slab("gripper-plate", on(0.4 * deep, plate, plate), on(half[up] + 0.8 * deep, a, b)));
+        for (s, t) in [(-0.3, -0.3), (0.3, -0.3), (-0.3, 0.3), (0.3, 0.3)] {
+            let cup = Shape::Cylinder { radius: 0.17 * plate, length: 0.6 * deep };
+            let at = on(half[up] + 0.3 * deep, a + s * plate, b + t * plate);
+            let axis = facing(on(1.0, 0.0, 0.0), on(0.0, 1.0, 0.0));
+            parts.push(Part::new("gripper-cup", cup, at, [0.12; 3]).facing(axis));
+        }
+        let end = on(half[up] + deep, a, b);
+        let stem = Shape::Cylinder { radius: 0.5 * wide, length: norm(sub(tool, end)) };
+        let along = facing(sub(tool, end), on(0.0, 1.0, 0.0));
+        parts.push(Part::new("gripper", stem, mix(tool, end, 0.5), alloy).facing(along));
+    } else {
+        // Across the narrower side, on the jaws' own bar.
+        let narrow = size[u] <= size[v];
+        let side = |by: f64, a: f64, b: f64| if narrow { on(by, a, b) } else { on(by, b, a) };
+        let (reach, thick) = (half[if narrow { u } else { v }], 0.012);
+        let broad = (0.5 * size[if narrow { v } else { u }]).min(0.05);
+        parts.push(slab("gripper", side(thick, 2.0 * (reach + thick), broad), side(half[up] + 0.5 * thick, 0.0, 0.0)));
+        for s in [-1.0, 1.0] {
+            let at = side(0.7 * half[up], s * (reach + 0.5 * thick), 0.0);
+            parts.push(slab("gripper-jaw", side(0.6 * half[up], thick, broad), at));
+        }
     }
+    out.extend(parts.into_iter().map(|p| p.carried(&load.rot, load.pos).seen()));
 }
 
 /// A plate with its corners at `corners`, in order round it; only to be seen.
@@ -588,6 +661,28 @@ pub fn limit_stop(out: &mut Vec<Part>, at: V3, towards: V3, foot: V3) {
         ]
         .map(|p| p.carried(&rot, at).seen()),
     );
+}
+
+/// The feet of a plate that stands on edge across the scene's depth: at each of the places `at` along x a bar on the floor
+/// at the height `floor`, `reach` before the plate's front and behind its back (`faces`, their y), each with a rib up the
+/// plate; only to be seen.
+pub fn wall_feet(out: &mut Vec<Part>, at: [f64; 2], faces: [f64; 2], floor: f64, reach: [f64; 2]) {
+    const BAR: f64 = 0.05;
+    for x in at {
+        for (face, way, reach) in [(faces[0], -1.0, reach[0]), (faces[1], 1.0, reach[1])] {
+            let bar = Shape::Box { size: [BAR, reach, BAR] };
+            let middle = [x, face + way * 0.5 * reach, floor + 0.5 * BAR];
+            out.push(Part::new("brace-beam", bar, middle, [0.2, 0.22, 0.26]).seen());
+            // A right-angled triangle about the middle of its room, seen from the side: along the bar and up the plate.
+            let (long, high) = (0.8 * reach, 1.1 * reach);
+            let corners = [[0.0, 0.0], [long, 0.0], [0.0, high]].map(|[u, v]| [u - 0.5 * long, v - 0.5 * high]);
+            let place = [x, face + way * 0.5 * long, floor + BAR + 0.5 * high];
+            // The own x away from the plate, the own z up.
+            let rot = facing([-way, 0.0, 0.0], [0.0, 0.0, 1.0]);
+            let rib = Shape::Prism { outline: corners.into(), length: 0.01 };
+            out.push(Part::new("brace-rib", rib, place, [0.2, 0.22, 0.26]).facing(rot).seen());
+        }
+    }
 }
 
 /// How high a `levelling_foot` is, m.
@@ -644,6 +739,39 @@ mod tests {
 
     fn near(a: V3, b: V3) -> bool {
         norm(sub(a, b)) < 1e-9
+    }
+
+    /// A load of 0.1 x 0.1 x 0.08 m whose top is 60 mm under the flange hangs on cups: their mouths lie on its top, at
+    /// z = -0.06, however the load is turned with its flange. One right under the flange is held between two jaws that touch
+    /// its sides, 0.05 m from its middle.
+    #[test]
+    fn a_gripper_touches_its_load() {
+        for turn in [UPRIGHT, facing([0.6, 0.0, 0.8], [0.0, 1.0, 0.0])] {
+            let load = |z: f64| {
+                let shape = Shape::Box { size: [0.1, 0.1, 0.08] };
+                Part::new("payload", shape, apply(&turn, [0.0, 0.0, z]), [0.2, 0.7, 0.3]).facing(turn)
+            };
+            let own = |p: &Part| apply(&transpose(&turn), p.pos);
+            let mut out = Vec::new();
+            gripper(&mut out, [0.0; 3], &load(-0.1), 0.04);
+            let cups: Vec<_> = out.iter().filter(|p| p.id == "gripper-cup").collect();
+            assert_eq!(cups.len(), 4);
+            for cup in cups {
+                let Shape::Cylinder { length, .. } = cup.shape else { panic!() };
+                assert!((own(cup)[2] - 0.5 * length + 0.06).abs() < 1e-9, "{:?}", own(cup));
+                assert!(own(cup)[0].abs() < 0.05 && own(cup)[1].abs() < 0.05);
+            }
+            let mut out = Vec::new();
+            gripper(&mut out, [0.0; 3], &load(-0.05), 0.04);
+            for jaw in out.iter().filter(|p| p.id == "gripper-jaw") {
+                let Shape::Box { size } = jaw.shape else { panic!() };
+                let (at, thick) = (own(jaw), size[0].min(size[1]));
+                let aside = at[0].abs().max(at[1].abs());
+                assert!((aside - 0.5 * thick - 0.05).abs() < 1e-9, "{at:?}");
+                assert!(at[2] < -0.01 && at[2] > -0.09);
+            }
+            assert!(out.iter().all(|p| p.visual));
+        }
     }
 
     /// Two pulleys of radius 0.05 and 0.03 m, 0.4 m apart, a closed belt round both counter-clockwise: by hand its length is

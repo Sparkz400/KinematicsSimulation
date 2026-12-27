@@ -551,8 +551,7 @@ fn search_loops(
             if !crate::analysis::margin_payloads(&resolved)?[fail.worst_pose] {
                 resolved.set_text("effects.payload = false")?;
             }
-            let mode = (entry.build)(&resolved)?
-                .modes(pose)
+            let mode = crate::all_modes(&resolved, (entry.build)(&resolved)?.as_ref(), pose)?
                 .iter()
                 .map(|m| m.hz)
                 .filter(|hz| *hz <= w.peak_frequency_hz && w.peak_frequency_hz <= PEAK_OVER_MODE * hz)

@@ -42,6 +42,8 @@ use sim_components::rigid::{
 };
 use sim_components::transmission::{BallScrew, RackPinion, StrainWave};
 use sim_core::{AxisInfo, Config, ConfigError, Frame, Label, Machine, Part, RatingCheck, Scene, Shape, SignalInfo};
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::f64::consts::TAU;
 
 mod failures;
@@ -1307,8 +1309,11 @@ impl Arm {
 
     /// The URDF's joints at the motors' joints `q`, with the rocking where `q` has it (`Rocking`; a swinging payload's
     /// joints after it are left out).
-    fn full(&self, q: &[f64]) -> Vec<f64> {
+    fn full<'q>(&self, q: &'q [f64]) -> Cow<'q, [f64]> {
         let n = self.ratios.len();
+        if self.coupling.is_none() && self.rocking.is_none() {
+            return Cow::Borrowed(&q[..self.chain.len()]);
+        }
         let mut out: Vec<f64> = match &self.coupling {
             None => q[..self.chain.len()].to_vec(),
             Some(rows) => rows.iter().map(|r| r.iter().zip(&q[..n]).map(|(c, v)| c * v).sum()).collect(),
@@ -1316,7 +1321,7 @@ impl Arm {
         if let (Some(r), Some(rocked)) = (&self.rocking, q.get(n)) {
             out.iter_mut().zip(&r.column).for_each(|(o, c)| *o += c * rocked);
         }
-        out
+        Cow::Owned(out)
     }
 
     /// How many passive joints come before a swinging payload's: the rocking's.
@@ -1326,7 +1331,12 @@ impl Arm {
 
     /// The flange's orientation and position at the motors' joints.
     fn tip(&self, q: &[f64]) -> (M3, V3) {
-        let at = self.chain.tip(&self.full(q));
+        self.tip_by(q, |chain, full| chain.tip(full))
+    }
+
+    /// `tip` by `tip`, which gives a chain's at its joints.
+    fn tip_by(&self, q: &[f64], tip: impl FnOnce(&Chain, &[f64]) -> (M3, V3)) -> (M3, V3) {
+        let at = tip(&self.chain, &self.full(q));
         if self.tips() { self.tipped(q, at) } else { at }
     }
 
@@ -1346,7 +1356,7 @@ impl Arm {
 
     /// The moving chain's joints at all of the mechanism's joints (the motors', the rocking's, then the swing's).
     fn moving_joints(&self, q: &[f64]) -> Vec<f64> {
-        let mut out = self.full(q);
+        let mut out = self.full(q).into_owned();
         out.extend(&q[(self.ratios.len() + self.rocks()).min(q.len())..]);
         out
     }
@@ -1494,10 +1504,12 @@ impl Arm {
             let (m, inertia, spin) = (body.mass, body.inertia, body.spin);
             let force = [m * a0[0], m * a0[1], m * (a0[2] + self.g)];
             let moment = add(mul(&inertia, turning), cross(spin, mul(&inertia, spin)));
-            for (i, (vi, wi)) in columns.iter().enumerate() {
+            // (A joint beyond the bar does not move it.)
+            let still = |c: &(V3, V3)| *c == ([0.0; 3], [0.0; 3]);
+            for (i, (vi, wi)) in columns.iter().enumerate().filter(|(_, c)| !still(c)) {
                 bias[i] += dot(*vi, force) + dot(*wi, moment);
                 let turned = mul(&inertia, *wi);
-                for (j, (vj, wj)) in columns.iter().enumerate() {
+                for (j, (vj, wj)) in columns.iter().enumerate().filter(|(_, c)| !still(c)) {
                     mass[i * l + j] += m * dot(*vi, *vj) + dot(turned, *wj);
                 }
             }
@@ -1958,6 +1970,29 @@ impl Arm {
 }
 
 impl Mechanism for Arm {
+    /// The URDF's chain with the payload on its last body. The links stay stiff, as in the rigid model.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Joint, Model};
+        if self.coupling.is_some() || !self.bars.is_empty() || self.swing.is_some() || self.cut().is_some() {
+            return Err("error-export-coupled");
+        }
+        let body = |(k, b): (usize, &sim_components::rigid::Body)| Body {
+            name: b.name.clone(),
+            parent: k.checked_sub(1),
+            rot: b.origin_rot,
+            pos: b.origin_pos,
+            mass: b.inertial.mass,
+            com: b.inertial.com,
+            inertia: b.inertial.inertia,
+            joint: Joint::Axis(AxisJoint { axis: b.axis, sliding: b.prismatic, ..Default::default() }),
+            payload: false,
+        };
+        let mut bodies: Vec<Body> = self.moving.bodies.iter().enumerate().map(body).collect();
+        if let Some(Inertial { mass, com, inertia }) = self.extra() {
+            bodies.push(Body::payload(bodies.len() - 1, mass, com, inertia));
+        }
+        Ok(Model { gravity: self.g, bodies, ..Default::default() })
+    }
     fn as_it_is(&self) -> Option<Self> {
         Some(self.clone())
     }
@@ -2400,7 +2435,11 @@ impl Mechanism for Arm {
                 }
                 found
             }
-            Tool::Pose(p) => p.inverse(&|q: &[f64]| self.whole_tip(q), tool, q),
+            Tool::Pose(p) => {
+                let links = RefCell::new(Vec::new());
+                let tip = |chain: &Chain, full: &[f64]| chain.tip_keeping(full, &mut links.borrow_mut());
+                p.inverse(&|q: &[f64]| self.whole_tip_by(q, tip), tool, q)
+            }
         }
     }
     fn memory(&self) -> Vec<f64> {

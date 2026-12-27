@@ -1,6 +1,7 @@
 """Physics checks of the part kinds added on 23 December 2026: stepper and induction motors, couplings, holding brakes, racks
 and pinions, valves, suction cups and ejectors, bearings and roller chains; and of 24 December 2026: linear encoders, cable
-chains, shock absorbers, screw bearings and wire ropes. Each takes the tables (path -> rows) and returns
+chains, shock absorbers, screw bearings and wire ropes; and of 26 December 2026: electric cylinders, safety components, timing
+belt pulleys, torque motors and worm gearboxes. Each takes the tables (path -> rows) and returns
 messages, as the checks of checks.py; checks.py runs them after its own (`PART_CHECKS`)."""
 
 import math
@@ -438,6 +439,171 @@ def certex_ropes_are_plausible(tables):
     return _each(path, tables[path], rope)
 
 
+def festo_electric_cylinders_are_plausible(tables):
+    """JL = (lead / 2 pi)^2 (as it is rounded), the speed is lead x speed of rotation (8 %), the force at the largest torque
+    asks for an efficiency of a ball screw (0.6 to 0.98) or a sliding one (0.15 to 0.45), and JH holds the screw's core."""
+    path = "festo/electric_cylinders.csv"
+    if not have(tables, path):
+        return []
+
+    def cylinder(r):
+        lead, ball = need(r, "lead_m"), r["screw"] == "ball"
+        jl, per_kg = need(r, "inertia_per_payload_m2"), (lead / (2 * PI)) ** 2
+        if abs(jl - per_kg) > 0.1 * per_kg + 5.1e-8:
+            yield f"JL {jl:g} m2, but (lead / 2 pi)^2 = {per_kg:.3g}"
+        speed = lead * need(r, "max_input_speed_rad_s") / (2 * PI)
+        if not close(need(r, "max_speed_m_s"), speed, 0.08):
+            yield f"max_speed_m_s {r['max_speed_m_s']}, but lead x speed of rotation = {speed:.3g}"
+        efficiency = need(r, "max_force_n") * lead / (2 * PI * need(r, "max_input_torque_nm"))
+        if not inside(efficiency, *((0.45, 0.98) if ball else (0.15, 0.45))):
+            yield f"the force needs an efficiency of {efficiency:.2f}"
+        solid = PI / 32 * 7850 * need(r, "screw_diameter_m") ** 4
+        if not inside(need(r, "inertia_per_stroke_kgm2_m") / solid, 0.4, 1.35):
+            yield f"JH is {need(r, 'inertia_per_stroke_kgm2_m') / solid:.2f} times a solid screw's"
+        if not (0 < need(r, "moved_mass_at_zero_stroke_kg") < need(r, "mass_at_zero_stroke_kg")
+                and 0 < need(r, "moved_mass_per_stroke_kg_m") < need(r, "mass_per_stroke_kg_m")):
+            yield "moved mass not below the whole mass"
+        if not 0 < need(r, "stroke_min_m") < need(r, "stroke_max_m"):
+            yield "strokes out of order"
+
+    return _each(path, tables[path], cylinder) + _rising(path, tables[path], ("screw_diameter_m", "mass_at_zero_stroke_kg",
+                                                         "stroke_max_m", "max_shaft_radial_force_n"), lambda r: r["series"] + r["screw"])
+
+
+def safety_components_are_plausible(tables):
+    """PFHD below the bound of its performance level (ISO 13849-1: e 1e-7, d 1e-6 per hour), the category fits it, a type 4
+    device is category 4; a curtain answers slower the higher it is, and its type code names height and resolution."""
+    errors = []
+
+    def part(r):
+        level, category, pfh = r["performance_level"], r["category"], need(r, "pfh_per_h")
+        if not inside(pfh, 1e-10, {"e": 1e-7, "d": 1e-6}.get(level, 0)):
+            yield f"pfh_per_h {pfh:g} does not fit PL {level}"
+        if not (level == "e" and category in "34" or level == "d" and category in "23") or need(r, "sil") != {"e": 3, "d": 2}[level]:
+            yield f"category {category} and SIL {r['sil']} do not fit PL {level}"
+        if r.get("esp_type", "") not in ("", category):
+            yield f"type {r['esp_type']} with category {category}"
+        if not inside(need(r, "response_time_s"), 0.005, 0.2):
+            yield "response_time_s"
+        if not inside(need(r, "mission_time_s"), 19 * 8760 * 3600, 21 * 8760 * 3600):
+            yield "mission time is not about 20 years"
+        if r["kind"] == "light curtain":
+            code = f"{need(r, 'protective_height_m') * 100:03.0f}{need(r, 'resolution_min_m') * 100:.0f}1"
+            if r["part_number"].count(code) != 2 or r["resolution_min_m"] != r["resolution_max_m"]:
+                yield f"height and resolution are not {code} of the type codes"
+        if r["kind"] == "laser scanner" and round(need(r, "range_m") * 10) != int(re.match(r"MICS3-AAAZ(\d\d)", r["part_number"])[1]):
+            yield "range is not that of the type code"
+        if r.get("off_delay_min_s") and not need(r, "off_delay_min_s") < need(r, "off_delay_max_s"):
+            yield "OFF-delay out of order"
+
+    for path in ("sick/safety_devices.csv", "siemens/safety_relays.csv"):
+        if have(tables, path):
+            errors += _each(path, tables[path], part)
+            curtains = [r for r in tables[path] if r["kind"] == "light curtain"]
+            errors += _rising(path, curtains, ("response_time_s", "protective_height_m", "mass_kg"), lambda r: r["resolution_min_m"])
+    return errors
+
+
+def optibelt_pulleys_are_plausible(tables):
+    """Pitch diameter = teeth x pitch / pi, the teeth stand 1.144 mm (5M) or 1.372 mm (8M) below it in diameter, the weight is
+    that of the envelope of rim and hub in its material (a bore left blank counts as none): 0.7 to 1.2 of it for a full pulley, 0.2 to 1.2 for one with web or arms."""
+    path = "optibelt/timing_pulleys.csv"
+    if not have(tables, path):
+        return []
+    density = {"steel": 7850, "aluminium": 2700, "cast iron": 7200}
+
+    def pulley(r):
+        pitch = need(r, "teeth") * need(r, "tooth_pitch_m") / PI
+        if abs(need(r, "pitch_diameter_m") - pitch) > 1.1e-5:
+            yield f"pitch diameter {r['pitch_diameter_m']}, but teeth x pitch / pi = {pitch:.5f}"
+        below = need(r, "pitch_diameter_m") - need(r, "outside_diameter_m")
+        if abs(below - {"5M": 1.144e-3, "8M": 1.372e-3}[r["profile"]]) > 1.6e-4:
+            yield f"outside diameter {below * 1000:.2f} mm below the pitch diameter"
+        if not close(need(r, "tooth_pitch_m") * 1000, float(r["profile"][:-1]), 1e-9):
+            yield "pitch is not the profile's"
+        face, length, hub, bore = *(need(r, c) for c in ("face_width_m", "length_m", "hub_diameter_m")), num(r["pilot_bore_m"]) or 0
+        if not need(r, "belt_width_m") < face <= length or not bore < need(r, "bore_max_m") < hub:
+            yield "widths or bores out of order"
+        volume = PI / 4 * (need(r, "outside_diameter_m") ** 2 * face + hub ** 2 * (length - face) - bore ** 2 * length)
+        share, full = need(r, "mass_kg") / (volume * density[r["material"]]), not re.search("[WA]", r["form"])
+        if not inside(share, 0.7 if full else 0.2, 1.2):
+            yield f"mass is {share:.2f} times the envelope's"
+
+    return _each(path, tables[path], pulley)
+
+
+def siemens_torque_motors_are_plausible(tables):
+    """P = omega M (2 %), kT = M0 / I0 (6 %), Tel = L / R (6 %), Tmech = 3 R J / kT^2 (9 %), kT = sqrt(3) x 0.9 to 1.0 of kE
+    (kE line to line at 20 degC, kT warm), the back-EMF at the converter's speed limit is 830 V peak (5 %), torques in order."""
+    path = "siemens/torque_motors_1fw3.csv"
+    if not have(tables, path):
+        return []
+
+    def motor(r):
+        kt, ke, res = (need(r, c) for c in ("torque_constant_nm_a", "voltage_constant_v_s_rad", "phase_resistance_20c_ohm"))
+        omega, stall = need(r, "rated_speed_rad_s"), need(r, "static_torque_nm")
+        for name, printed, computed, slack in (
+                ("rated_power_w is not omega x M", need(r, "rated_power_w"), omega * need(r, "rated_torque_nm"), 0.02),
+                ("torque constant is not M0 / I0", kt, stall / need(r, "stall_current_a"), 0.06),
+                ("electrical time constant is not L / R", need(r, "electrical_time_constant_s"), need(r, "phase_inductance_h") / res, 0.06),
+                ("mechanical time constant is not 3 R J / kT^2", need(r, "mechanical_time_constant_s"), 3 * res * need(r, "rotor_inertia_kgm2") / kt ** 2, 0.09),
+                ("back-EMF at the converter's speed limit is not 830 V", 830, math.sqrt(2) * ke * need(r, "max_speed_inverter_rad_s"), 0.05)):
+            if not close(printed, computed, slack):
+                yield f"{name}: {printed:g}, computed {computed:.4g}"
+        if not inside(kt / (math.sqrt(3) * ke), 0.9, 1.0):
+            yield f"torque constant is {kt / (math.sqrt(3) * ke):.2f} of sqrt(3) kE"
+        if not need(r, "rated_torque_nm") <= stall < need(r, "max_torque_nm"):
+            yield "torques not rated <= M0 < maximum"
+        if not need(r, "rated_current_a") < need(r, "max_current_a"):
+            yield "currents out of order"
+
+    return _each(path, tables[path], motor)
+
+
+def wittenstein_worm_gearboxes_are_plausible(tables):
+    """13 ratios of each of the 13 sizes; torques in order; within 1-stage the efficiency falls with the ratio and stays between
+    0.5 and 0.95; the no-load torque is a loss below the largest input torque; a larger hub has more inertia."""
+    path = "wittenstein/worm_gearboxes.csv"
+    if not have(tables, path):
+        return []
+    rows = [{**r, "part_number": f"{r['size']}-{r['motor_frame']}-{r['ratio']}"} for r in tables[path]]
+
+    def gearbox(r):
+        ratio, stages, peak = need(r, "ratio"), need(r, "stages"), need(r, "max_output_torque_nm")
+        if not (stages == 1 and 4 <= ratio <= 40 or stages == 2 and 50 <= ratio <= 400):
+            yield f"{stages:g} stages for the ratio {ratio:g}"
+        if not 0 < need(r, "constant_backlash_output_torque_nm") <= peak < need(r, "emergency_stop_output_torque_nm"):
+            yield "torques not constant backlash <= max < emergency stop"
+        if not inside(need(r, "efficiency_full_load"), 0.5, 0.95):
+            yield f"efficiency_full_load {r['efficiency_full_load']}"
+        if not 0 < need(r, "rated_input_speed_rad_s") < need(r, "max_input_speed_rad_s"):
+            yield "n1N not below n1Max"
+        if not 0 < need(r, "no_load_torque_nm") < peak / ratio / need(r, "efficiency_full_load"):
+            yield "no_load_torque_nm above the largest input torque"
+        if not (num(r["backlash_reduced_rad"]) or 0) < need(r, "backlash_rad") <= 4.001 * PI / 10800:
+            yield "backlash"
+        if not close(need(r, "clamping_hub_diameter_m") * 1000, float(r["motor_frame"]), 1e-9):
+            yield "clamping hub is not the motor frame"
+        if not inside(need(r, "torsional_stiffness_nm_rad") / peak, 50, 1000):
+            yield "torsional_stiffness_nm_rad"
+
+    errors = _each(path, rows, gearbox)
+    sizes = {}
+    for r in rows:
+        sizes.setdefault(r["size"], {}).setdefault(float(r["ratio"]), []).append(r)
+    for size, ratios in sizes.items():
+        if len(ratios) != 13:
+            errors.append(f"{path}:{size}: {len(ratios)} ratios, the document 13")
+        for hubs in ratios.values():
+            errors += _rising(path, sorted(hubs, key=lambda r: float(r["motor_frame"])), ("inertia_at_input_kgm2",))
+        single = [ratios[i][0] for i in sorted(ratios) if i <= 40]
+        errors += [f"{path}:{b['part_number']}: efficiency {b['efficiency_full_load']} above that of the smaller ratio"
+                   for a, b in zip(single, single[1:]) if num(b["efficiency_full_load"]) > num(a["efficiency_full_load"])]
+    if len(sizes) != 13:
+        errors.append(f"{path}: {len(sizes)} sizes, the document 13")
+    return errors
+
+
 PART_CHECKS = [
     stepper_motors_agree_with_their_own_physics,
     induction_motors_agree_with_their_own_physics,
@@ -454,4 +620,9 @@ PART_CHECKS = [
     ace_absorbers_are_plausible,
     skf_screw_bearings_are_plausible,
     certex_ropes_are_plausible,
+    festo_electric_cylinders_are_plausible,
+    safety_components_are_plausible,
+    optibelt_pulleys_are_plausible,
+    siemens_torque_motors_are_plausible,
+    wittenstein_worm_gearboxes_are_plausible,
 ]

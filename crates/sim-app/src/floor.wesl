@@ -16,6 +16,12 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var picture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var picture_sampler: sampler;
 
+// How far the floor is gone into the backdrop so far out: evenly over the picture's height, which shrinks as 1 / distance. By
+// the distance itself all of it would lie in the last few pixels under the horizon and look like an edge.
+fn faded(distance: f32) -> f32 {
+    return smoothstep(0.0, 1.0, (1.0 - pool.z / max(distance, pool.z)) / (1.0 - pool.z / pool.w));
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var input = pbr_input_from_standard_material(in, is_front);
@@ -44,7 +50,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let share = mirror.x + (1.0 - mirror.x) * pow(flat_on, 5.0);
         out.color = vec4<f32>(out.color.rgb * (1.0 - share * seen.a) + seen.rgb * share, out.color.a);
     }
-    out.color = mix(out.color, backdrop, smoothstep(pool.z, pool.w, distance_to_centre));
+    out.color = mix(out.color, backdrop, faded(distance_to_centre));
     out.color = main_pass_post_lighting_processing(input, out.color);
     return out;
 }

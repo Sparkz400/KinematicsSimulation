@@ -2,7 +2,7 @@
 //! document, so that comments and layout stay. One way for every kind of file (`Kind`). A file newer than this build is
 //! refused (`ConfigError::Newer`), never guessed at.
 
-use crate::config::ConfigError;
+use crate::config::{ConfigError, toml_error};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use toml::Value;
 use toml_edit::{DocumentMut, Item, Key, Table};
@@ -154,7 +154,10 @@ fn version(kind: Kind, table: &toml::Table) -> Result<i64, ConfigError> {
         other => match other.and_then(Value::as_integer) {
             Some(v) if v > kind.current() => Err(ConfigError::Newer(format!("{v} > {}", kind.current()))),
             Some(v) if v >= 0 => Ok(v),
-            v => Err(ConfigError::Version(format!("{v:?}"))),
+            _ => Err(match other {
+                Some(v) => ConfigError::Version(v.to_string()),
+                None => ConfigError::Missing(kind.version_key().into()),
+            }),
         },
     }
 }
@@ -222,7 +225,7 @@ fn put(table: &mut Table, path: &str, key: &Key, item: Item, dotted: bool) -> Re
 /// `text` as this build reads it, and what was changed for it; `None` where the file is up to date. A file that has a
 /// value under its old and its new name is refused by the new one: which of them counts only its writer knows.
 pub fn upgrade(kind: Kind, text: &str) -> Result<Option<(String, Vec<Change>)>, ConfigError> {
-    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(toml_error(&e)))?;
     upgrade_parsed(kind, text, &table)
 }
 
@@ -399,6 +402,6 @@ mod tests {
         assert_eq!(upgrade(Kind::Task, "pick = [0, 0, 0]\n"), Ok(None));
         assert_eq!(table(Kind::Task, "format_version = 1\npick = [0, 0, 0]\n").unwrap().len(), 1);
         assert!(table(Kind::Line, "format_version = 9\n").unwrap_err().contains("update the program"));
-        assert!(matches!(upgrade(Kind::Config, "x = 1\n"), Err(ConfigError::Version(_))));
+        assert_eq!(upgrade(Kind::Config, "x = 1\n"), Err(ConfigError::Missing("format_version".into())));
     }
 }

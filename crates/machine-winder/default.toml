@@ -21,7 +21,7 @@ belt = ""
 axis = ""
 
 # Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev).
-motor_brake = false
+motor_brake = true
 motor_encoder = ""
 
 # One switch per effect.
@@ -113,102 +113,105 @@ step_tolerance = 3.0e-3
 # N/cm), taper the share it falls by towards a large roll (T0 (1 - k (1 - r_core / r))); damping_time_s the film's
 # material damping, EA times it per unit of strain rate.
 [web]
-thickness_m = 50.0e-6
-width_m = 0.4
+thickness_m = 50.0e-6 # [chosen]
+width_m = 0.4 # [chosen]
 density_kg_m3 = 1390.0
 modulus_pa = 4.0e9
 damping_time_s = 2.0e-4
-tension_n = 100.0
-taper = 0.3
+tension_n = 100.0 # [chosen]
+taper = 0.3 # [chosen]
 
 # [estimate] Both rolls on a 3-inch core of 90 mm outside diameter, full at 300 mm; core, shaft and chuck about the
 # roll's axis. The unwind roll was wound at wound_tension_n: its web comes off at that strain.
 [roll]
-core_radius_m = 0.045
-full_radius_m = 0.15
+core_radius_m = 0.045 # [chosen]
+full_radius_m = 0.15 # [chosen]
 core_inertia_kgm2 = 0.01
-wound_tension_n = 100.0
+wound_tension_n = 100.0 # [chosen]
 # The stretch of the roll the line position runs over: from run_from_m of web on the rewind (0: the rewind on its core,
 # the unwind full), run_m long. The shipped one is the roll's first 6 m, where the unwind's torque and the rewind's speed
 # are highest.
-run_from_m = 0.0
-run_m = 6.0
+run_from_m = 0.0 # [chosen]
+run_m = 6.0 # [chosen]
 
 # [estimate] The two spans' length from the rolls (their idlers) to the dancer's roller at the middle of its travel.
 [span]
-unwind_m = 1.0
-rewind_m = 1.0
+unwind_m = 1.0 # [chosen]
+rewind_m = 1.0 # [chosen]
 
 # [estimate] The dancer's roller (an aluminium tube of 80 mm), its pneumatic cylinder's air spring, its travel from the
 # middle to the end stops, its friction, and the position loop that trims the unwind's speed (PI: trim = -(Kp y + Kp /
 # Tn integral of y), at most trim_max_m_s).
 [dancer]
-roller_radius_m = 0.04
+roller_radius_m = 0.04 # [chosen]
 roller_inertia_kgm2 = 2.0e-3
 air_spring_n_m = 1000.0
-stroke_m = 0.05
+stroke_m = 0.05 # [chosen]
 friction_coulomb_n = 3.0
 friction_viscous_n_s_m = 20.0
-friction_smoothing_m_s = 0.005
+friction_smoothing_m_s = 0.005 # [chosen] numerical: friction and process forces fade in below it
 roller_friction_coulomb_nm = 0.02
 roller_friction_viscous_nm_s_rad = 1.0e-4
-roller_friction_smoothing_rad_s = 0.5
+roller_friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 stop_stiffness_n_m = 1.0e6
 stop_damping_n_s_m = 2000.0
 position_loop = true
-trim_kp_1_s = 5.0
-trim_tn_s = 1.0
-trim_max_m_s = 0.2
+trim_kp_1_s = 5.0 # [chosen]
+trim_tn_s = 1.0 # [chosen]
+trim_max_m_s = 0.2 # [chosen]
 
 # [estimate] What moves with the dancer: its slide and roller; and a weight the cycle hangs on it and takes off again
 # (effects.payload, `payload` of a cycle segment), its weight taken off by the cylinder's force setpoint as the
 # dancer's own.
 [mass]
 dancer_kg = 4.0
-payload_kg = 2.0
+payload_kg = 2.0 # [chosen]
 
-# [estimate] a planetary gearbox of ratio 7: 2 m/s at the core is 311 rad/s of the motor; its inertia at the input and
-# its efficiency (one stage).
+# Siemens NRB080-06-7 (catalog/siemens/gearbox_nrb.csv): 2 m/s at the core is 311 rad/s of the motor.
 [gearbox]
-ratio = 7.0
-inertia_at_input_kgm2 = 1.0e-4
-efficiency = 0.97
-# The torque at which `efficiency` holds with effects.gearbox_drag: [estimate] the gearbox's rated torque.
-efficiency_torque_nm = 60.0
+ratio = 7.0 # [chosen]
+inertia_at_input_kgm2 = 0.000127 # [catalogue] NRB080-06-7
+efficiency = 0.97 # [catalogue] NRB080-06-7
+# The torque at which `efficiency` holds with effects.gearbox_drag: the rated torque.
+efficiency_torque_nm = 65.0 # [catalogue] NRB080-06-7
 # With effects.gearbox_drag: the no-load running torque at the input at no_load_speed_rpm and 20 degC. [catalogue]
 # Neugart PLE080, one stage: 0.20 to 0.35 N m, the middle.
 no_load_torque_nm = 0.275
 no_load_speed_rpm = 3000.0
 # What a gearbox named in [parts] (the catalogue) writes beside its ratio, efficiency and inertia: its torsional
 # stiffness and backlash. Read but not used: the winder's gearboxes are rigid (the web's spans are far softer).
-stiffness_nm_rad = 35752.6
-backlash_rad = 0.0
+stiffness_nm_rad = 29908.4 # [catalogue] NRB080-06-7
+backlash_rad = 0.0 # [chosen] none
+stiffness_k2_nm_rad = 29908.4 # [catalogue] NRB080-06-7
+stiffness_k3_nm_rad = 29908.4 # [catalogue] NRB080-06-7
+stiffness_t1_nm = 65.0 # [catalogue] NRB080-06-7
+stiffness_t2_nm = 65.0 # [catalogue] NRB080-06-7
 
 # With effects.part_heating each gearbox warms with its loss. [estimate] as for the other machines' planetary
 # gearboxes.
 [thermal]
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback): the gearboxes' efficiency and drag follow their lubricant's
 # temperature. [estimate] as for the other machines; the belt's coefficient is read but not used, as this machine has
 # no belt; the seals' exponent likewise (its shaft friction does not follow the lubricant).
 [thermal_feedback]
 ambient_c = 20.0
-reference_c = 20.0
+reference_c = 20.0 # [chosen]
 viscosity_slope_k = 4000.0
 gearbox_viscous_loss_share = 0.5
 belt_stiffness_coefficient_1_k = 3.0e-4
 seal_viscosity_exponent = 0.33
 
 [motor]
-# [catalogue] 1FK2206-2AF, D 32: rotor 7.8 kg cm2
-rotor_inertia_kgm2 = 7.8e-4
+# [catalogue] 1FK2206-2AF, D 32: rotor with its brake 9.4 kg cm2
+rotor_inertia_kgm2 = 9.40e-4 # [catalogue] 1FK2206-2AF with holding brake (catalog/siemens/motors_s210.csv)
 # [estimate]
 friction_coulomb_nm = 0.08
 friction_viscous_nm_s_rad = 3.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # [catalogue] static torque 6.5 N m over stall current 5.0 A
 torque_constant_nm_a = 1.3
 # [derived] The 1FK2206-2AF's winding (three times a phase's) at 20 degC, worked out of Siemens' armature short-circuit
@@ -231,16 +234,16 @@ start_temperature_rise_k = 0.0 # [chosen] a cold machine
 stall_current_a = 5.0
 # With effects.magnet_temperature [estimate]: NdFeB loses about 0.12 % of its remanence per kelvin.
 magnet_temperature_coefficient_1_k = -0.0012
-max_current_a = 17.8
-torque_constant_at_max_current_nm_a = 1.0112
+max_current_a = 17.8 # [catalogue] 1FK2206-2AF: 18 N m at 17.8 A
+torque_constant_at_max_current_nm_a = 1.0112 # [catalogue] 1FK2206-2AF: 18 N m at 17.8 A
 # [estimate] the holding brake: more than the tension's torque at the full roll (250 N * 0.15 m / 7 = 5.4 N m).
-brake_torque_nm = 10.0
+brake_torque_nm = 13.0 # [catalogue] 1FK2206: the highest permissible holding torque M4 of its brake at 120 degC (Siemens, S-1FK2 configuration manual)
 
 # [estimate] the line: 2 m/s, up and down in half a second (4 m/s^2), as a narrow-web converter that indexes.
 [axis.web]
-max_velocity_m_s = 2.0
-max_acceleration_m_s2 = 4.0
-max_jerk_m_s3 = 40.0
+max_velocity_m_s = 2.0 # [chosen]
+max_acceleration_m_s2 = 4.0 # [chosen]
+max_jerk_m_s3 = 40.0 # [chosen]
 
 [drive]
 current_cycle_s = 62.5e-6 # [chosen]
@@ -253,10 +256,10 @@ kv_1_s = 50.0 # [chosen]
 # full roll with ten times the inertia, is its own ([drive.unwind]). A roll's inertia at the motor changes 45-fold from
 # core to full: run elsewhere on the roll, the gains are set for the radii there (as the drive's speed controller is
 # adapted to the roll's inertia, which the drive model does not do by itself).
-velocity_kp_nm_s_rad = 1.2
-velocity_tn_s = 0.03
-velocity_feedforward_factor = 1.0
-torque_feedforward_factor = 1.0
+velocity_kp_nm_s_rad = 1.2 # [chosen]
+velocity_tn_s = 0.03 # [chosen]
+velocity_feedforward_factor = 1.0 # [chosen]
+torque_feedforward_factor = 1.0 # [chosen]
 # Torque feedforward: "rigid", the rigid model's inverse dynamics (the tension's torque and the roll's inertia at its
 # radius), or "inertia", one moment of inertia per motor (the rigid model's at the start pose).
 torque_feedforward_model = "rigid"
@@ -284,14 +287,14 @@ rated_speed_rad_s = 314.159
 # sqrt(3/2) * 540 V / 1.404 V s/rad
 no_load_speed_rad_s = 471.1 # [derived] sqrt(3/2) of the DC link over the back-EMF constant
 # [estimate] a 22-bit encoder
-encoder_counts_per_rev = 4194304.0
-velocity_filter_s = 0.1e-3
-torque_filter_s = 0.1e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (catalog/siemens/encoders_1fk2_1ft2.csv)
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 encoder_noise_counts = 4.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # On: one S120 Braking Module for the line-up (off: each axis brakes into a resistor of its own, an S210).
 braking_module = true
 blocked_speed_rad_s = 12.57 # [chosen]
@@ -303,44 +306,38 @@ max_speed_rad_s = 471.1 # [derived] sqrt(3/2) of the DC link over the back-EMF c
 off1_ramp_s = 10.0 # [chosen]
 # [estimate] A winder's quick stop: from the rated speed in 5 s, 63 rad/s^2 of the motor, 1 m/s^2 of web in the middle
 # of the roll; faster brakes the rolls apart on rolls of different radii (docs/mechanisms.md).
-off3_ramp_s = 5.0
-ss1_time_s = 10.0
-pulse_off_speed_rad_s = 2.09
-standstill_time_s = 1.0
-standstill_window_rad = 0.1
-torque_band = 0.0
+off3_ramp_s = 5.0 # [chosen]
+ss1_time_s = 10.0 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+torque_band = 0.0 # [chosen]
 
 # The unwind's drive, its full roll at the stretch shipped (1.0e-2 kg m^2 at the motor). [estimate]
 [drive.unwind]
-velocity_kp_nm_s_rad = 3.0
+velocity_kp_nm_s_rad = 3.0 # [chosen]
 
 [ratings]
-# [estimate] what the film may carry: a tenth of its yield (100 MPa over 2e-5 m^2), and the least tension that keeps it
+# [chosen] what the film may carry: a tenth of its yield (100 MPa over 2e-5 m^2), and the least tension that keeps it
 # flat and tracking.
-web_max_tension_n = 250.0
-web_min_tension_n = 30.0
+web_max_tension_n = 250.0 # [chosen]
+web_min_tension_n = 30.0 # [chosen]
 # [estimate] the dancer's travel short of its end stops at 50 mm.
-dancer_max_travel_m = 0.04
+dancer_max_travel_m = 0.04 # [chosen]
 # [estimate] the largest load inertia over the rotor's a winder's drive is tuned for.
-max_inertia_ratio = 15.0
+max_inertia_ratio = 15.0 # [chosen]
 # The axis in m: line position off target while dwelling.
 settling_tolerance_m = 0.001 # [requirement] what the task allows
-# [estimate] a planetary gearbox of this size: its limit for the average torque, its repeated peak torque and its input
-# speed.
-gearbox_rated_torque_nm = 60.0
-gearbox_max_torque_nm = 100.0
-gearbox_max_input_speed_rpm = 6000.0
+# The gearbox's limit for the average torque, its repeated peak torque and its input speed.
+gearbox_rated_torque_nm = 65.0 # [catalogue] NRB080-06-7
+gearbox_max_torque_nm = 104.0 # [catalogue] NRB080-06-7
+gearbox_max_input_speed_rpm = 7000.0 # [catalogue] NRB080-06-7, chapter 7 of Siemens' gearbox configuration manual
 # The output speed n2B at which the planet bearings last 20000 h at the torque M2N it is stated at, for the gearbox
 # life 20000 h * (n2B / n2) * (M2N / M2eq)^(10/3); M2N from the same sheet, so that the formula takes one pair.
-# [estimate] the gearbox above is no maker's; taken from Siemens' gearbox of its size and ratio for the 1FK2206, the
-# NRB080 with ratio 7 (65 N m rated, 104 N m maximum: catalog/siemens/gearbox_nrb.csv): n2B 695 r/min at its rated
-# torque (equipment manual "Planetary gearboxes for 1FK2 and 1FT2 servomotors", 04/2025, A5E54515894B AA, Table 6-15;
-# the NRK090 and NLC080 with ratio 7 read the same, Tables 6-36 and 6-57; read from the PDF's text layer, not checked
-# against the rendered page). Bounds: Siemens' one-stage gearboxes of that size at the ratios beside 7, 353 r/min
-# (ratio 5) and 1600 r/min (ratio 8). M2N has none: it names the torque n2B is stated at, the pair's uncertainty is
-# n2B's.
-gearbox_reference_speed_rpm = 695.0
-gearbox_life_reference_torque_nm = 65.0
+# Equipment manual "Planetary gearboxes for 1FK2 and 1FT2 servomotors", 04/2025, A5E54515894B AA, Table 6-15, and Table
+# 7-15 of the configuration manual 01/2023.
+gearbox_reference_speed_rpm = 695.0 # [catalogue] NRB080-06-7, n2B of those tables
+gearbox_life_reference_torque_nm = 65.0 # [catalogue] NRB080-06-7
 # [catalogue] Each Motor Module's DC link capacitance, 6SL3120-1TE15-0AD0 (catalog/siemens); the line-up's whole link with
 # the Smart Line Module 6SL3130-6AE15-0AB1 (220 uF) and the Braking Module 6SL3100-1AE31-0AB1 (110 uF, switching in at
 # 770 V) holds 550 uF.
@@ -405,26 +402,26 @@ up_acceleration_ratio = 1.0
 vertical_axis = ""
 
 [base] # [estimate] a welded steel frame, no drawing behind it
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
-damping_ratio_x = 0.02
-damping_ratio_y = 0.02
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_x = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_y = 0.02 # [chosen] no effect: the frame is rigid in this direction
 damping_ratio_z = 0.02
-inertia_x_kgm2 = 50.0
-inertia_y_kgm2 = 50.0
-inertia_z_kgm2 = 50.0
+inertia_x_kgm2 = 50.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 50.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 50.0 # [chosen] no effect: the frame is rigid in this direction
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 400.0
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, -1.5]
+pivot_m = [0.0, 0.0, -1.5] # [chosen] the frame turns about the machine's origin
 # 0: rigid in that direction (no state). [estimate] the stand sways along z under the dancer.
-stiffness_x_n_m = 0.0
-stiffness_y_n_m = 0.0
+stiffness_x_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_y_n_m = 0.0 # [chosen] 0: rigid in this direction
 stiffness_z_n_m = 2.0e7
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 
 # At the roll's start (the unwind full, the rewind on its core), 3 m forward, the weight taken off the dancer, and back
 # with it hung on again.
@@ -459,7 +456,6 @@ dancer.roller_inertia_kgm2 = [1.5e-3, 3.0e-3]
 dancer.air_spring_n_m = [500.0, 3000.0]
 dancer.friction_coulomb_n = [1.0, 6.0]
 dancer.friction_viscous_n_s_m = [5.0, 50.0]
-gearbox.inertia_at_input_kgm2 = [0.5e-4, 2.0e-4]
 gearbox.efficiency = [0.95, 0.98]
 gearbox.no_load_torque_nm = [0.20, 0.35]
 thermal_feedback.ambient_c = [10.0, 40.0]
@@ -478,7 +474,6 @@ motor.d_inductance_h = [0.02915, 0.03826]
 motor.winding_resistance_share = [0.2, 0.5]
 motor.winding_time_constant_s = [20.0, 120.0]
 ratings.drive_base_load_current_a = [4.0, 4.5]
-ratings.gearbox_reference_speed_rpm = [353.0, 1600.0]
 ratings.drive_overload_time_constant_s = [2.0, 60.0]
 ratings.drive_max_current_time_s = [0.1, 1.0]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
@@ -488,3 +483,14 @@ ratings.drive_chip_share = [0.0, 0.5]
 ratings.drive_chip_time_constant_s = [0.1, 5.0]
 ratings.braking_resistor_time_constant_s = [20.0, 300.0]
 ratings.braking_resistor_rated_rise_k = [100.0, 300.0]
+dancer.roller_friction_coulomb_nm = [0.01, 0.04]
+dancer.roller_friction_viscous_nm_s_rad = [5e-5, 0.0002]
+dancer.stop_stiffness_n_m = [5e5, 2e6]
+dancer.stop_damping_n_s_m = [1000.0, 4000.0]
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+drive.encoder_noise_counts = [1.0, 16.0]
+drive.current_noise_a = [0.0025, 0.04]
+base.damping_ratio_z = [0.01, 0.05]
+base.mass_kg = [240.0, 640.0]
+base.stiffness_z_n_m = [8e6, 5e7]

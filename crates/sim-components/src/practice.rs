@@ -1,9 +1,9 @@
-//! The settings of `tolerances`, `safety`, `stop`, `electrics`, `networks` and `performance`: a config's own tables,
+//! The settings of `tolerances`, `safety`, `stop`, `electrics`, `networks`, `performance` and `contact`: a config's own tables,
 //! and `practice.toml` for what they leave out; which those were (`assumed`), and what the uncertain values do to a study
 //! (`banded`).
 
 use crate::finding::Findings;
-use crate::{StopCategory, accuracy, electrics, networks, performance, safety, stop};
+use crate::{StopCategory, accuracy, contact, electrics, networks, performance, safety, stop};
 use sim_core::{Config, ConfigError, MachineEntry};
 use std::sync::LazyLock;
 
@@ -43,6 +43,8 @@ pub enum Study {
     Networks,
     Accuracy(accuracy::Settings),
     Performance,
+    /// How fast the tool may hit a person.
+    Contact,
 }
 
 /// How a study is made: the moments of the cycle to stop at, whether a stop's worst case is looked for, and over how many
@@ -88,11 +90,25 @@ pub fn study(
         Study::Networks => networks::study(entry, named, cfg),
         Study::Accuracy(settings) => accuracy::findings(entry, cfg, settings),
         Study::Performance => performance::study(cfg),
+        Study::Contact => contact::study(entry, cfg),
     };
-    let base = one(&cfg, how.worst)?;
+    let mut base = one(&cfg, how.worst)?;
+    if matches!(what, Study::Safety) {
+        // The catalogue has the shortest a device can be set to and a relay's typical time: the distance rests on both.
+        for (kind, note) in [("safety_device", "safety-device-fastest"), ("safety_relay", "safety-relay-typical")] {
+            let part =
+                named.get(&format!("parts.{kind}")).ok().and_then(|v| v.as_str()).filter(|name| !name.is_empty());
+            part.into_iter().for_each(|name| base.note(note, name));
+        }
+    }
     if how.samples == 0 {
         return Ok(base);
     }
+    // A stop counts the brakes' delay, so its bounds count too.
+    let cfg = match what {
+        Study::Safety | Study::Stop(_) => stop::with_brake_delay(entry, &cfg)?.0,
+        _ => cfg,
+    };
     // The worst case is searched for once; the samples only stop as they are.
     banded(base, &cfg, how.samples, how.seed, |cfg| one(cfg, false))
 }
@@ -207,6 +223,7 @@ pub fn choices(key: &str) -> &'static [&'static str] {
         "stop_input.category" | "stop_logic.category" | "stop_output.category" => &crate::performance::CATEGORIES,
         "wiring.method" => &crate::electrics::METHODS,
         "supply_24v.protection" => &crate::networks::PROTECTIONS,
+        "body_contact.mass" => &crate::contact::MASSES,
         "cabinet.placement" => &crate::electrics::PLACEMENTS,
         _ => &[],
     }

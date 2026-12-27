@@ -307,6 +307,36 @@ TABLES = {
         ("edition", None, "same"),
         ("source_file", None, "same"),
     ]),
+    "festo/electric_cylinders.csv": ("festo/electric_cylinders.csv", "electric_cylinder", None, _written(
+        "part_number", "vendor", "series", "size", "screw", "lead_m", "screw_diameter_m", "stroke_min_m", "stroke_max_m",
+        "max_force_n", "max_input_torque_nm", "max_shaft_radial_force_n", "max_speed_m_s", "max_speed_longest_stroke_m_s",
+        "max_input_speed_rad_s", "max_acceleration_m_s2", "backlash_m", "repeatability_m", "no_load_torque_nm",
+        "no_load_torque_speed_rad_s", "mass_at_zero_stroke_kg", "mass_per_stroke_kg_m", "moved_mass_at_zero_stroke_kg",
+        "moved_mass_per_stroke_kg_m", "inertia_at_zero_stroke_kgm2", "inertia_per_stroke_kgm2_m", "inertia_per_payload_m2")),
+    "sick/safety_devices.csv": ("sick/safety_devices.csv", "safety_component", None, _written(
+        "part_number", "vendor", "series", "kind", "esp_type", "category", "performance_level", "sil", "pfh_per_h",
+        "mission_time_s", "resolution_min_m", "resolution_max_m", "protective_height_m", "range_m", "response_time_s",
+        "distance_supplement_m", "mass_kg")),
+    "optibelt/timing_pulleys.csv": ("optibelt/timing_pulleys.csv", "timing_pulley", None, _written(
+        "part_number", "vendor", "series", "profile", "tooth_pitch_m", "teeth", "belt_width_m", "form", "material",
+        "pitch_diameter_m", "outside_diameter_m", "flange_diameter_m", "rim_inner_diameter_m", "face_width_m", "length_m",
+        "hub_diameter_m", "pilot_bore_m", "bore_max_m", "mass_kg")),
+    "siemens/torque_motors_1fw3.csv": ("siemens/torque_motors_1fw3.csv", "torque_motor", None, _written(
+        "part_number", "vendor", "series", "shaft", "cooling", "shaft_height_m", "dc_link_voltage_v", "rated_speed_rad_s",
+        "rated_torque_nm", "rated_power_w", "rated_current_a", "static_torque_nm", "stall_current_a",
+        "max_speed_mechanical_rad_s", "max_speed_inverter_rad_s", "max_torque_nm", "max_current_a", "poles",
+        "torque_constant_nm_a", "voltage_constant_v_s_rad", "phase_resistance_20c_ohm", "phase_inductance_h",
+        "electrical_time_constant_s", "thermal_time_constant_s", "mechanical_time_constant_s", "rotor_inertia_kgm2",
+        "shaft_torsional_stiffness_nm_rad", "mass_kg")),
+    "wittenstein/worm_gearboxes.csv": ("wittenstein/worm_gearboxes.csv", "worm_gearbox", None, _written(
+        "series", "size", "motor_frame", "clamping_hub_diameter_m", "stages", "ratio", "max_output_torque_nm",
+        "constant_backlash_output_torque_nm", "emergency_stop_output_torque_nm", "rated_input_speed_rad_s",
+        "max_input_speed_rad_s", "no_load_torque_nm", "no_load_torque_speed_rad_s", "backlash_rad", "backlash_reduced_rad",
+        "torsional_stiffness_nm_rad", "max_axial_force_n", "max_radial_force_n", "max_tilting_moment_nm",
+        "efficiency_full_load", "efficiency_input_speed_rad_s", "mass_kg", "inertia_at_input_kgm2")),
+    "siemens/safety_relays.csv": ("siemens/safety_relays.csv", "safety_component", None, _written(
+        "part_number", "vendor", "series", "kind", "category", "performance_level", "sil", "pfh_per_h", "mission_time_s",
+        "response_time_s", "off_delay_min_s", "off_delay_max_s", "mass_kg")),
 }
 
 # The Festo EXCT file had no extraction script; `migrate_v1.py` (since deleted, see git history at 0e39a73e) flattened its TOML into rows with these keys.

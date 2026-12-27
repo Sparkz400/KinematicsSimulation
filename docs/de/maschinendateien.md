@@ -203,45 +203,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1012,1.000,ok,1,estimate,
-motor-thermal,a,0.4478,100.0,ok,K,estimate,
-motor-s1,a,0.1001,1.270,ok,N m,estimate,
-motor-speed,a,201.5,420.0,ok,rad/s,estimate,
-drive-current,a,0.2224,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,479237,20000,ok,h,catalogue,
-gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
-dc-link-energy,a,1.081,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
-motor-peak,b,0.08992,1.000,ok,1,estimate,
-motor-thermal,b,0.4481,100.0,ok,K,estimate,
-motor-s1,b,0.1001,1.270,ok,N m,estimate,
-motor-speed,b,201.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2225,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,478439,20000,ok,h,catalogue,
-gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
-dc-link-energy,b,1.186,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
-settling,,0.00001540,0.0001000,ok,m,fixed,
-belt-tension,,345.2,1805,ok,N,catalogue,
-belt-least-tension,,227.7,0,ok,N,chosen,
+motor-peak,a,0.1636,1.000,ok,1,derived,
+motor-thermal,a,2.749,100.0,ok,K,catalogue,
+motor-s1,a,0.2467,1.270,ok,N m,catalogue,
+motor-speed,a,201.3,542.8,ok,rad/s,derived,
+drive-current,a,0.2314,1.200,ok,A,catalogue,
+drive-peak-current,a,0.5765,4.200,ok,A,catalogue,
+gearbox-radial-load,a,532.1,1600,ok,N,catalogue,
+gearbox-continuous,a,0.3695,110.0,ok,N m,catalogue,
+gearbox-input-speed,a,1922,7000,ok,rpm,catalogue,
+gearbox-peak,a,1.291,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33534,20000,ok,h,catalogue,
+gearbox-life,a,4633494795835,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1153,1.000,ok,1,catalogue,
+dc-link-energy,a,0.7087,11.15,ok,J,estimate,
+dc-link-overvoltage,a,557.5,820.0,ok,V,catalogue,
+motor-peak,b,0.1551,1.000,ok,1,derived,
+motor-thermal,b,2.809,100.0,ok,K,catalogue,
+motor-s1,b,0.2494,1.270,ok,N m,catalogue,
+motor-speed,b,201.3,542.8,ok,rad/s,derived,
+drive-current,b,0.2339,1.200,ok,A,catalogue,
+drive-peak-current,b,0.5465,4.200,ok,A,catalogue,
+gearbox-radial-load,b,537.4,1600,ok,N,catalogue,
+gearbox-continuous,b,0.3777,110.0,ok,N m,catalogue,
+gearbox-input-speed,b,1922,7000,ok,rpm,catalogue,
+gearbox-peak,b,1.231,176.0,ok,N m,catalogue,
+pulley-bearing-life,b,33384,20000,ok,h,catalogue,
+gearbox-life,b,4415205039262,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1137,1.000,ok,1,catalogue,
+dc-link-energy,b,0.7601,11.15,ok,J,estimate,
+dc-link-overvoltage,b,558.7,820.0,ok,V,catalogue,
+settling,,0.00002452,0.0001000,ok,m,fixed,
+belt-tension,,295.9,1805,ok,N,catalogue,
+belt-least-tension,,178.7,0,ok,N,chosen,
 guide-load,,107.9,23470,ok,N,catalogue,
-guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
+guide-life,,1380148501,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.0001716,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 0,45 gegen dessen 1,27): nichts muss
+Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 2,7 K gegen dessen 3,7 K): nichts muss
 gegen die Schwerkraft gehalten werden. Die Signale folgen den ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## Die Knoten
@@ -251,6 +251,7 @@ Liste), damit ein Verweis nicht zweierlei meinen kann und ein Editor sie behalte
 Jeder Knoten darf ein `pos = [x, y]` haben, wo ein Knoteneditor ihn zeichnet; die Simulation liest es nicht. Ein
 Zahlenfeld nimmt eine Zahl oder den Pfad einer Zahl in der Datei. Die Reihenfolge der Motoren in der Datei ist die der
 Motorsignale und von `--motor N`.
+Eine Datei darf höchstens 12 Achsen, 16 Motoren und 16 Riemenabschnitte haben.
 
 | Liste | Feld | | Bedeutung |
 | ----- | ---- | - | --------- |
@@ -364,17 +365,17 @@ die die gemeinsame Tabelle hat:
 ratio = 10.0
 
 [motor.mz]            # und einen kleineren Motor
-rotor_inertia_kgm2 = 0.15e-4
-rated_current_a = 1.411
+rotor_inertia_kgm2 = 1.10e-5
+rated_current_a = 1.05
 
 [drive.mz]            # seinen Antrieb dafür eingestellt
-peak_torque_nm = 1.9
-rated_torque_nm = 0.635
+peak_torque_nm = 1.95
+rated_torque_nm = 0.59
 velocity_kp_nm_s_rad = 0.01
 
 [ratings.mz]          # und was sein kleineres Getriebe und sein Antrieb erlauben
-gearbox_rated_torque_nm = 18.0
-drive_rated_current_a = 1.5
+gearbox_rated_torque_nm = 38.0
+gearbox_max_torque_nm = 61.0
 
 [parts.mz]            # oder Motor, Getriebe und Antrieb aus dem Katalog, nur für diesen Motor
 motor = "1FK2203-2AG"
@@ -448,19 +449,19 @@ Beschleunigung a zu heben (J Läufer, Kupplung und Spindel), und der Motor einer
   Schrägungswinkel), rechtwinklig dazu, zusammen |F| sqrt(1 + (tan(alpha_n) / cos(beta))²): `rack.<Motor>.radial_load`,
   geprüft als `gearbox-radial-load` gegen `ratings.shaft_max_radial_load_n` des Motors, wo das gesetzt ist. Die
   Axialkraft des schrägverzahnten Ritzels und das Kippen, das sie der Welle gibt, bleiben außen vor. Das X des
-  Zahnstangenportals: 208,0 N von 1500.
+  Zahnstangenportals: 202,0 N von 1600.
 - `effects.belt_stretch` schaltet das elastische Modell der ganzen Maschine: damit verdrehen sich auch die Getriebe der
   Spindeln, Zahnstangen und Rundtische (die Steifigkeit des Wandlers in Reihe), und die Eigenform des Riemens in einer
   Lage enthält sie, bei festgehaltenen Läufern.
 
 `machines/screw-portal.toml` ist das XYZ-Portal, dessen Z-Riemen durch einen Kugelgewindetrieb 16 x 10 hinter einer
-Balgkupplung ersetzt ist; die Bremse des Z-Motors hält den Schlitten (0,055 N m von ihren 0,5). Seine X- und
+Balgkupplung ersetzt ist; die Bremse des Z-Motors hält den Schlitten (0,055 N m von den zulässigen 0,8). Seine X- und
 Y-Riemen (und die des C-Portals und beider Fünfachsdateien, die auf ihm aufbauen) sind Schleifen um je eine ferne
 Umlenkrolle, `far_x` am Gestell und `far_y` auf der Brücke, 0,1 m + Hub + 0,1 m von der Scheibe (die Eigenform von X an
-seinem fernen Ende 39,69 Hz, 74,48, als sie ihre Längen aufteilten; `the_screw_portals_belts_ring_on_their_loops_by_hand`).
+seinem fernen Ende 37,50 Hz, 74,48, als sie ihre Längen aufteilten; `the_screw_portals_belts_ring_on_their_loops_by_hand`).
 `machines/rack-gantry.toml` ist ein Zweiachsportal mit einem 3 m langen X an Zahnstange und Ritzel (Modul 2, 200 mm je
 Umdrehung) hinter einem Getriebe der Übersetzung 10 und Y an einem Riemen. Beide bestehen jede Prüfung auf ihren
-Zyklen (`screw-speed` 2402 von zulässigen 9833 U/min, `rack-feed-force` 180 von 2400 N). Die Kugelgewinde-,
+Zyklen (`screw-speed` 2400 von zulässigen 9586 U/min, `rack-feed-force` 188,5 von 7672 N). Die Kugelgewinde-,
 Zahnstangen-, Linearmotor- und Rundtischachse des Gelenkbaukastens als Dateien geschrieben geben die Urteile des
 Baukastens Ziffer für Ziffer.
 
@@ -790,13 +791,13 @@ tolerance_m = "gantry.sync_tolerance_m"
   Last nach dem Hebelgesetz: F2 - F1 = 2 m e a / B für einen Wagen m bei e, mit a beschleunigt. Mit dem Effekt aus
   halten die Führungen die Brücke rechtwinklig, und beide teilen gleich. `machines/dual-gantry.toml` hat ein X von 3 m
   auf zwei Zahnstangen mit Katalogmotoren (1FK2103-4AH an S210) und ein Y von 0,8 m auf einem Riemen auf einer Brücke
-  von 1,2 m. Es besteht jedes Urteil seines Zyklus: `gantry-sync` 14 µm von 100, und das Ende, nahe dem der Wagen
-  anfängt, trägt mehr (`rack-feed-force` 111 gegen 96 N). Sein Gieren schwingt mit sqrt((k + 2 k_Ende (B / 2)²) / J) / 2 pi
-  mit dem Wagen in der Mitte: 425,4 Hz wie ausgeliefert (J = 2,657 kg m²), über dem Y-Riemen (82,2 Hz) und X auf seinen
-  Zahnstangen (262,3 Hz); der Wagen an einem Ende koppelt X und das Gieren (255,6 und 394,8 Hz). `sim-cli modes
-  --machine-file machines/dual-gantry.toml --axis-index 1` nennt alle drei mit ihren Dämpfungsgraden (das Gieren 0,144,
-  X 0,088, der Riemen 0,039 in der Mitte); mit J auf 20 kg m² angehoben schwingt das Gieren in der Mitte mit 155,0 Hz,
-  mit dem Wagen an einem Ende mit 151,7 Hz (`the_dual_gantry_reports_its_yaw_among_its_modes_by_hand`).
+  von 1,2 m. Es besteht jedes Urteil seines Zyklus: `gantry-sync` 25 µm von 100, und das Ende, nahe dem der Wagen
+  anfängt, trägt mehr (`rack-feed-force` 123 gegen 97 N). Sein Gieren schwingt mit sqrt((k + 2 k_Ende (B / 2)²) / J) / 2 pi
+  mit dem Wagen in der Mitte: 413,5 Hz wie ausgeliefert (J = 2,657 kg m²), über dem Y-Riemen (78,1 Hz) und X auf seinen
+  Zahnstangen (255,2 Hz); der Wagen an einem Ende koppelt X und das Gieren (248,6 und 383,8 Hz). `sim-cli modes
+  --machine-file machines/dual-gantry.toml --axis-index 1` nennt alle drei mit ihren Dämpfungsgraden (das Gieren 0,186,
+  X 0,115, der Riemen 0,041 in der Mitte); mit J auf 20 kg m² angehoben schwingt das Gieren in der Mitte mit 150,7 Hz,
+  mit dem Wagen an einem Ende mit 147,4 Hz (`the_dual_gantry_reports_its_yaw_among_its_modes_by_hand`).
 - **Gleichlauf der beiden Antriebe** (`gantry.sync`, `gantry.sync_gain_1_s`, gelesen, wo ein Portal zwei Antriebe hat;
   der erste ist der Master). `"master_slave"`: der Lageregler des Slaves folgt der Istlage des Masters, seinem Sollwert
   weniger seinem Schleppfehler, so kommt der Nachlauf des Slaves auf den des Masters: bei stetiger Geschwindigkeit v,
@@ -811,15 +812,15 @@ tolerance_m = "gantry.sync_tolerance_m"
   (sim-machines `machine_file_gantries.rs`).
 - **Ein Antrieb.** Die eine Zahnstange des Zahnstangenportals treibt seine Brücke an einem Ende
   (`drives = { mx = -0.5 }`): das ferne Ende hält nur die Feder der Anbindung, und es bleibt zurück, solange die Brücke
-  beschleunigt; mit dem Effekt an wächst der Bahnfehler seines Zyklus von 0,07 auf 0,23 mm.
+  beschleunigt; mit dem Effekt an wächst der Bahnfehler seines Zyklus von 0,05 auf 0,24 mm.
 - **H-Bot und CoreXY.** Riemen ziehen an den Enden der Brücke. Beim H-Bot (`sections = { "1" = -0.3, "2" = 0.6, "3" = -0.3 }`)
   ist das Moment des Riemens auf die Brücke -0,3 m mal sein Zug am Kopf entlang der Brücke: sie giert, sobald der Kopf
   entlang der Brücke geschoben wird, wo er auch steht (-4,2 N m für den Kopf von 7 kg bei 2 m/s²), und ein Kopf
   außerhalb der Mitte lässt sie gieren, wenn die Brücke beschleunigt (-m e a). Ein starrer Riemen lässt den H-Bot gieren
   (der Kopf kann bei festgehaltenen Motoren entlang der Brücke fahren), er giert also in beiden Modellen; mit dem Effekt
-  an wächst der Bahnfehler seines Zyklus von 0,06 auf 1,09 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
+  an wächst der Bahnfehler seines Zyklus von 0,08 auf 1,05 mm. Beim CoreXY zieht jeder Riemen an beiden Enden: sein
   Moment ist die Summe der Zugkräfte des einen Riemens gegen die des anderen, -0,19 N m für den Zug von 8 N, der einen
-  H-Bot mit -2,4 gieren ließe, und sein Bahnfehler bleibt 0,02 mm. Ein starrer Riemen hält das Gieren eines CoreXY: sein
+  H-Bot mit -2,4 gieren ließe, und sein Bahnfehler bleibt 0,04 mm. Ein starrer Riemen hält das Gieren eines CoreXY: sein
   starres Modell hat keins. (Im Text vom 14. November standen 0,80, 0,20 und 0,06 mm; sein eigener Stand gibt 1,07, 0,25
   und 0,06 mm. Die 1,07 mm des H-Bots wurden am 16. November (024b876a) 1,12 mm, die 0,224 mm des Zahnstangenportals
   0,225 mm: die Trume der Riemen der Dateien tragen ihre eigene Masse, beim H-Bot mu (L + 8 (0,65 - y)) auf X, wo die
@@ -901,7 +902,7 @@ Motors und eine Umlenkrolle am fernen Ende, an ihrem Schlitten geklemmt, Z senkr
 einem Getriebe der Übersetzung 10, einem dafür eingestellten Antrieb und eigenen Grenzwerten ([oben](#motoren-die-sich-unterscheiden));
 er hält Schlitten und Nutzlast, m g r / i = 3,5 kg · 9,81 m/s² · 0,02 m / 10 = 0,0686 N m.
 
-Beide bestehen mit den Platzhalterwerten des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
+Beide bestehen mit Motor, Getriebe und Antrieb des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
 keine ist eine reale Maschine.
 
 ## Netze für die 3D-Ansicht
@@ -1051,7 +1052,9 @@ vielen Motoren. Es ist das Modell der Crates Einzelachse und T-Portal, für jede
   mit F_d tanh(s_d · v / (w r)) s_d zurück, F_d ihr Reibmoment durch ihren Radius. Sie tragen kein Gewicht.
 - Eine Energiekette an einer Achse: ihre bewegte Masse m(q) = mu (L0 + q / 2) braucht m dv/dt + m' v² / 2, und sie
   schleppt.
-- Eine Prozesskraft je Achse, `process.force_<Achse>_n`, auf das Werkzeug, solange der Zyklus verweilt.
+- Eine Prozesskraft je Achse, `process.force_<Achse>_n`, auf das Werkzeug, solange der Zyklus verweilt und längs der
+  Vorschubbewegungen eines Programms, dort mit den Kräften in den Richtungen der Bahn
+  ([Konfigurationsreferenz](../config-reference.md#process)).
 - Der Rahmen (`machine.frame`, elastisches Modell): er schwingt um u entlang einer waagrechten Achse f; die Körper
   bewegen sich über Grund mit v + e_f du/dt, und der Rahmen nimmt die Kräfte zurück, die sein Riemen, seine Führungen,
   Umlenkrollen, Kette und Anschläge auf sie geben, nicht aber die Prozesskraft, die das Werkstück auf dem Boden nimmt.
@@ -1240,7 +1243,7 @@ mit allen standardmäßig ausgeschalteten Effekten eingeschaltet, gibt die Signa
 ersten halben Sekunde und seine Motorlasten und Urteile, auf 1e-9 (beide summieren in derselben Reihenfolge und stimmen
 bitgenau überein, Encoderstriche eingeschlossen); die Datei besteht die Standardprüfung mit den verlustfreien
 Konfigurationen des Crates; von Hand die Armwinkel bei (0,1, -0,5) m (-asin 0,2 = -11,537 Grad und 16,474 Grad) und das
-Haltemoment in der Mitte (-18,358 N m an jedem Getriebe); und ein kaputtes Koppelgetriebe wird mit Schlüssel und Zeile
+Haltemoment in der Mitte (-18,368 N m an jedem Getriebe); und ein kaputtes Koppelgetriebe wird mit Schlüssel und Zeile
 abgelehnt (darunter ein eingeschalteter Riemeneffekt und ein räumlicher Wert am ebenen Koppelgetriebe).
 `machines/delta-d3.toml` ist ebenso das Crate des räumlichen Delta, mit jedem seiner Effekte einzeln umgeschaltet, und
 sein Zyklus gibt die Signale und Urteile des Crates auf 1e-9. Haltemoment und Kraft am Fuß des Scherenhubtischs bei

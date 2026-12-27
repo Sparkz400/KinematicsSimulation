@@ -1,0 +1,22 @@
+# How fast the machine may hit a person: append this to a copy of a machine's config, then sim-cli contact <machine>
+# --config <copy> (docs/user-guide.md, "How fast may it hit a person?"). Values are ours, to be replaced by yours.
+[body_contact]
+area_m2 = 0.0004     # [chosen] what of the tool touches first: a flat pad of 20 x 20 mm
+mass = "inertia"     # [chosen] the machine's own masses at each pose; "half" is the standard's simple form
+# With mass = "half": all that moves of the machine without its load, and the tool.
+# moving_mass_kg = 12.0
+# tool_mass_kg = 1.0
+
+# Without [[body_contact.region]] the ten regions of the public DGUV table are judged. With it these alone: the force and the
+# pressure a short hit may reach there, the region's spring and its mass. Without pressure_pa it is not judged.
+[[body_contact.region]] # [requirement] from your own risk assessment; these numbers are made up
+name = "hand"
+force_n = 200.0
+pressure_pa = 2.0e6
+stiffness_n_m = 75000.0
+mass_kg = 0.6
+[[body_contact.region]]
+name = "leg"
+force_n = 300.0
+stiffness_n_m = 50000.0
+mass_kg = 75.0

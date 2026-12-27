@@ -10,7 +10,7 @@ Torque: the measured motor torque against the simulated one when the recording's
 
 | Dataset | Machine | Data | Licence | Fit recording: RMS / worst | Checks: RMS / worst | First mode, measured → model | Load against motor |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [example-synthetic-belt-axis](example-synthetic-belt-axis/) | `single-axis` | synthetic | CC0-1.0 | trace: 0.00301 N m (0.7 %) / 0.0112 N m (2.7 %) | - | - | - |
+| [example-synthetic-belt-axis](example-synthetic-belt-axis/) | `single-axis` | synthetic | CC0-1.0 | trace: 0.00324 N m (0.5 %) / 0.0372 N m (5.4 %) | - | - | - |
 | [isw-ball-screw-axis](isw-ball-screw-axis/) | `screw-axis` | measured | CC-BY-4.0 | s-profile-v300: 0.368 N m (4.6 %) / 2.20 N m (27 %) | sine-a100-v100: 0.709 N m (2.1 %) / 24.5 N m (72 %)<br>constant-speed-v100: 0.896 N m (6.1 %) / 3.65 N m (25 %)<br>constant-speed-v300: 0.881 N m (4.8 %) / 3.79 N m (21 %)<br>constant-speed-v750: 0.925 N m (5.0 %) / 3.52 N m (19 %)<br>s-profile-v750-a5000: 1.08 N m (5.0 %) / 3.10 N m (15 %) | 134 ± 13 → 137 Hz<br>123 ± 10 → 137 Hz<br>126 ± 12 → 137 Hz | - |
 | [isw-rack-pinion-axis](isw-rack-pinion-axis/) | `rack-axis` | measured | CC-BY-4.0 | reversal-a10: 0.554 N m (8.4 %) / 3.07 N m (46 %) | reversal-a05: 0.796 N m (14 %) / 3.07 N m (54 %)<br>reversal-a20: 0.581 N m (6.2 %) / 3.76 N m (40 %) | - | 14 % |
 

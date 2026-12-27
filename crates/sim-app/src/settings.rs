@@ -7,6 +7,19 @@ use crate::formula::Formula;
 use crate::model::Message;
 use std::path::{Path, PathBuf};
 
+/// Where the 3D view's camera stood, by a name of the user's: angles in rad, places in m.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedView {
+    pub name: String,
+    /// The id of the machine it is of.
+    pub machine: String,
+    pub yaw: f64,
+    pub pitch: f64,
+    pub distance: f64,
+    pub target: [f64; 3],
+    pub parallel: bool,
+}
+
 /// The values kept; `None` where the file has none (a first start), so that the default shows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
@@ -39,12 +52,16 @@ pub struct Settings {
     /// The machine's sound is on, and how loud, 0 to 1.
     pub sound: Option<bool>,
     pub volume: Option<f64>,
+    /// The 3D view is recorded at 60 frames a second in place of 30.
+    pub smooth_video: Option<bool>,
     /// Where recordings, exports and reports go, in place of the system's own folders for them (`places`).
     pub folder: Option<String>,
     /// The ffmpeg that makes the films, where the user has chosen one (`film::find_ffmpeg`).
     pub ffmpeg: Option<String>,
     /// The user's formulas over the scopes' signals.
     pub formulas: Option<Vec<Formula>>,
+    /// The 3D views the user saved, of all machines.
+    pub views: Option<Vec<SavedView>>,
     /// The config or machine file last opened or saved, and the id of the machine that was shown.
     pub config_file: Option<String>,
     pub machine: Option<String>,
@@ -77,8 +94,25 @@ impl Settings {
             };
             list.iter().filter_map(formula).collect()
         });
+        let views = table.get("view").and_then(toml::Value::as_array).map(|list| {
+            let view = |v: &toml::Value| {
+                let text = |key: &str| v.get(key).and_then(toml::Value::as_str).map(str::to_string);
+                let number = |key: &str| v.get(key).and_then(toml::Value::as_float).filter(|x| x.is_finite());
+                Some(SavedView {
+                    name: text("name")?,
+                    machine: text("machine")?,
+                    yaw: number("yaw_rad")?,
+                    pitch: number("pitch_rad")?,
+                    distance: number("distance_m").filter(|d| *d > 0.0)?,
+                    target: [number("x_m")?, number("y_m")?, number("z_m")?],
+                    parallel: v.get("parallel").and_then(toml::Value::as_bool).unwrap_or(false),
+                })
+            };
+            list.iter().filter_map(view).collect()
+        });
         Ok(Self {
             formulas,
+            views,
             lang: text("language"),
             light: flag("light"),
             quality: text("quality"),
@@ -97,6 +131,7 @@ impl Settings {
             distinct: flag("distinct_colours"),
             sound: flag("sound"),
             volume: number("volume"),
+            smooth_video: flag("smooth_video"),
             folder: text("folder").filter(|f| !f.trim().is_empty()),
             ffmpeg: text("ffmpeg").filter(|f| !f.trim().is_empty()),
             speed: table.get("speed").and_then(toml::Value::as_float).filter(|s| s.is_finite() && *s > 0.0),
@@ -147,6 +182,7 @@ impl Settings {
             ("decimal_comma", self.comma),
             ("distinct_colours", self.distinct),
             ("sound", self.sound),
+            ("smooth_video", self.smooth_video),
             ("simple", self.simple),
             ("hints_seen", self.hints_seen),
         ];
@@ -176,6 +212,19 @@ impl Settings {
                 toml::Value::Table(table)
             };
             table.insert("formula".into(), formulas.iter().map(formula).collect::<Vec<_>>().into());
+        }
+        if let Some(views) = self.views.as_ref().filter(|list| !list.is_empty()) {
+            let view = |v: &SavedView| {
+                let mut table = toml::Table::new();
+                table.insert("name".into(), v.name.clone().into());
+                table.insert("machine".into(), v.machine.clone().into());
+                let numbers = [("yaw_rad", v.yaw), ("pitch_rad", v.pitch), ("distance_m", v.distance)];
+                let place = ["x_m", "y_m", "z_m"].into_iter().zip(v.target);
+                numbers.into_iter().chain(place).for_each(|(key, n)| _ = table.insert(key.into(), n.into()));
+                table.insert("parallel".into(), v.parallel.into());
+                toml::Value::Table(table)
+            };
+            table.insert("view".into(), views.iter().map(view).collect::<Vec<_>>().into());
         }
         table.to_string()
     }
@@ -288,8 +337,18 @@ mod tests {
             distinct: Some(true),
             sound: Some(true),
             volume: Some(0.25),
+            smooth_video: Some(true),
             folder: Some("my exports".into()),
             ffmpeg: Some("C:\\tools\\ffmpeg.exe".into()),
+            views: Some(vec![SavedView {
+                name: "Kopf".into(),
+                machine: "some-machine".into(),
+                yaw: 0.1f32 as f64,
+                pitch: -0.25,
+                distance: 1.5,
+                target: [0.0, -0.5, 2.0],
+                parallel: true,
+            }]),
             formulas: Some(vec![Formula { name: "Power".into(), text: "1,5*motor.a.torque".into(), comma: true }]),
             config_file: Some("my machine.toml".into()),
             machine: Some("some-machine".into()),

@@ -326,7 +326,7 @@ const SIDES: usize = 32;
 
 /// A body's triangles about its own origin, m: points, normals and the corners of the triangles, seen from outside
 /// counter-clockwise.
-fn mesh(form: &Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
+pub(crate) fn mesh(form: &Form) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
     let (mut points, mut normals, mut corners) = (Vec::new(), Vec::new(), Vec::new());
     match form {
         Form::Box(size) => {
@@ -486,13 +486,15 @@ pub fn glb(name: &str, note: &str, bodies: &[Shell]) -> Vec<u8> {
     out
 }
 
-/// The scene's bodies as the file `path` is to hold them: GLB or STEP by its ending, else `None`.
+/// The scene's bodies as the file `path` is to hold them: GLB, STEP or 3MF by its ending, else `None`.
 pub fn file(path: &str, name: &str, scene: &sim_core::Scene) -> Option<Vec<u8>> {
     let (path, found) = (path.to_lowercase(), bodies(&scene.parts));
     if path.ends_with(".glb") {
         Some(bodies_glb(name, &found))
     } else if path.ends_with(".step") || path.ends_with(".stp") {
         Some(step(name, &found).into_bytes())
+    } else if path.ends_with(".3mf") {
+        Some(crate::export::threemf::write(name, &found))
     } else {
         None
     }

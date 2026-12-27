@@ -758,6 +758,92 @@ pub fn scene_turns(parts: &[Part], ids: &[&str]) -> Vec<(V3, crate::draw::M3)> {
     boxes.filter_map(|p| if let Shape::Box { size } = p.shape { Some((size, p.rot)) } else { None }).collect()
 }
 
+/// The machine's own parts, for the check of them against each other (`Machine::own_parts`): its boxes, how each stands
+/// (its own size and attitude, `Machine::collision_turns`; empty where all stand upright), and its capsules.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnParts {
+    pub boxes: Vec<Aabb>,
+    pub turns: Vec<(V3, crate::draw::M3)>,
+    /// Which of the boxes stand for a cylinder about their own y, whose side faces every way alike; empty where none does.
+    pub round: Vec<bool>,
+    pub capsules: Vec<Capsule>,
+    /// Which body each part belongs to, the boxes first, and the pairs of bodies that touch by design: a joint, a guide, a
+    /// weld. Parts of one body and of such a pair are not checked against each other. `None`: `Machine::connected_bodies`
+    /// tells it.
+    pub bodies: Option<(Vec<usize>, Vec<(usize, usize)>)>,
+}
+
+/// The bodies of a machine's drawn parts (`OwnParts::drawn`): the pairs that touch by design, and which body a part is of,
+/// by the part and which one of its id it is (from 0).
+pub type OwnBodies = (Vec<(usize, usize)>, fn(&Part, usize) -> Option<usize>);
+
+impl OwnParts {
+    /// Those of the drawn `parts` (but what is only to be seen) that `body` gives a body, by the part and which one of
+    /// its id it is (from 0); `joints` the pairs of bodies that touch by design. A segment is a capsule as thick
+    /// as it is wide, a cylinder a `round` box of its own size, a prism the box round it.
+    pub fn drawn(
+        parts: &[Part],
+        joints: Vec<(usize, usize)>,
+        mut body: impl FnMut(&Part, usize) -> Option<usize>,
+    ) -> Self {
+        let mut seen: Vec<(&str, usize)> = Vec::new();
+        let (mut out, mut of_boxes, mut of_capsules) = (Self::default(), Vec::new(), Vec::new());
+        for part in parts {
+            let at = seen.iter().position(|(id, _)| *id == part.id).unwrap_or(seen.len());
+            if at == seen.len() {
+                seen.push((part.id, 0));
+            }
+            seen[at].1 += 1;
+            let Some(on) = body(part, seen[at].1 - 1).filter(|_| !part.visual) else { continue };
+            let axes = part.axes();
+            let (centre, size, round) = match &part.shape {
+                Shape::Segment { to, width } => {
+                    out.capsules.push(Capsule { from: part.pos, to: *to, radius: 0.5 * width });
+                    of_capsules.push(on);
+                    continue;
+                }
+                Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+                    (part.pos, [2.0 * radius, *length, 2.0 * radius], true)
+                }
+                Shape::Box { size } => (part.pos, *size, false),
+                Shape::Prism { outline, length } => {
+                    let end =
+                        |k: usize, pick: fn(f64, f64) -> f64, from: f64| outline.iter().map(|p| p[k]).fold(from, pick);
+                    let low = [0, 1].map(|k| end(k, f64::min, f64::INFINITY));
+                    let high = [0, 1].map(|k| end(k, f64::max, f64::NEG_INFINITY));
+                    let across = |k: usize| crate::draw::scale(axes[2 * k], 0.5 * (low[k] + high[k]));
+                    let centre = crate::draw::add(part.pos, crate::draw::add(across(0), across(1)));
+                    (centre, [high[0] - low[0], *length, high[1] - low[1]], false)
+                }
+            };
+            // The least box along the scene's axes round it.
+            let extent = std::array::from_fn(|i| {
+                let along = axes[1][i].abs();
+                if round {
+                    along * size[1] + size[0] * (1.0 - along * along).max(0.0).sqrt()
+                } else {
+                    (0..3).map(|k| axes[k][i].abs() * size[k]).sum()
+                }
+            });
+            out.boxes.push(Aabb { centre, size: extent });
+            out.turns.push((size, crate::draw::transpose(&axes)));
+            out.round.push(round);
+            of_boxes.push(on);
+        }
+        of_boxes.append(&mut of_capsules);
+        out.bodies = Some((of_boxes, joints));
+        out
+    }
+
+    /// The pairs of parts that belong together (`bodies`), by their places among the boxes followed by the capsules.
+    pub fn joined(&self) -> Option<Vec<(usize, usize)>> {
+        let (on, joints) = self.bodies.as_ref()?;
+        let together = |a: usize, b: usize| a == b || joints.contains(&(a, b)) || joints.contains(&(b, a));
+        let pairs = (0..on.len()).flat_map(|i| (i + 1..on.len()).map(move |j| (i, j)));
+        Some(pairs.filter(|&(i, j)| together(on[i], on[j])).collect())
+    }
+}
+
 /// The colour of the heat scale at a temperature rise of `heat` times the rated one: cold blue, yellow at half, red at
 /// the rated rise, and magenta beyond it.
 pub fn heat_color(heat: f32) -> [f32; 3] {

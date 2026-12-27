@@ -1,6 +1,8 @@
 //! Regression tests for the defects of the second review, each with the scenario the review found it in.
 //! They run on every registered machine where the scenario does not need a particular one.
 
+mod hand;
+
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_components::catalog::Candidate;
 use sim_components::trace::{MotorTrace, Trace, replay};
@@ -9,7 +11,7 @@ use sim_core::{Config, ConfigError, MachineEntry};
 use sim_machines::{MACHINES, find};
 
 fn config(entry: &MachineEntry, edit: &[&str]) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for e in edit {
         cfg.set_text(e).unwrap_or_else(|_| panic!("{}: cannot set {e}", entry.id));
     }
@@ -89,7 +91,7 @@ fn bad_config_values_are_refused_with_their_key() {
         // A no-load speed below the rated speed (rad/s of a motor, m/s of a linear motor).
         let slow = format!(
             "drive.no_load_speed_rad_s = {:?}",
-            0.9995 * entry.config().f64("drive.rated_speed_rad_s").unwrap()
+            0.9995 * hand::config(entry).f64("drive.rated_speed_rad_s").unwrap()
         );
         let table = [
             ("gearbox.backlash_rad = -0.001", "gearbox.backlash_rad"),
@@ -622,7 +624,7 @@ fn a_cycle_that_trips_before_the_measured_pass_reports_the_run_up_to_the_trip() 
     // machine's friction was fed forward as shipped, 22 December 2026), which the cold pass, started a few mK
     // warm, misses by more than 0.1 K. One pass started there settles within 0.1 K (2e-6 K: the warmer winding asks for
     // more voltage, not more current), so the controller has begun its fourth pass.
-    let mut sim = Sim::new(entry, &sim_core::testkit::by_hand(entry.config())).unwrap();
+    let mut sim = Sim::new(entry, &sim_core::testkit::by_hand(hand::config(entry))).unwrap();
     let load = analyse_cycle(&mut sim).unwrap();
     let warm = load.warm_start.unwrap();
     assert!(

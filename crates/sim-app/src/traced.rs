@@ -20,6 +20,7 @@ pub fn gather(world: &mut World) -> Option<(tracer::World, Eye, Tones)> {
     let eye = Eye {
         world_from_clip: place.to_matrix() * camera.clip_from_view().inverse(),
         at: (!matches!(lens, Projection::Orthographic(_))).then(|| place.translation()),
+        lens: None,
     };
     type Worn<'a> = (
         Option<&'a MeshMaterial3d<StandardMaterial>>,

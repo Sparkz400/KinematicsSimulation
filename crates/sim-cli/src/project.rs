@@ -58,7 +58,7 @@ pub(super) fn project(args: &Args, tr: &Translations) -> Result<(), Failure> {
         "status" => {
             let (name, status) = (word(3)?, word(4)?);
             if !VARIANT_STATUS.contains(&status) {
-                return Err(Failure("cli-error-bad-argument", format!("{status}: {}", VARIANT_STATUS.join(", "))));
+                return Err(Failure("cli-error-choice", format!("{status} ({})", VARIANT_STATUS.join(", "))));
             }
             let said = format!("{name}: {}", tr.tr(&format!("variant-status-{status}")));
             project::set_status(folder, name, status, &tr.tr_arg("project-change-status", &said)).map_err(wrong)
@@ -158,6 +158,6 @@ pub(super) fn project(args: &Args, tr: &Translations) -> Result<(), Failure> {
             eprintln!("{}", tr.tr_arg("cli-project-written", path));
             Ok(())
         }
-        other => Err(Failure("cli-error-bad-argument", format!("project {other}"))),
+        other => Err(Failure("cli-error-choice", format!("project {other} (new, add, status, history, check, offer)"))),
     }
 }

@@ -388,6 +388,7 @@ mod tests {
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            worn: Vec::new(),
             held: Vec::new(),
             impacts: Vec::new(),
             radial_load_peak: None,
@@ -427,6 +428,7 @@ mod tests {
             held_accelerations: Vec::new(),
             liquid_wave: None,
             grip: None,
+            tool_coupling: None,
         };
         close(guide_life_km(&cfg, &load).unwrap(), 6250.0, "guide km");
         close(guide_life_h(&cfg, &load).unwrap(), 6944.444, "guide h");

@@ -23,6 +23,13 @@ try() {
   "$@" "$bin/sim-cli" run single-axis --config "$configs/single-axis/default.toml" --move 0.5 --time 0.5 --out "$work/run.csv"
   [ "$(wc -l < "$work/run.csv")" -gt 100 ] || fail "the run wrote no trace"
   ok "a run from the installed place"
+  # Ubuntu's software Vulkan on arm64 cannot carry the app (27 December 2026): Mesa 25.2 crashes in the code it makes itself,
+  # Mesa 26.2 refuses a feature it offers. Debian 13's draws it there.
+  if [ "$(uname -s) $(uname -m)" = "Linux aarch64" ] && grep -q '^ID=ubuntu' /etc/os-release; then
+    ok "sim-app's window not tried: no working software Vulkan here"
+    rm -rf "$work"
+    return
+  fi
   # The app without a person: it takes a picture of its window and ends (SIM_APP_SCREENSHOT in crates/sim-app/src/main.rs).
   "$@" env SIM_APP_SCREENSHOT="$work/app.png" SIM_APP_VIEW_ONLY=1 SIM_APP_QUALITY=low \
     "${window[@]}" "$bin/sim-app" > "$work/app.txt" 2>&1 || { tail -n 40 "$work/app.txt"; fail "sim-app did not end well"; }
@@ -80,6 +87,7 @@ case "$1" in
     name=$(basename "$2" .tar.gz)
     version=${name#kinematics-simulation-}
     version=${version%-linux-x64}
+    version=${version%-linux-arm64}
     version=${version%-macos-universal}
     folder=$(mktemp -d)
     trap 'rm -rf "$folder"' EXIT

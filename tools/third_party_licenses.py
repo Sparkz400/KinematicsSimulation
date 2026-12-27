@@ -8,7 +8,13 @@ Exits non-zero when a licence is missing or GPL/LGPL/AGPL, so a new dependency c
 import json, subprocess, sys
 from collections import defaultdict
 
-TARGETS = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin"]
+TARGETS = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
 
 
 crates, members = {}, set()

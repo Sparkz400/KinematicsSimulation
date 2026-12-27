@@ -246,7 +246,7 @@ fn exct_30_config_agrees_with_the_catalogue() {
 
     // The motor, from the row of the 1FK2205-4AF in the Siemens file.
     let motor = row(include_str!("../../../catalog/siemens/motors_s210.csv"), "1FK2205-4AF,");
-    assert!(close(cfg.f64("motor.rotor_inertia_kgm2").unwrap(), motor("rotor_inertia_kgm2"), 1e-9));
+    assert!(close(cfg.f64("motor.rotor_inertia_kgm2").unwrap(), motor("rotor_inertia_with_brake_kgm2"), 1e-9));
     assert!(close(
         cfg.f64("motor.torque_constant_nm_a").unwrap(),
         motor("static_torque_nm") / motor("stall_current_a"),
@@ -266,7 +266,7 @@ fn exct_30_config_agrees_with_the_catalogue() {
         gantry.feedforward_torque(&[0.5, 0.1], &[a / 2f64.sqrt(), a / 2f64.sqrt()], &mut torque);
         let festo_torque = a
             * (c("load_factor_m") * load
-                + c("motor_inertia_factor_1_m") * motor("rotor_inertia_kgm2")
+                + c("motor_inertia_factor_1_m") * motor("rotor_inertia_with_brake_kgm2")
                 + c("constant_kg_m"))
             + c("gravity_factor_nm_kg") * (c("gravity_mass_kg") + load);
         assert!(
@@ -441,7 +441,7 @@ fn leaning_resonance(z: f64) -> f64 {
 /// The largest tool-tip deflection in the 0.3 s after a fast X traverse at the height z, with the shaper as
 /// `edit` sets it up.
 fn swing_after_a_traverse(z: f64, edit: &[String]) -> f64 {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     // A sharp profile, so that the plain move does start the swing. Without the friction feedforward, as these hand
     // calculations were made: with it the shaped moves leave about twice the swing (17 um at z = 0.15 m), the
     // guides' friction no longer taking the carriage's last motion off before the plan stops.
@@ -800,7 +800,7 @@ fn holding_brakes_hold_the_z_axis_when_they_are_strong_enough() {
 /// one standard error.
 #[test]
 fn the_fit_tells_the_two_axes_apart() {
-    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
+    let mut truth = hand_config();
     for (path, value) in [
         ("mass.carriage_kg", 5.0),
         ("mass.payload_kg", 3.0),
@@ -830,8 +830,7 @@ fn the_fit_tells_the_two_axes_apart() {
             m.angle[row] += 1e-5 * noise.next();
         }
     }
-    let fits =
-        sim_components::identify::fit_rigid(&ENTRY, &sim_core::testkit::by_hand(ENTRY.config()), &trace).unwrap();
+    let fits = sim_components::identify::fit_rigid(&ENTRY, &hand_config(), &trace).unwrap();
     // Per axis: more mass in kg, the factor on the Coulomb friction, more constant force in N.
     for (fit, expected) in fits.iter().zip([[2.0, 1.3, 0.0], [1.0, 1.3, G]]) {
         let fit = fit.as_ref().unwrap();
@@ -925,7 +924,7 @@ line,0.6,0.05",
     .unwrap();
     // The plan of a config, its duration, the share of its poses with a limit active and the most each limit is used.
     let plan = |edits: &[&str]| {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         // The motors' maximum speed at their rated speed: above it the plan would follow their curves (limits.rs).
         cfg.set_text("drive.max_speed_rad_s = 314.0").unwrap();
         for e in edits {
@@ -1311,7 +1310,7 @@ fn the_full_model_keeps_the_belt_ratings_on_a_time_optimal_plan_at_high_jerk() {
         (reviewed, 1500.0, true),
         ("line,0.7,0.35\nline,0.95,0.35\nline,0.2,0.1\nline,0.9,0.05\nline,0.5,0.35", 400.0, true),
     ] {
-        let mut cfg = ENTRY.config();
+        let mut cfg = hand_config();
         if fast {
             for (axis, key, value) in ["x", "z"].into_iter().flat_map(|a| {
                 [(a, "max_jerk_m_s3", 2000.0), (a, "max_acceleration_m_s2", 40.0), (a, "max_velocity_m_s", 2.0)]

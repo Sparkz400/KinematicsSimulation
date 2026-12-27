@@ -1,0 +1,21 @@
+schema_version = 1
+class = "safety_component"
+key = ["part_number"]
+default_source = "3sk1_2026"
+notes = '''
+Read by: parts.safety_relay (sim-components catalog/elements.rs); the check safety_components_are_plausible.
+SIRIUS 3SK1 safety relays, basic units Standard (3SK111) and Advanced (3SK112).
+response_time_s: "backslide delay time after opening of the safety circuits, typical". A maximum is not printed: add a margin
+  for a proof of safety. off_delay: "adjustable OFF-delay time" of the delayed enabling circuits only.
+pfh_per_h: "PFHD with high demand rate according to IEC 62061". mission_time_s: "T1 value of service life", 20 a of 365 days.
+Not here: the 3SK2 (3SK2112, 3SK2122), whose data sheets print no response time.
+'''
+
+[[sources]]
+id = "3sk1_2026"
+document = 'Siemens, product data sheets SIRIUS 3SK1, one per article, English, generated on request; printed 2026-11-26 to 2026-12-24'
+date = "2026-12-24"
+locator = 'page 2 (safety), page 3 or 4 (backslide delay time), page 1 or 2 (net weight) of each sheet'
+method = "script:tools/extract_siemens_3sk1.py"
+url = "https://apim.industry.siemens.cloud/ted/datasheet?format=pdf&mlfbs=3SK1111-1AB30&language=en&caller=SIOS"
+retrieved = "2026-12-26"

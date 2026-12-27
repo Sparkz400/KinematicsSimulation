@@ -98,7 +98,7 @@ fn the_cable_chain_keeps_its_length_and_its_loop_moves_half_as_far() {
 }
 
 /// The rigid model keeps every section at pretension: each motor pulley's shaft carries two of them towards the
-/// carriage (600 N at 300 N pretension), and carriage and Z axis get none. The posts stand under the ends of the
+/// carriage (500 N at 250 N pretension), and carriage and Z axis get none. The posts stand under the ends of the
 /// travel, 0.15 m in from each pulley.
 #[test]
 fn the_arrows_show_the_belt_pull_and_the_posts_stand_under_the_travel_ends() {
@@ -112,7 +112,7 @@ fn the_arrows_show_the_belt_pull_and_the_posts_stand_under_the_travel_ends() {
     m.equilibrium(&[0.5, 0.2], &mut state, &mut [0.0; 2]);
     m.scene(&state, &mut scene);
     let pull = 2.0 * m.belt.pretension;
-    assert!((pull - 600.0).abs() < 1e-9, "pretension {}", m.belt.pretension);
+    assert!((pull - 500.0).abs() < 1e-9, "pretension {}", m.belt.pretension);
     let forces: Vec<[f64; 3]> = scene.arrows.iter().map(|a| a.force).collect();
     assert_eq!(forces, vec![[0.0; 3], [0.0; 3], [pull, 0.0, 0.0], [-pull, 0.0, 0.0]]);
     let end = 2.0 * 0.15 + 1.0;

@@ -83,6 +83,10 @@ def test():
     # Run 51604303235, and Packages 51599894889 as it goes now.
     assert names(lost, summary, good, left_out) == ["test (macos-latest, 1)"]
     assert names(lost, after, good) == ["test (macos-latest, 1)"]
+    # The build itself had no runner: its tests are not in the run (ci.yml, job "archives").
+    built = job("build (macos-latest)", "cancelled", message=f"The job was {NOT_ACQUIRED} of type hosted")
+    told = job("ci-ok", "failure", [("Jobs no runner took", "success"), ("NOT TESTED: no runner (no check failed)", "failure")])
+    assert names(built, told, job("archives", "success"), good, left_out) == ["build (macos-latest)"]
     # A red test beside it, a job over its time, one a person cancelled in the queue: nothing is started again.
     assert names(lost, job("test (ubuntu-latest, 1)", "failure", [("Test", "failure")])) == []
     assert names(lost, job("build", "cancelled", [("Build", "cancelled")])) == []

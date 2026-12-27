@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:worm_gearbox",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "worm_gearbox",
+  "description": "A worm gearbox: one size, motor frame and ratio. Torques at the output, stiffness and backlash referred to the output, inertia to the input.",
+  "type": "object",
+  "required": [
+    "size",
+    "motor_frame",
+    "ratio"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "series": {
+      "type": "string"
+    },
+    "size": {
+      "type": "string"
+    },
+    "motor_frame": {
+      "type": "string",
+      "description": "Bore of the input's clamping hub in mm, as printed."
+    },
+    "clamping_hub_diameter_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Largest motor shaft."
+    },
+    "stages": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1"
+    },
+    "max_output_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Highest output torque, at efficiency_input_speed_rad_s."
+    },
+    "constant_backlash_output_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Output torque up to which the backlash stays constant over the life."
+    },
+    "emergency_stop_output_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "rated_input_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s",
+      "description": "Permitted average input speed."
+    },
+    "max_input_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "no_load_torque_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m",
+      "description": "Torque at the input to turn the gearbox without load, at no_load_torque_speed_rad_s."
+    },
+    "no_load_torque_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s"
+    },
+    "backlash_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad"
+    },
+    "backlash_reduced_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad",
+      "description": "Backlash of the maker's reduced-backlash option."
+    },
+    "torsional_stiffness_nm_rad": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m/rad"
+    },
+    "max_axial_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N"
+    },
+    "max_radial_force_n": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N"
+    },
+    "max_tilting_moment_nm": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "N m"
+    },
+    "efficiency_full_load": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Efficiency of the input driving the output at full load, 0 to 1. Driven back it is near 2 - 1 / efficiency: at or below 0.5 the gearbox holds by itself."
+    },
+    "efficiency_input_speed_rad_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "rad/s",
+      "description": "Input speed of efficiency_full_load and max_output_torque_nm."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    },
+    "inertia_at_input_kgm2": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg m2"
+    }
+  }
+}

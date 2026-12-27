@@ -255,8 +255,8 @@ F_y / 4 ± M_z / (2 l) across it, its load the sum of both magnitudes (the catal
 `axis.j1.guide_load` is the most loaded block's load times four, so that the guide verdicts, which share a load equally
 among a set of four and rate the set as one (`parts.axis = "<block>x4"`), judge that block: `guide-load` against
 `ratings.guide_max_load_n`, `guide-life` from `ratings.guide_dynamic_load_rating_n` and the track's speed. The moments
-decide the size: on the default cycle the most loaded block carries 887 N at its peak against the 320 N a quarter of
-the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3584 N against 73360 N, a life of 1.6 million hours.
+decide the size: on the default cycle the most loaded block carries 882 N at its peak against the 320 N a quarter of
+the weight gives. Shipped: four HIWIN HGH20CA (catalogue), 3526 N against 73360 N, a life of 1.6 million hours.
 
 Redundancy: seven joints for a tool pose of six. In tool space (`config/arm-on-track-tool.toml`) the track's position
 is an axis of its own, `"j1"` ahead of the pose's in `kinematics.tool_axes`: seven axes, the track given and the arm's
@@ -397,7 +397,7 @@ into a stroke, and two axes that work on a moving web or bar through an electron
 | `disc-cam` | disc cam: base circle 60 mm, a roller follower of 2 kg (and a 1 kg tool) lifted 30 mm against its return spring, 60 turns a minute | planetary gearbox of ratio 10 | disc angle (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | knuckle-joint press: links of 150 mm in line between crown and ram, a crank of 50 mm pushing the knee through a rod of 250 mm, ram 20 kg and die 8 kg, stroke 57.7 mm, rated 20 kN, press force up to 12 kN | planetary gearbox of ratio 10 | crank angle (rad), 0 at the links' dead centre | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
 | `toggle-press-screw` | the same links, ram, frame and process; the knee on the nut of a ball screw 25 x 10 whose housing with motor and coupling swings on a trunnion 320 mm from the stretched knee, nut travel 85 mm in the cycle | coupling and ball screw (5 N m motor, no gearbox) | nut travel along the screw (m), 0 at its end stop | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; the screw's `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
-| `geneva-drive` | rotary indexing table of 6 stations by a Geneva wheel of 6 slots, crank 60 mm, centre distance 120 mm; table 0.4 kg m² with six parts of 0.5 kg at 200 mm; an index a second | planetary gearbox of ratio 20 | crank angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
+| `geneva-drive` | rotary indexing table of 6 stations by a Geneva wheel of 6 slots, crank 60 mm, centre distance 120 mm; table 0.49 kg m² with six parts of 0.5 kg at 200 mm; an index a second | planetary gearbox of ratio 20 | crank angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | the same table stepped by a cam index drive (roller-gear cam, modified sine over 120° of the cam's turn, rollers at 80 mm) | planetary gearbox of ratio 20 | cam angle (rad), 0 halfway through an index | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
 **Slider-crank.** The slider's distance from the crank's centre is x(θ) = r cos θ + √(l² − r² sin² θ), its speed ratio
@@ -549,7 +549,7 @@ follows it over |theta - 2 pi k| < h and stands outside, a station on per turn (
   "(n - 2) / (2n)" sometimes quoted as the dwell is the motion's share). Peak speed ratio lambda / (1 - lambda) (2.414,
   1, 0.620 for n = 4, 6, 8), peak acceleration ratio 5.41, 1.35, 0.700. The wheel starts and stops at rest but with
   phi'' = ±tan(pi / n): its acceleration jumps, the jerk is infinite, and the torque on the wheel and the pin's force on
-  the slot step by J tan(pi / n) theta'² (12.5 N m and 121 N on the shipped table at 60 turns a minute). The crank does
+  the slot step by J tan(pi / n) theta'² (14.4 N m and 138 N on the shipped table at 60 turns a minute). The crank does
   not feel the step (its torque is J phi' phi'' theta'², phi' = 0 there); the table does. The pin's force is the wheel's
   torque over its distance from the wheel's centre, C sqrt(1 - 2 lambda cos x + lambda²), across the radial slot. The
   locking disc holds the wheel during the dwell.
@@ -559,7 +559,7 @@ follows it over |theta - 2 pi k| < h and stands outside, a station on per turn (
   turn, and holds it on its dwell ridge over the rest. No step in acceleration at either end: its jerk is finite. The
   rollers on the turret's pitch radius take the turret's torque over that radius, along the normal with `indexer.cam_radius_m`
 (R_c): tan α = r_p φ' / R_c, N = F / cos α (shipped: α = 35° at the fastest; the peak force, in the deceleration,
-2.1 % more: 359.8 N against 352.5 N at 60 indexes a minute).
+2 % more: 418.6 N against 410.2 N at 60 indexes a minute).
 
 The wheel, the table and its parts (`mass.payload_kg` at `table.station_radius_m`) give J(theta) = J_driver + J_t phi'²
 and the speed term J_t phi' phi'' theta'²; the table is horizontal, so gravity does nothing (as process force and frame
@@ -573,10 +573,11 @@ signal `table.settling_time` is the time the table rings beyond `ratings.index_s
 radius) after an index run at the driver's present speed, solved over 2000 steps by the oscillator's exact solution for a
 held force: the twist's own last time beyond the band in its free decay after the index. It steps by up to half a period
 of the ring (5 ms) where the driver's speed lets one more peak cross the band. `index-settling` judges it against
-`ratings.index_max_settling_s`. On the shipped table (w_n = 620 rad/s, zeta 0.03) the Geneva's step leaves 59 µrad,
+`ratings.index_max_settling_s`. On the table of the hand calculations (w_n = 620 rad/s, zeta 0.03) the Geneva's step leaves 59 µrad,
 11.9 µm, settling to 10 µm in 5.7 ms at 60 indexes a minute (5.7 ms in the run; 8.9 and 9.3 ms before 13 December
 2026, which took the ring's envelope in) and 56 ms on the servo cycle that runs the index at up to 10 rad/s (59 ms
-before); the cam indexer's modified sine leaves 8 µrad (its jerk over w_n³) and is settled when the index ends. The ring is worked out beside the dynamics, not in them: the drive does not see
+before); the cam indexer's modified sine leaves 8 µrad (its jerk over w_n³) and is settled when the index ends. The shipped Geneva's table is stiffer (8e5 N m/rad on 0.61 kg m², 1145 rad/s): on both
+shipped machines, `index-settling` is 0 on the servo cycle and on the cam. The ring is worked out beside the dynamics, not in them: the drive does not see
 it. With `effects.table_twist` the twist is a passive joint x of its own: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'²
 = torque and J_s (φ' θ'' + x'' + φ'' θ'²) = −k x − c x', J_s the table with its parts, J_t with the wheel, c = 2 ζ √(k J_s); the
 ring then acts back on the driver (signal `table.twist`, the damper's loss `power.table_twist`), and the cam's torque on
@@ -662,9 +663,9 @@ k = 9.4e5 N/m, 150 N): their stretch lets the forearm and the effector lag behin
 wafer lags in r and the effector turns out of its radial line (`effector.direction_error`; judged while it dwells at a
 station, `effector-direction`); a span that loses all its pretension runs slack (`elbow-band-slack`, `wrist-band-slack`
 judge the swing against half of it). With the gearboxes elastic (`effects.joint_elasticity`) the lift's coupling and screw
-are a spring too (in series 4.56e7 N/m at the nut's far end; with `effects.screw_stiffness_with_position`, on as
-shipped, at the nut's place): the column rings on it with the rotor held at 432 Hz at the start pose's lift (321 Hz at the
-far end), and the screw's peak force on the default cycle rises from 171.9 N (rigid) to 184.5 N. See the [model reference](model-reference.md#wafer-handler) and the
+are a spring too (in series 2.98e7 N/m at the nut's far end; with `effects.screw_stiffness_with_position`, on as
+shipped, at the nut's place): the column rings on it with the rotor held at 315 Hz at the start pose's lift (259 Hz at the
+far end), and the screw's peak force on the default cycle rises from 189.4 N (rigid) to 207.8 N. See the [model reference](model-reference.md#wafer-handler) and the
 [config reference](config-reference.md#wafer-handler).
 
 ## Parallel kinematics: hexapod and cable robots
@@ -853,14 +854,15 @@ arc r beta plus the tangent l_f = sqrt(m² − r²), and dL/dP = −u, u the uni
 - The winches' drums and rotors spin about `frame.winch_spin_axes` (default horizontal and square to the cable's
   direction at the winch; with a vertical one the pulley's axle at rest), and their spin is in the frame's load.
 - The time-optimal plan keeps every cable's tension of the rigid model within the band (`cable.min_tension_n` to the
-  rating, `profile.tension_reserve` of the room): the planar default cycle takes 1.684 s instead of 1.653 s without the
-  band, where a cable went down to 0.63 N; cable-spatial 1.207 s instead of 1.143 s.
+  rating, `profile.tension_reserve` of the room): the planar default cycle takes 1.753 s, and 1.742 s with the band
+  opened (`cable.min_tension_n` 0.001, `cable.safety_factor` 1); cable-spatial 1.216 s and 1.180 s. Without the band a cable
+  of the planar robot went down to 0.63 N (17 November 2026).
 - Each winch is a `joint::RotaryJoint` in metres of cable: motor, gearbox with the drum's radius as its lever, the drum's
   inertia, friction of bearings and pulley (`effects.winch_friction`), stops at an empty and a full drum. Elastic, drum
   and rotor are bodies of their own behind the gearbox's spring; rigid, the cables keep their length and the winches'
   inertia joins the platform's.
 - The gears' mesh friction (`effects.gearbox_mesh_friction`) holds (1 - eta) of the torque each gear passes, and a
-  winch's gear always passes the cable's pretension: at cable-spatial's 250 N, 30 mm drum, ratio 5 and eta 0.95 a band
+  winch's gear always passes the cable's pretension: at cable-spatial's 250 N, 30 mm drum, ratio 5 and the eta 0.95 it had when this was measured (now 0.98, two fifths of the friction) a band
   of +-12.5 N at the cable (+-0.075 N m at the motor) inside which the drum stands still. A turn of the platform moves
   each cable by little (at the home pose 35, 28 and 14 mm per rad for rx, ry, rz), so the sum of the eight bands along
   a turn, 3.5, 2.8 and 1.4 N m, against the position loop's proportional stiffness through the cables (830, 530 and
@@ -892,15 +894,18 @@ arc r beta plus the tangent l_f = sqrt(m² − r²), and dL/dP = −u, u the uni
 
 The press's cam changes speed by 4-5-6-7 laws: a 3-4-5 into the slow zone asks 6 Δv / Δm² + 60 c / Δm³ = 67.4 rad/rad³
 of jerk at its ends (Δv 1.468, Δm 0.5 rad, c −0.067 rad), at π rad/s of master 2090 rad/s³, more than the crank's
-2000; the 4-5-6-7 has no jerk of its own there. The four machines' speed loops have Tn 0.01 s (the knife's Kp 0.25):
-the integrator takes up the friction at the end of a move three times as fast as with 0.03 s, and the dwell errors fall
-to 0.13 mrad (crank), 0.06 mrad (knife), 0.03 mm (saw) and 0.02 mrad (disc) (the knife, saw and disc with the friction
-feedforward their configs ship with), with at least 36.5° and 10.0 dB of margin in every run across the bounds (`sim-cli margins <id> --bands`); the settling tolerances are 0.3 mrad, 0.3 mrad, 0.25 mm and
-0.5 mrad. Retuned on 15 November so that the margins hold with friction off too (the sweep `across_the_bounds`): the
-knife's Kp 0.18 (at the softest gearbox damping of its bounds 0.25 left 29.7°; now at least 37.8° and 9.9 dB; its
+2000; the 4-5-6-7 has no jerk of its own there. The four machines' speed loops had Tn 0.01 s (the knife's Kp 0.25):
+the integrator takes up the friction at the end of a move three times as fast as with 0.03 s, and the dwell errors are
+0.06 mrad (crank), 0.08 mrad (knife), 0.03 mm (saw) and 0.03 mrad (disc) (the knife, saw and disc with the friction
+feedforward their configs ship with); the settling tolerances are 0.3 mrad, 0.3 mrad, 0.25 mm and 0.5 mrad. Across the
+bounds (`sim-cli margins <id> --bands`) the least margins are 70.1° and 16.3 dB (crank), 40.3° and 15.1 dB (knife) and
+68.7° and 16.1 dB (disc). The saw keeps at least 40.9° and 14.5 dB, friction on or off, with its notch at 300 Hz
+(27 December 2026): with the rotor of the motor with a brake its gearbox and rack ring at 301 Hz, and the notch left at
+360 Hz kept only 7.0° and 1.1 dB at the gearbox damping's lower bound of 2 N m s/rad. Retuned on 15 November so that the margins hold with friction off too (the sweep `across_the_bounds`): the
+knife's Kp 0.18 (at the softest gearbox damping of its bounds 0.25 left 29.7°; then at least 37.8° and 9.9 dB; with today's Kp 0.20 and the rotor with its brake Tn 0.01 s left 28.2° at the roll's far pose with the 4 kg of the bounds and friction off, Tn 0.02 s keeps at least 40.4° and 14.4 dB, `--bands --all-poses`; its
 cycle's following error 8.86 → 12.1 mrad, the cam's 4.72 → 5.70 mrad, settling 0.042 → 0.072 mrad), the saw's Tn
-0.04 s, position loop kv 57 1/s, Kp 0.25 with a notch at its gearbox and rack's resonance (360 Hz, 250 Hz wide;
-the friction-free 45 kg carriage left 33.9° with Tn 0.03 s and no notch; now 40.2° and 11.51 dB; it comes to rest
+0.04 s, position loop kv 57 1/s, Kp 0.25 with a notch at its gearbox and rack's resonance (360 Hz then, 250 Hz wide;
+the friction-free 45 kg carriage left 33.9° with Tn 0.03 s and no notch; then 40.2° and 11.51 dB; it comes to rest
 moving 12.3 µm in 0.2 s after a long move, 13.5 before, under the test's 20; at 400 Hz the notch's phase lag
 below its centre drove the undamped gearbox mode at 367 Hz unstable in the loss-free configs). The notch's switch is each crank and cam
 machine's own (`effects.notch_filter`, the first key of its file, which follows the `[effects]` table that ends
@@ -969,11 +974,11 @@ core; the cycle runs 3 m forward and back. Model in the [model reference](model-
 
 **What changes over a run.** A roll's radius grows by the web's thickness per turn, r² = r_c² + h s / π; the motor's speed
 for a line speed v is i v / r, highest at the core (311 rad/s at 2 m/s), the torque for a tension T r / i, highest at the
-full roll (2.14 N m at 100 N), and the inertia it sees grows with r⁴: from 0.23 to 10.4 times the rotor's and gearbox's
+full roll (2.14 N m at 100 N), and the inertia it sees grows with r⁴: from 0.19 to 8.6 times the rotor's and gearbox's
 over the roll. A sizing has to hold both ends; a cycle runs metres of a roll of 1286 m, so the own verdicts carry the
 cycle's line speed, acceleration and tension to the full roll and to the core (model reference, "Own verdicts"). With the
-shipped motor the inertia ratio (10.4 of 15 allowed) decides the motor, not its torque: a 1FK2205-2AF (3.15 kg cm²) has
-the torque but 22 times its inertia at the full roll.
+shipped motor the inertia ratio (8.6 of 15 allowed) decides the motor, not its torque: a 1FK2205-2AF with its brake (4.05 kg cm²) has
+the torque but 17 times its inertia at the full roll.
 
 **The web** stretches in two spans of EA / L (80 kN/m each), carries its strain from span to span, and goes slack below
 zero tension. The dancer on them rings at 26.1 Hz, its roller at 56.9 Hz. The rolls follow the line position by
@@ -991,8 +996,8 @@ web goes slack. On a winder only a stop along the line keeps the web; after a ca
 the tension the dancer holds.
 
 **Speed loops.** The rewind on its core has a tenth of the full unwind's inertia at the motor, so each has its own gain
-(1.2 and 3.0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gives 68.9° and 20.45 dB on the unwind, 57.5° and 9.50 dB on
-the rewind (51.6° and 9.18 dB without friction), at least 53.6° and 8.85 dB across the bounds (`--bands`).
+(1.2 and 3.0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gives 68.2° and 20.77 dB on the unwind, 62.1° and 10.95 dB on
+the rewind (56.1° and 10.68 dB without friction), at least 58.8° and 10.40 dB across the bounds (`--bands`).
 
 ```text
 sim-cli verdicts winder
@@ -1059,8 +1064,8 @@ sim-cli verdicts mover-track --set cam.run=true --set track.index_rate_hz=2.5 --
 (x), a trolley travelling 5 m along the girder (y), and a hoist on the trolley whose drum winds a single fall of 6 mm
 steel wire rope down to the hook. The tool is the hook as the drives place it: the bridge's x, the trolley's y and the load's height z over the floor
 (m); the load's sway is not in it (a crane is positioned by its bridge and trolley) but has signals and a verdict of its own. Each drive
-is a servo motor behind a planetary gearbox (Siemens 1FK2104-6AF on the bridge and the trolley, 1FK2105-6AF on the
-hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 50 mm wheels, 40:1 on an 80 mm drum.
+is a servo motor behind a planetary gearbox (Siemens 1FK2104-6AF on the bridge and the trolley, 1FK2106-4AF on the
+hoist, S210 drives), its wheel or drum the lever: 32:1 on 80 mm wheels, 25:1 on 50 mm wheels, 40:1 on an 80 mm drum.
 
 - **The rope.** It leaves the trolley's sheave at T = (x, y, H), H = 5 m, and runs straight to the load's point P (hook
   and load one point mass). Its length L = |P − T| over its free length l (paid out by the drum) is a stretch e = L − l;
@@ -1103,17 +1108,17 @@ hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 
   pick place the load travels 0.2 m and 0.1 m to the place while it is lowered by 0.15 m, and is let go; the empty hook
   goes up and back in one move, down to the next load, 0.3 s to sling it, and hoists it. Every move but the pick's
   lowering and hoisting travels and changes the rope's length at once, so every drive moves from the start. Shaped,
-  every verdict passes (residual sway 4.4 mm, the rope 2721 N at most and never below its least tension, the hoist brake
-  loaded to 5.4 of 7.5 N m); unshaped, the load is left swinging by 0.30 m and `residual-sway` fails (its warm start
-  converges on the default cycle, 0.019 K; with `effects.hook_block` the sway one pass leaves carries into the next and
-  the verdict `thermal-cycle-repeat` names it). A workshop crane's real cycle over the runway takes a minute: a segment's target of [8.0, 4.0, 1.0].
-- **The drives' velocity loops** are tuned as stiff as the other machines' (bridge and trolley some 60 Hz, 2.0 and 0.24
-  N m s/rad). The hoist's is measured at rest under the 265 kg (`sim-cli margins`) with the gearbox's efficiency effect off: with it on, the 92 % gearbox's efficiency, faded in below 0.5 W, is a damper of 2601² ln(1 / 0.92) / 0.5 W = 1.1e6 N s/m at the rope, 4.5 N m s/rad at the motor, which the test torque does not break away from, and the loop shows no gain crossover. Without the gear's losses, with a tenth of the hoist's own rated torque (0.66 N m) as the test torque, it crosses over at 50.5 Hz with 77.6° and 20.95 dB (at 0.32 N m, a tenth of the shared drive's rating: 48.5 Hz, 83.1°, 21.3 dB, where the motor's friction damps the smaller signal more).
+  every verdict passes (residual sway 4.4 mm, the rope 2718 N at most and never below its least tension, the hoist brake
+  loaded to 5.4 of 10 N m); unshaped, the load is left swinging by 0.30 m and `residual-sway` fails (its warm start
+  converges on the default cycle, 0.032 K; with `effects.hook_block` the sway one pass leaves carries into the next, so
+  it settles over three passes together at best; where not even that, the verdict `thermal-cycle-repeat` names it). A workshop crane's real cycle over the runway takes a minute: a segment's target of [8.0, 4.0, 1.0].
+- **The drives' velocity loops** of bridge and trolley share one gain, 0.15 N m s/rad, tuned for the elastic drives; on the rigid drives, as shipped,
+  they cross over at 4.5 and 30.8 Hz. The hoist's is measured at rest under the 265 kg (`sim-cli margins`) with the gearbox's efficiency effect off: with it on, the 94 % gearbox's efficiency, faded in below 0.5 W, is a damper of 2601² ln(1 / 0.94) / 0.5 W = 0.84e6 N s/m at the rope, 3.3 N m s/rad at the motor, which the test torque does not break away from, and the loop shows no gain crossover. Without the gear's losses, with a tenth of the hoist's own rated torque (0.86 N m) as the test torque, it crosses over at 35.4 Hz with 81.7° and 24.10 dB (at 0.32 N m, a tenth of the shared drive's rating: 2.1 Hz, 68.1°, 26.65 dB, where the motor's friction damps the smaller signal more).
 - **Verdicts of its own:** `rope-max-tension` (the highest tension against `rope.breaking_load_n` / `safety_factor`,
   4444 N), `rope-min-tension` (any fall below `rope.min_tension_n`, 50 N, fails: no slack rope), `residual-sway` (the
   load's sway amplitude √(d² + (d' / ω)²) at every dwell, d its horizontal offset from under the sheave, against
   `crane.residual_sway_max_m`, 50 mm), `hoist-brake` (the rope's torque at the hoist's motor, t (1 + e / (2 l)) r / i,
-  against `motor.hoist.brake_torque_nm` / `hoist.brake_safety_factor`, 12 / 1.6 = 7.5 N m). Signals `rope.tension`,
+  against `motor.hoist.brake_torque_nm` / `hoist.brake_safety_factor`, 16 / 1.6 = 10 N m). Signals `rope.tension`,
   `rope.shortfall`, `rope.length`, `load.sway_angle`, `load.sway`, `load.residual_sway`, `hoist.brake_load`.
 - **3D view:** the runway's rails on their columns, the girder, the trolley with its drum, each drive's motor and
   gearbox, the rope coloured by its tension against the load's weight, the hook and the load; labels with the motors'
@@ -1226,7 +1231,7 @@ rad and (m l^2 + I) / 2 = 0.775 J swinging at 1 rad/s, and keeps the energy loss
 catalogue motor; a time-optimal plan of a crawl is refused beyond ten million points. The arm on its track: the track
 pushes -3 · 14.505 = -43.515 N while joint 2 swings the stretched arm at 3 rad/s², joint 2 holds -2 · 14.505 =
 -29.01 N m while the track accelerates at 2 m/s² and the track pushes 130.5 · 2 = 261 N; the guide blocks carry
-4 (1279.768 / 4 + 142.2455 / 1) = 1848.75 N at rest with the arm stretched across and 2656.85 N accelerating, the
+4 (1279.768 / 4 + 142.2455 / 1) = 1848.75 N at rest with the arm stretched across and 2756.68 N accelerating, the
 pinion's shaft 261 · 1.071978 N; the guide verdicts flip at their limits; in tool space the track is where the pose
 says to 1e-12 m and forward of inverse returns the pose to 1e-9 along the whole track. A screw 1.6 m long fails `screw-speed`, and a life asked for beyond the
 screw's fails `screw-life`. With losses: the rack's gearbox torque and feed force are the load's force over 0.97, the
@@ -1271,7 +1276,7 @@ within 1e-12; the rods carry (115 + 6 × 0.2) g / (6 u_z) = 209.7935 N of compre
 with 41.4875 N m, 0.829750 N m at each motor (the rod's force times the torque arm 0.189602 m, the crank's and the rod's
 weight); the torque arm r √(a² + b²) sin δ / L is 0.185772 m 100 mm up and zero at the dead centre 0.6378641 m up;
 the inverse Jacobian's row (u, b × u) / (u · t) by hand, 4.774645 rad/s of crank per m/s of heave; a heave of 1 m/s²
-takes 0.109989 N m more at each motor; the rods' Euler load 10590.31 N, 3530.10 N over the safety; the four new
+takes 0.112137 N m more at each motor; the rods' Euler load 10590.31 N, 3530.10 N over the safety; the four new
 verdicts pass at their limits and fail beyond; the virtual work's torques equal the crank's Newton-Euler balance with
 the rods' forces to 1e-9. Cable robots: at the planar centre each cable is 1.283539 m long (arc and tangent by hand), the tensions are
 139.808 N and 100.192 N, the cables' stiffness is 192512 N/m across and 119500 N/m up, the lowest natural frequency

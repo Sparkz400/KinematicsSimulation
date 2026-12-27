@@ -12,6 +12,7 @@ mod desk;
 mod field;
 mod frame;
 mod frames;
+mod ghost;
 mod hall;
 mod keys;
 mod labels;
@@ -35,6 +36,7 @@ mod shoot;
 mod shown;
 mod solid;
 mod sound;
+mod space_mouse;
 mod stage;
 mod stand;
 mod thin;
@@ -49,12 +51,15 @@ use bevy::asset::RenderAssetUsages;
 use bevy::asset::io::file::FileAssetReader;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, OrthographicProjection, Projection, RenderTarget, ScalingMode};
+use bevy::input::gestures::PinchGesture;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::PrimitiveTopology;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
+use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
@@ -69,6 +74,7 @@ use bevy_egui::{
 };
 use cad_files::MeshSource;
 use field::Field;
+use ghost::{Ghost, GhostPart, Other, end_ghost, keep_ghost, start_ghost, sync_ghost};
 use look::{Design, Drawn, Solids, Textures};
 use orbit::Orbit;
 use sim_app::cad::CadAction;
@@ -80,7 +86,7 @@ use sim_app::replay::{self, Scenes};
 use sim_app::runs::{History, RunKind, Units, trail_until};
 use sim_app::search_views::ViewJob;
 use sim_app::session::{Event, Request, Session, TrailPoint};
-use sim_app::settings::{self, Settings};
+use sim_app::settings::{self, SavedView, Settings};
 use sim_app::{crash, numbers, places, terminal, video};
 use sim_components::Command;
 use sim_components::analysis::{Window as Mark, set_window};
@@ -100,6 +106,8 @@ struct State {
     /// The entities drawing the scene's parts, in the scene's order, with the part ids they were made for.
     parts: Vec<(Entity, Handle<StandardMaterial>)>,
     part_ids: Vec<&'static str>,
+    /// The colour each part is drawn in and whether it has a meaning, by which belts and lines are coloured (`sync_scene`).
+    tints: Vec<(Color, bool)>,
     /// The floor under the machine, placed when the machine's first scene arrives: its entity, the middle of its
     /// top and how wide it is.
     floor: Option<(Entity, Vec3, f32)>,
@@ -111,6 +119,8 @@ struct State {
     stand: Option<Entity>,
     /// The camera is to frame the machine anew: a new machine, or a view preset was picked.
     fit: bool,
+    /// The views the user saved, of all machines.
+    views: Vec<SavedView>,
     /// The user has moved the camera since it last framed the machine: a resized view leaves it where it is.
     moved: bool,
     overlays: ui::Overlays,
@@ -165,13 +175,13 @@ struct State {
     cad_drawn: Option<(std::time::Instant, usize)>,
     mode_sent: bool,
     phase_sent: Option<f64>,
-    /// The effect (its config path) the compare switch picks, and the run with it switched while compared, drawn
-    /// by `ghost_parts`.
-    compare_effect: String,
+    /// What the compare switch picks, and the run with it otherwise while compared (`ghost`), drawn by `ghost_parts`: by the
+    /// part's id and place among those of that id (`occurrence`), each with what its solid was made of.
+    compared: Option<Other>,
     ghost: Option<Ghost>,
     /// That run on its way (`start_ghost`).
     ghost_job: Option<Job<Ghost>>,
-    ghost_parts: Vec<(Entity, bool)>,
+    ghost_parts: std::collections::HashMap<(&'static str, usize), (Entity, Drawn)>,
     /// The view's recording, while the Record button is on, and the videos still being made from stopped ones.
     recording: Option<video::Recording>,
     encodings: Vec<video::Encoding>,
@@ -210,28 +220,6 @@ enum Ask {
     /// A proposal of the design search or a variant of the project, opened as the machine shown.
     Proposal(TakeOver),
     Close,
-}
-
-/// A second run beside the machine's with one effect switched the other way, drawn as a see-through ghost.
-struct Ghost {
-    session: Session,
-    /// The effect's config path, and whether it is on in this run.
-    effect: String,
-    on: bool,
-    /// The version of the machine's config the run was made from: with another, the comparison says nothing and ends.
-    version: u64,
-    /// That config with the effect switched.
-    config: Config,
-    scene: Scene,
-    /// Paused, speed and exaggeration as last sent, to follow the machine's run.
-    sent: Option<(bool, f64, f64)>,
-    /// Its samples, for keeping its window as a run (`Action::KeepGhost`), and its scenes by the machine's time, as
-    /// `State::recorded` and `State::live` have the machine's, so that both are drawn at the same moment.
-    history: History,
-    recorded: Scenes,
-    live: Scenes,
-    /// The machine's time less its own: the two runs started at different times on clocks of their own.
-    ahead: Option<f64>,
 }
 
 /// The ghost's colour: a light neutral grey, see-through, none of the palette's meaning colours.
@@ -291,15 +279,10 @@ struct ToolView(egui::TextureId);
 #[derive(Component)]
 struct ToolCamera;
 
-/// A part of the compared run's ghost (`Ghost`).
-#[derive(Component)]
-struct GhostPart;
-
-/// The unit box and cylinder (diameter and height 1), stretched to a part: the compared run's ghost and the obstacles.
+/// The unit box, stretched to an obstacle.
 #[derive(Resource)]
 struct Shapes {
     cube: Handle<Mesh>,
-    cylinder: Handle<Mesh>,
 }
 
 #[derive(Component)]
@@ -413,11 +396,12 @@ fn main() -> AppExit {
     };
     let mut app = App::new();
     // The close request is answered by `on_close_request`, which asks first where edits would be lost.
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(window),
-        close_when_requested: false,
-        ..default()
-    }));
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() })
+            .set(RenderPlugin { render_creation: stage::card().into(), ..default() })
+            .set(frames::workers()),
+    );
     // From here on nothing long is done on this thread, the window's.
     set_window(Mark::Yes);
     let model = match first.wait(patience) {
@@ -433,6 +417,9 @@ fn main() -> AppExit {
         }
     };
     add_app(&mut app, model);
+    frames::go_first(&mut app);
+    space_mouse::listen();
+    app.add_plugins(RenderDiagnosticsPlugin).add_systems(Update, stage::warm.after(SceneSystems));
     if let Some(file) = settings_file {
         app.insert_resource(file);
     }
@@ -449,12 +436,14 @@ fn main() -> AppExit {
         text: stored.text_size.map(|size| size as f32),
         sound: stored.sound.unwrap_or(false),
         loud: stored.volume.map(|volume| volume as f32),
+        smooth_video: stored.smooth_video.unwrap_or(false),
         simple,
         look,
         ..default()
     };
     state.desk.set_folder(stored.folder);
     state.shooting.chosen = stored.ffmpeg;
+    state.views = stored.views.unwrap_or_default();
     if let Some(own) = own {
         let said = state.desk.start(&own);
         state.model.messages.extend(said);
@@ -535,6 +524,7 @@ fn shoot_as_told(
         let at = number("--at", 0.0)?;
         form.size = pair("--size", 'x', form.size.map(f64::from))?.map(|s| s as u32);
         (form.marks, form.clear) = (!given("--no-marks"), given("--transparent"));
+        form.lens = given("--depth-of-field");
         form.timing.start = at;
         form.timing.length = number("--seconds", model.performance_s().unwrap_or(form.timing.length))?;
         form.timing.speed = number("--speed", 1.0)?;
@@ -603,6 +593,33 @@ fn restore(stored: &Settings, lang: &'static str) -> Model {
     }
 }
 
+/// The views saved of the machine shown, oldest first: the keys 1 to 9 show them in this order.
+fn views_of<'a>(views: &'a [SavedView], machine: &str) -> impl Iterator<Item = &'a SavedView> {
+    views.iter().filter(move |v| v.machine == machine)
+}
+
+/// Keeps where the camera is to be, by this name or by the next free number; a view of that name is replaced.
+fn save_view(state: &mut State, name: String) {
+    let name = name.trim();
+    let taken = |name: &str| views_of(&state.views, state.model.entry.id).any(|v| v.name == name);
+    let numbered = |n: usize| state.model.tr.tr_arg("ui-view-saved-number", &n.to_string());
+    let name = if name.is_empty() { (1..).map(numbered).find(|n| !taken(n)).unwrap() } else { name.to_string() };
+    let Orbit { yaw, pitch, distance, target } = state.orbit;
+    let view = SavedView {
+        name,
+        machine: state.model.entry.id.to_string(),
+        yaw: yaw.into(),
+        pitch: pitch.into(),
+        distance: distance.into(),
+        target: target.to_array().map(f64::from),
+        parallel: state.overlays.ortho,
+    };
+    match state.views.iter_mut().find(|v| v.name == view.name && v.machine == view.machine) {
+        Some(old) => *old = view,
+        None => state.views.push(view),
+    }
+}
+
 /// What is saved of the window's state, when it changes (`save_settings`).
 fn settings_of(state: &State) -> Settings {
     // What a lesson shows is not the user's.
@@ -625,10 +642,12 @@ fn settings_of(state: &State) -> Settings {
         text_size: state.panels.text.map(|size| (size as f64 * 100.0).round() / 100.0),
         distinct: Some(state.panels.distinct),
         sound: Some(state.panels.sound),
+        smooth_video: Some(state.panels.smooth_video),
         volume: state.panels.loud.map(|volume| (volume as f64 * 100.0).round() / 100.0),
         folder: state.desk.folder.clone(),
         ffmpeg: state.shooting.chosen.clone(),
         formulas: Some(model.math.formulas.clone()).filter(|list| !list.is_empty()),
+        views: Some(state.views.clone()).filter(|list| !list.is_empty()),
         speed: Some(model.speed),
         // The file opened or saved to, not the field: a JSON machine file is reopened too, and a path typed but not
         // opened is none.
@@ -693,6 +712,7 @@ fn add_app(app: &mut App, model: Model) {
             outline: Vec::new(),
             stand: None,
             fit: false,
+            views: Vec::new(),
             moved: false,
             overlays: ui::Overlays::default(),
             can_trace: false,
@@ -710,6 +730,7 @@ fn add_app(app: &mut App, model: Model) {
             cad_folder: None,
             cad_files: Default::default(),
             part_ids: Vec::new(),
+            tints: Vec::new(),
             view_rect: [0.0; 4],
             frame: 0,
             scroll: None,
@@ -728,10 +749,10 @@ fn add_app(app: &mut App, model: Model) {
             cad_drawn: None,
             mode_sent: false,
             phase_sent: None,
-            compare_effect: String::new(),
+            compared: None,
             ghost: None,
             ghost_job: None,
-            ghost_parts: Vec::new(),
+            ghost_parts: Default::default(),
             recording: None,
             encodings: Vec::new(),
             shooting: Default::default(),
@@ -776,6 +797,7 @@ fn add_app(app: &mut App, model: Model) {
                 orbit_camera,
                 camera_projection,
                 (
+                    stage::focus,
                     stage::light_stage,
                     stage::light_rooms,
                     stage::fit_picture,
@@ -830,10 +852,7 @@ fn setup(
     gizmo_configs.config_mut::<PlanLine>().0.depth_bias = PLAN_BEHIND;
     gizmo_configs.config_mut::<TrailEdge>().0.depth_bias = PLAN_BEHIND * 0.5;
     gizmo_configs.config_mut::<measure::OnTop>().0.depth_bias = -1.0;
-    commands.insert_resource(Shapes {
-        cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
-        cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
-    });
+    commands.insert_resource(Shapes { cube: meshes.add(Cuboid::new(1.0, 1.0, 1.0)) });
     commands.insert_resource(Textures::new(&mut images, &mut materials));
     // The studio the machine stands in: a room with softboxes for the metal to mirror (a plain sky gives metal nothing
     // to mirror, so it reads as grey plastic), filtered on the graphics card since it is made here and not shipped so.
@@ -853,11 +872,14 @@ fn setup(
     commands.insert_resource(ToolView(id));
     commands.spawn((
         ToolCamera,
+        stage::aside(),
         Camera3d::default(),
         Camera { order: -3, is_active: false, ..default() },
         RenderTarget::Image(picture.into()),
         Transform::default(),
         Hdr,
+        // Off for the occlusion, as the main camera's.
+        Msaa::Off,
         Tonemapping::TonyMcMapface,
         Bloom::NATURAL,
     ));
@@ -962,20 +984,24 @@ fn picture(state: &State) -> Scene {
     between.unwrap_or_else(|| state.model.scene.clone())
 }
 
-/// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on.
-fn load_color(state: &State, scene: &Scene, index: usize) -> Option<Color> {
+/// How many parts of the same id come before each part of `scene`, by which the load view tells them apart; nothing where
+/// that view is off.
+fn load_order(state: &State, scene: &Scene) -> Vec<usize> {
+    let mut seen = std::collections::HashMap::new();
+    let parts = if state.overlays.load { &scene.parts[..] } else { &[] };
+    parts.iter().map(|p| occurrence(&mut seen, p.id).1).collect()
+}
+
+/// The colour of the `index`-th part of `scene` in the load view (`ui::load_color`), where that is switched on, with the
+/// scene's `load_order`.
+fn load_color(state: &State, scene: &Scene, order: &[usize], index: usize) -> Option<Color> {
     if state.model.views.machine_hidden() {
         return None;
     }
     if let Some(colour) = state.overlays.field.flat(&scene.parts[index], state.overlays.field_top) {
         return Some(colour);
     }
-    if !state.overlays.load {
-        return None;
-    }
-    let id = scene.parts[index].id;
-    let nth = scene.parts[..index].iter().filter(|p| p.id == id).count();
-    ui::load_color(&state.model, id, nth).map(palette)
+    ui::load_color(&state.model, scene.parts[index].id, *order.get(index)?).map(palette)
 }
 
 /// A CAD mesh's own material, kept while the part is painted in its scene colour.
@@ -992,13 +1018,14 @@ fn paint_cad_parts(
     mut meshes: Query<(AnyOf<(&mut MeshMaterial3d<StandardMaterial>, &mut section::Halved)>, Option<&VendorMaterial>)>,
 ) {
     let scene = &state.drawn;
+    let order = load_order(&state, scene);
     for (root, CadPart(index, _)) in &cad_parts {
         let (Some(part), Some((_, ours))) = (scene.parts.get(*index), state.parts.get(*index)) else { continue };
         let coloured = part.heat.is_some()
             || part.highlight != 0.0
             || state.overlays.xray
             || state.model.lit(part.id)
-            || load_color(&state, scene, *index).is_some();
+            || load_color(&state, scene, &order, *index).is_some();
         for entity in children.iter_descendants(root) {
             // Cut by the section, its own material is kept aside.
             let Ok((of, vendor)) = meshes.get_mut(entity) else { continue };
@@ -1243,56 +1270,6 @@ fn follow_tool(state: Res<State>, camera: Single<(&mut Transform, &mut Camera), 
     }
 }
 
-/// Starts the run compared beside the machine's: the config as it is with `effect` (a config path) switched the other
-/// way. One that cannot start is said in the messages.
-fn start_ghost(state: &mut State, effect: String) {
-    state.compare_effect = effect.clone();
-    let model = &mut state.model;
-    let (entry, version, mut config) = (model.entry, model.config.version(), model.config.clone());
-    let on = !config.bool(&effect).unwrap_or(false);
-    state.ghost_job = Some(Job::soon(move |_| {
-        let session = config.set(&effect, toml::Value::Boolean(on)).and_then(|()| Session::start(entry, &config));
-        Ok(Ghost {
-            session: session.map_err(|e| (e.key(), e.detail().to_string()))?,
-            effect,
-            on,
-            version,
-            config,
-            scene: Scene::default(),
-            sent: None,
-            history: History::new(sim_app::model::HISTORY),
-            recorded: Scenes::new(),
-            live: Scenes::new(),
-            ahead: None,
-        })
-    }));
-    take_ghost(state);
-}
-
-/// The compared run in place, once it has started.
-fn take_ghost(state: &mut State) {
-    let Some(found) = state.ghost_job.as_ref().and_then(answer) else { return };
-    state.ghost_job = None;
-    match found {
-        Ok(ghost) => state.ghost = Some(ghost),
-        Err(message) => state.model.messages.push(message),
-    }
-}
-
-/// No run is compared any more.
-fn end_ghost(state: &mut State) {
-    (state.ghost, state.ghost_job) = (None, None);
-}
-
-/// The ghost's scene the view draws: at the machine's moment (`picture`), from the ghost's scenes.
-fn shown_ghost(ghost: &Ghost, timeline: ui::Timeline, now: f64) -> Scene {
-    let between = match timeline.time {
-        Some(time) => replay::at(&ghost.recorded, time),
-        None => replay::at(&ghost.live, now),
-    };
-    between.unwrap_or_else(|| ghost.scene.clone())
-}
-
 /// Whether what `action` starts would go with the machine shown, another being opened in its place: it is said and not
 /// done, as an edit is, and not started on the next one either, which would move on its own some time after the click.
 /// What stops the machine shown always does.
@@ -1306,106 +1283,10 @@ fn left_behind(model: &mut Model, action: &Action) -> bool {
 
 /// A command for the machine, and the same for the run compared beside it, so that both do the same.
 fn command(state: &mut State, command: Command) {
-    if let Some(ghost) = &state.ghost {
-        ghost.session.send(Request::Command(command.clone()));
+    if let Some(ghost) = &mut state.ghost {
+        ghost.command(command.clone());
     }
     state.model.command(command);
-}
-
-/// The compared run: ended where the machine or its config changed, kept running, paused and drawn larger as the
-/// machine's is, and drawn as see-through boxes of its scene's parts, on entities of its own. Its scenes are recorded
-/// as the machine's are: scrubbed, the timeline shows both at the same time.
-fn sync_ghost(
-    mut state: ResMut<State>,
-    mut commands: Commands,
-    shapes: Res<Shapes>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut transforms: Query<&mut Transform, With<GhostPart>>,
-    mut material: Local<Option<Handle<StandardMaterial>>>,
-) {
-    let state = &mut *state;
-    take_ghost(state);
-    if state.ghost.as_ref().is_some_and(|g| g.version != state.model.config.version()) {
-        state.ghost = None;
-    }
-    let Some(ghost) = &mut state.ghost else {
-        state.ghost_parts.drain(..).for_each(|(entity, _)| commands.entity(entity).despawn());
-        return;
-    };
-    // Waits while the machine waits: paused, scrubbed back, or showing its mode.
-    let wanted = (state.model.paused || state.mode_sent, state.model.speed, state.model.exaggeration);
-    if ghost.sent != Some(wanted) {
-        [Request::Pause(wanted.0), Request::Speed(wanted.1), Request::Exaggeration(wanted.2)]
-            .into_iter()
-            .for_each(|r| ghost.session.send(r));
-        ghost.sent = Some(wanted);
-    }
-    let (now, window) = (state.model.scene.time, state.model.window_s);
-    for event in ghost.session.drain() {
-        match event {
-            Event::Sample(sample) => ghost.history.push(&sample),
-            Event::Scene(scene) => {
-                // Both clocks run at the same pace; one that fell behind is set anew.
-                let ahead = ghost.ahead.filter(|a| (scene.time + a - now).abs() < 0.1 * state.model.speed.max(1.0));
-                let ahead = ahead.unwrap_or(now - scene.time);
-                ghost.ahead = Some(ahead);
-                if !state.mode_sent {
-                    replay::record(&mut ghost.recorded, scene.time + ahead, &scene, window);
-                    replay::arrive(&mut ghost.live, scene.time + ahead, scene.clone());
-                }
-                ghost.scene = scene
-            }
-            // A command the compared run refuses leaves it standing: say so, or it looks like the effect did it.
-            Event::Refused(key, detail) => {
-                let why = format!("{} {}", state.model.tr.tr(key), detail);
-                state.model.messages.push(("ui-compare-refused", why.trim().to_string()));
-            }
-            _ => {}
-        }
-    }
-    let material = material
-        .get_or_insert_with(|| {
-            materials.add(StandardMaterial {
-                base_color: GHOST,
-                alpha_mode: AlphaMode::Blend,
-                depth_bias: GHOST_BEHIND,
-                ..default()
-            })
-        })
-        .clone();
-    let posed = state.posed.as_ref().and_then(|p| p.ghost.clone());
-    let parts = &posed.unwrap_or_else(|| shown_ghost(ghost, state.timeline, state.now)).parts;
-    for (entity, _) in state.ghost_parts.drain(parts.len().min(state.ghost_parts.len())..) {
-        commands.entity(entity).despawn();
-    }
-    for (index, part) in parts.iter().enumerate() {
-        let round = !matches!(part.shape, Shape::Box { .. })
-            && (part.is_round() || !matches!(part.shape, Shape::Segment { .. }));
-        let mesh = if round { shapes.cylinder.clone() } else { shapes.cube.clone() };
-        match state.ghost_parts.get_mut(index) {
-            Some((entity, was_round)) => {
-                if *was_round != round {
-                    commands.entity(*entity).insert(Mesh3d(mesh));
-                    *was_round = round;
-                }
-                if let Ok(mut transform) = transforms.get_mut(*entity) {
-                    *transform = part_transform(part);
-                }
-            }
-            None => {
-                let entity = commands
-                    .spawn((
-                        GhostPart,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material.clone()),
-                        part_transform(part),
-                        NotShadowCaster,
-                    ))
-                    .id();
-                state.ghost_parts.push((entity, round));
-            }
-        }
-    }
 }
 
 /// Another machine is there (`Model::opened`): the view follows.
@@ -1445,8 +1326,8 @@ fn sync_scene(
     if news.restarted {
         state.trail_points.clear();
         // The machine took a path (the model sends it by itself when its plan arrives): the compared run takes it too.
-        if let (Some(ghost), Some(run), false) = (&state.ghost, &state.model.path_run, news.trail.is_empty()) {
-            ghost.session.send(Request::Command(Command::Trajectory(run.points.clone())));
+        if let (Some(ghost), Some(run), false) = (&mut state.ghost, &state.model.path_run, news.trail.is_empty()) {
+            ghost.command(run.command.clone());
         }
     }
     state.trail_points.extend(news.trail);
@@ -1565,8 +1446,6 @@ fn sync_scene(
                 state.parts.push((entity, material));
                 continue;
             }
-            // The colour and finish are set by the move below, as the part is drawn.
-            let material = materials.add(StandardMaterial::default());
             // Its simple shape until the file is read, and where it cannot be.
             let count = counts[part.id];
             if let Some(mut found) = state.meshes.found(part.id, nth, count)
@@ -1579,12 +1458,16 @@ fn sync_scene(
                 found.place = lies;
                 let at = part_transform(part).with_scale(Vec3::ONE) * found.place;
                 let entity = commands.spawn((WorldAssetRoot(world), at, CadPart(index, found.place))).id();
-                state.parts.push((entity, material));
+                // The colour and finish are set by the move below, as the part is drawn.
+                state.parts.push((entity, materials.add(StandardMaterial::default())));
                 continue;
             }
             let made = look::size_of(part);
             let drawn = Drawn { design: look::design(part, &scene.parts), made };
             let mut entity = commands.spawn((look::place(part), Visibility::default()));
+            // A strip of a belt or a line has no solid of its own to paint (`belt`, `lines`).
+            let strip = matches!(drawn.design, Design::Belt | Design::Line);
+            let material = if strip { default() } else { materials.add(StandardMaterial::default()) };
             solids.dress(&mut entity, drawn, part, &material, &mut meshes, &textures);
             let entity = entity.id();
             state.parts.push((entity, material));
@@ -1605,6 +1488,8 @@ fn sync_scene(
             // What the machine could reach below its own floor is not framed.
             state.outline.iter_mut().for_each(|p| p.y = p.y.max(floor));
             let (near, far) = state.outline.iter().copied().fold((low, high), wider);
+            // A bare axis on its stand is higher over the floor than its lowest part.
+            let near = near.with_y(near.y.min(floor));
             state.bounds = Some((near, far));
             state.orbit.target = (near + far) / 2.0;
             if let Some(old) = state.stand.take() {
@@ -1695,7 +1580,11 @@ fn sync_scene(
         state.overlays.field_top = field.top(&scene.parts, high);
     }
     let eye = state.orbit.target + state.orbit.rotation() * Vec3::Z * state.orbit.distance;
+    let order = load_order(state, scene);
     let show_keys = (!state.shown.all()).then(|| shown::keys(&scene.parts));
+    let meshed = belt::meshed(&scene.parts);
+    let mut tints = state.tints.clone();
+    tints.resize(scene.parts.len(), (Color::WHITE, false));
     for (index, (part, (entity, material))) in scene.parts.iter().zip(&state.parts).enumerate() {
         // Visibility is synchronised separately. A restored part will take
         // its current pose and finish here on the same frame.
@@ -1736,7 +1625,10 @@ fn sync_scene(
                     Design::Field => look::design(part, &scene.parts),
                     design => motion::design(design, size, spin),
                 };
-                if matches!(design, Design::SpunPulley(_) | Design::SpunScrew(_)) {
+                if let (Design::Pulley(_) | Design::Pinion(_), Some(turn)) = (design, meshed.get(&index)) {
+                    stands.rotation *= *turn;
+                }
+                if matches!(design, Design::SpunPulley(_) | Design::SpunPinion(_) | Design::SpunScrew(_)) {
                     // Round, it need not turn: its motion vectors are those of its travel.
                     stands.rotation = look::place(&Part { angle: 0.0, ..part.clone() }).rotation;
                 }
@@ -1747,6 +1639,9 @@ fn sync_scene(
                 }
                 let (wider, seen) = seen_from.part(stands.translation, size);
                 (stands.scale, share) = (size / made * wider, seen);
+                if part.id == "belt-tooth" {
+                    stands.scale.y *= belt::mark(part);
+                }
             }
             // The scene has a cut belt's tooth marks where they were; its ends hang elsewhere (`belt::sync_belts`).
             let hidden = part.id == sim_app::cad::ROOM || (dressed.0 && !line && cad_view::STICKS.contains(&part.id));
@@ -1758,7 +1653,7 @@ fn sync_scene(
             (cad, design) = (file.is_some(), drawn.map(|d| d.design));
         }
         // The load view's colour in place of the part's own; x-ray: CAD parts see-through, to show the belt and pulleys they hide.
-        let load = load_color(state, scene, index);
+        let load = load_color(state, scene, &order, index);
         // Red: the part that touches an obstacle, and in part one a fault acts on.
         let bad = if touching == Some(index) {
             Some(palette(ui::over_limit()))
@@ -1775,6 +1670,10 @@ fn sync_scene(
             None => look::finish(part, design.unwrap_or_else(|| look::design(part, &[]))),
         };
         let own = meaning.unwrap_or_else(|| finish.tint(look::color(part)));
+        tints[index] = (own, meaning.is_some());
+        if !cad && matches!(design, Some(Design::Belt | Design::Line)) {
+            continue;
+        }
         // Sight glass. Keep a measurement or alarm opaque on it.
         let opacity = if meaning.is_none() && look::is(part, &["glass"]) { 0.52 } else { 1.0 };
         let fades = fades.remove(&index).unwrap_or(1.0) * share * opacity;
@@ -1796,6 +1695,7 @@ fn sync_scene(
             finish.apply(&mut material, &textures);
         }
     }
+    state.tints = tints;
 }
 
 /// The faces of an obstacle of the config, as `fill_obstacles` draws them.
@@ -1871,14 +1771,18 @@ const BY_THE_TOOL: f32 = 2.5;
 /// picked; a double click brings the camera to the part, or on empty space back to the whole machine. A resize frames the
 /// machine anew unless the user has moved the camera. The camera glides to where all this wants it (`Orbit::towards`).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn orbit_camera(
     mut state: ResMut<State>,
     camera: Single<(&mut Transform, &Camera, &GlobalTransform), With<WorldCamera>>,
     window: Single<&Window, With<PrimaryWindow>>,
-    (buttons, motion, scroll): (
+    (buttons, motion, scroll, touches, mut pinches, pads): (
         Res<ButtonInput<MouseButton>>,
         Res<AccumulatedMouseMotion>,
         Res<AccumulatedMouseScroll>,
+        Res<Touches>,
+        MessageReader<PinchGesture>,
+        Query<&Gamepad>,
     ),
     (clock, mut times): (Res<Time<Real>>, ResMut<frames::FrameTimes>),
     mut contexts: EguiContexts,
@@ -1889,8 +1793,10 @@ fn orbit_camera(
         (Has<ObstacleFace>, Has<marks::Annotation>),
         Or<(With<GhostPart>, With<ObstacleFace>, With<marks::Annotation>)>,
     >,
-    mut pressed_at: Local<Option<Vec2>>,
-    mut panning: Local<bool>,
+    // Where the left button went down over the view, and the point of the machine there, which a drag turns round.
+    (mut pressed_at, mut pivot): (Local<Option<Vec2>>, Local<Option<Vec3>>),
+    // The fingers that came down over the view, where each was last.
+    (mut panning, mut fingers): (Local<bool>, Local<Vec<(u64, Vec2)>>),
     // The target dragged and where the pointer last looked at it.
     mut grabbed: Local<Option<(usize, Option<Ray3d>)>>,
     mut last_view: Local<(Vec2, bool)>,
@@ -1903,17 +1809,35 @@ fn orbit_camera(
     // Over the view, but not over the controls that float on it, nor while a panel's control is being dragged.
     // The panels are drawn on egui's background layer; anything above it over the view (its controls, a menu, a
     // popup, a tooltip) takes the pointer, as does a control being dragged.
-    let over_egui = contexts.ctx_mut().is_ok_and(|ctx| {
-        let above = ctx
-            .input(|i| i.pointer.hover_pos())
-            .and_then(|p| ctx.layer_id_at(p))
-            .is_some_and(|layer| layer.order != egui::Order::Background);
-        above || ctx.egui_is_using_pointer()
-    });
-    let over_view =
-        !over_egui && window.cursor_position().is_some_and(|p| p.x > left && p.x < right && p.y > top && p.y < bottom);
+    let mut free = |at: Option<Vec2>| {
+        let covered = contexts.ctx_mut().is_ok_and(|ctx| {
+            let at = at.map(|p| egui::pos2(p.x, p.y)).or_else(|| ctx.input(|i| i.pointer.hover_pos()));
+            let above = at.and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
+            above || ctx.egui_is_using_pointer()
+        });
+        let at = at.or(window.cursor_position());
+        !covered && at.is_some_and(|p| p.x > left && p.x < right && p.y > top && p.y < bottom)
+    };
+    let over_view = free(None);
+    // The point of the machine seen at a place in the window: not the floor's, the room's or a mark's.
+    let on_machine = |ray_cast: &mut MeshRayCast, state: &State, at: Vec2| {
+        let body = |e: Entity| !ghosts.contains(e) && state.floor.is_none_or(|floor| floor.0 != e);
+        let ray = ray_at(lens, seen_from, state, at)?;
+        let ray = state.overlays.section.map_or(Some(ray), |s| s.ray(ray))?;
+        let settings = MeshRayCastSettings::default().with_filter(&body);
+        ray_cast.cast_ray(ray, &settings).first().map(|(_, met)| met.point)
+    };
+    // The same for a zoom, and where nothing of the machine is, what is as deep in the view as the camera's target.
+    let under = |ray_cast: &mut MeshRayCast, state: &State, at: Vec2| {
+        on_machine(ray_cast, state, at).or_else(|| {
+            let ray = ray_at(lens, seen_from, state, at)?;
+            let deep = InfinitePlane3d::new(seen_from.back());
+            Some(ray.get_point(ray.intersect_plane(state.orbit.target, deep)?))
+        })
+    };
     if buttons.just_pressed(MouseButton::Left) {
         *pressed_at = window.cursor_position().filter(|_| over_view);
+        *pivot = pressed_at.and_then(|at| on_machine(&mut ray_cast, &state, at));
     }
     // While the machine is built on, the end of an axis's travel can be taken (within 14 pixels) and pulled along it; let
     // go, the machine has the stroke.
@@ -2092,6 +2016,34 @@ fn orbit_camera(
             None => {}
         }
     }
+    for touch in touches.iter_just_pressed().filter(|t| free(Some(t.position()))) {
+        if fingers.is_empty() {
+            *pivot = on_machine(&mut ray_cast, &state, touch.position());
+        }
+        fingers.push((touch.id(), touch.position()));
+    }
+    fingers.retain(|(id, _)| touches.get_pressed(*id).is_some());
+    let went: Vec<(Vec2, Vec2)> = fingers
+        .iter_mut()
+        .filter_map(|(id, last)| {
+            touches.get_pressed(*id).map(|t| (std::mem::replace(last, t.position()), t.position()))
+        })
+        .collect();
+    // A notch of the wheel a tenth nearer; a touchpad's pixels (which come by the hundred) 50 to a notch.
+    let notches = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y / 50.0,
+    };
+    let pinch: f32 = pinches.read().map(|p| p.0).sum();
+    // How many times as far, and over which place in the window.
+    let mut zoom = (0.9f32.powf(notches) * (1.0 - pinch).max(0.1), window.cursor_position().filter(|_| over_view));
+    let mut slide = Vec2::ZERO;
+    if let [(a, a_now), (b, b_now), ..] = went[..] {
+        let (middle, factor) = orbit::pinched([a, b], [a_now, b_now]);
+        (slide, zoom) = (middle, (factor, Some((a + b) / 2.0)));
+    }
+    let zoom = zoom.1.filter(|_| zoom.0 != 1.0).and_then(|at| Some((zoom.0, under(&mut ray_cast, &state, at)?)));
+    let finger = if let [(from, to)] = went[..] { to - from } else { Vec2::ZERO };
     let state = &mut *state;
     // The camera goes with the tool: the first time to it, then every way it goes, at once.
     let tool = state.drawn.tool.filter(|_| state.overlays.follow).map(to_bevy);
@@ -2131,28 +2083,32 @@ fn orbit_camera(
     if state.overlays.turntable && !turning {
         orbit.yaw = (orbit.yaw + orbit::TURNTABLE * clock.delta_secs()) % std::f32::consts::TAU;
     }
-    if turning {
-        orbit.yaw -= motion.delta.x * 0.005;
-        orbit.pitch = (orbit.pitch + motion.delta.y * 0.005).clamp(-1.55, 1.55);
+    let turn = if turning { motion.delta } else { Vec2::ZERO } + finger;
+    if turn != Vec2::ZERO {
+        // Going with the tool, it stays in the middle.
+        let round = pivot.filter(|_| tool.is_none()).unwrap_or(orbit.target);
+        *orbit = orbit.turned(-turn.x * 0.005, turn.y * 0.005, round);
     }
-    let rotation = orbit.rotation();
     // Panned so that the point under the pointer at the target's depth stays under it: the 45 degree field of view
     // spans the view's height.
-    if *panning && bottom > top {
-        let per_pixel = 2.0 * orbit.distance * std::f32::consts::FRAC_PI_8.tan() / (bottom - top);
-        orbit.target += rotation * Vec3::new(-motion.delta.x, motion.delta.y, 0.0) * per_pixel;
+    if *panning {
+        slide += motion.delta;
     }
-    if over_view {
-        // A notch of the wheel a tenth nearer; a touchpad's pixels (which come by the hundred) 50 to a notch.
-        let notches = match scroll.unit {
-            MouseScrollUnit::Line => scroll.delta.y,
-            MouseScrollUnit::Pixel => scroll.delta.y / 50.0,
-        };
-        orbit.distance = (orbit.distance * 0.9f32.powf(notches)).clamp(0.2, farthest);
+    if slide != Vec2::ZERO && bottom > top {
+        *orbit = orbit.panned(slide / (bottom - top));
     }
+    if let Some((factor, at)) = zoom {
+        *orbit = orbit.zoomed(factor, if tool.is_some() { orbit.target } else { at }, farthest);
+    }
+    let mut pushes: Vec<orbit::Push> = pads.iter().map(held).collect();
+    pushes.push(space_mouse::push());
+    let pushed = pushes.iter().any(|push| *push != default()) && window.focused;
+    if pushed {
+        *orbit = pushes.into_iter().fold(*orbit, |orbit, push| orbit.pushed(push, clock.delta_secs(), farthest));
+    }
+    let rotation = orbit.rotation();
     // The presentation turns the camera, but does not take it away from the machine.
-    state.moved |=
-        turning && motion.delta != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
+    state.moved |= pushed || turn != Vec2::ZERO || orbit.target != before.target || orbit.distance != before.distance;
     if right > left && bottom > top {
         let (size, ortho) = (Vec2::new(right - left, bottom - top), state.overlays.ortho);
         if state.fit || (auto_turn && !state.moved) || (!state.moved && *last_view != (size, ortho)) {
@@ -2178,6 +2134,18 @@ fn orbit_camera(
     state.seen = state.bounds.map(|_| seen);
     camera.rotation = seen.rotation();
     camera.translation = seen.target + camera.rotation * Vec3::new(0.0, 0.0, seen.distance + back);
+}
+
+/// What a gamepad's sticks and triggers ask of the camera: the right stick turns, the left one moves, the triggers zoom.
+fn held(pad: &Gamepad) -> orbit::Push {
+    let (turn, pan) = (pad.right_stick(), pad.left_stick());
+    let trigger = |button| pad.get(button).unwrap_or(0.0);
+    // The machine follows a stick as it follows a drag: right is right, and a stick's up is the view's up.
+    orbit::Push {
+        turn: -turn,
+        pan: Vec2::new(pan.x, -pan.y),
+        near: trigger(GamepadButton::RightTrigger2) - trigger(GamepadButton::LeftTrigger2),
+    }
 }
 
 /// Where a point of the scene is seen in the window, in logical pixels.
@@ -2242,6 +2210,7 @@ fn update_mode(
     keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    (touches, pads): (Res<Touches>, Query<&Gamepad>),
     mut seen: Local<(u32, Option<Vec2>, UVec2)>,
     mut hooks: Local<Option<bool>>,
 ) {
@@ -2251,6 +2220,9 @@ fn update_mode(
         || window.physical_size() != *size
         || motion.delta != Vec2::ZERO
         || scroll.delta != Vec2::ZERO
+        || touches.iter().next().is_some()
+        || space_mouse::push() != default()
+        || pads.iter().any(|pad| held(pad) != default())
         || buttons.get_just_pressed().next().is_some()
         || buttons.get_just_released().next().is_some()
         || keys.get_just_pressed().next().is_some()
@@ -2442,9 +2414,9 @@ fn panels(
         egui::Area::new("view-controls".into())
             .fixed_pos(egui::pos2(left.right() + 10.0, view_top + 10.0))
             .show(ctx, |ui| {
-                if state.compare_effect.is_empty() {
-                    state.compare_effect = format!("effects.{}", state.model.inputs.compare_effect);
-                }
+                let compared = state
+                    .compared
+                    .get_or_insert_with(|| Other::Effect(format!("effects.{}", state.model.inputs.compare_effect)));
                 let view = ui::ViewInfo {
                     has_mode: state.has_mode,
                     can_trace: state.can_trace,
@@ -2455,9 +2427,10 @@ fn panels(
                             .flatten(),
                         _ => state.trail.range(),
                     },
-                    compare: (state.ghost.is_some() || state.ghost_job.is_some(), &state.compare_effect),
+                    compare: (state.ghost.is_some() || state.ghost_job.is_some(), compared),
                     starting: state.ghost_job.is_some(),
                     recording: state.recording.is_some(),
+                    saved: views_of(&state.views, state.model.entry.id).map(|v| v.name.as_str()).collect(),
                     shooting: &state.shooting,
                     panels: state.panels,
                     time: state.timeline.time,
@@ -2578,7 +2551,7 @@ fn panels(
             Action::Draw(what) => draw(state, what),
             Action::OpenAssembly(carrier, upright) => {
                 let picked = desk::dialog().add_filter("toml", &["toml"]).pick_file();
-                match picked.map(std::fs::read_to_string) {
+                match picked.map(sim_core::files::read_to_string) {
                     Some(Ok(part)) => draw(state, Draw::Insert(part, carrier, upright)),
                     Some(Err(e)) => model.messages.push(("ui-file-unreadable", e.to_string())),
                     None => {}
@@ -2733,11 +2706,37 @@ fn panels(
                 state.panels = panels;
             }
             Action::Exaggeration(factor) => model.set_exaggeration(factor),
-            Action::Compare(on, effect) => {
+            Action::SaveView(name) => save_view(state, name),
+            Action::ShowView(i) => {
+                let view = views_of(&state.views, state.model.entry.id).nth(i).cloned();
+                if let Some(view) = view {
+                    state.orbit = Orbit {
+                        yaw: view.yaw as f32,
+                        pitch: view.pitch as f32,
+                        distance: view.distance as f32,
+                        target: Vec3::from_array(view.target.map(|v| v as f32)),
+                    };
+                    (state.overlays.ortho, state.overlays.follow, state.overlays.turntable) =
+                        (view.parallel, false, false);
+                    (state.moved, state.fit) = (true, false);
+                }
+            }
+            Action::ForgetView(i) => {
+                let gone = views_of(&state.views, state.model.entry.id).nth(i).map(|v| v.name.clone());
+                let machine = state.model.entry.id;
+                state.views.retain(|v| v.machine != machine || Some(&v.name) != gone.as_ref());
+            }
+            Action::Compare(on, other) => {
                 end_ghost(state);
-                state.compare_effect = effect.clone();
+                state.compared = Some(other.clone());
                 if on {
-                    start_ghost(state, effect);
+                    start_ghost(state, other);
+                }
+            }
+            Action::CompareFile => {
+                if let Some(path) = desk::dialog().add_filter("toml", &["toml"]).pick_file() {
+                    end_ghost(state);
+                    start_ghost(state, Other::File(path));
                 }
             }
             Action::Target(axis, value) => model.target[axis] = value,
@@ -2816,10 +2815,26 @@ fn panels(
                 let picked = desk::dialog()
                     .add_filter("STEP", &["step", "stp"])
                     .add_filter("GLB", &["glb"])
+                    .add_filter("3MF", &["3mf"])
                     .set_file_name(format!("{}.step", model.entry.id))
                     .save_file();
                 if let Some(path) = picked {
                     model.export_cad(&path.display().to_string());
+                }
+            }
+            Action::ExportFor => {
+                let picked = desk::dialog()
+                    .add_filter("MuJoCo", &["xml"])
+                    .add_filter("URDF", &["urdf"])
+                    .add_filter("ROS 2", &["zip"])
+                    .add_filter("JointTrajectory", &["yaml", "yml"])
+                    .add_filter("KUKA KRL", &["src"])
+                    .add_filter("ABB RAPID", &["mod"])
+                    .add_filter("G-code", &["nc", "ngc", "gcode"])
+                    .set_file_name(format!("{}.xml", model.entry.id))
+                    .save_file();
+                if let Some(path) = picked {
+                    model.export_for(&path.display().to_string());
                 }
             }
             Action::OpenFmu => model.open_fmu(),
@@ -2960,14 +2975,13 @@ fn annotate(
         .map(|label| (u8::from(!motor(label.owner_key)), to_bevy(label.pos), ui::label_text(&state.model, label)))
         // What the section has taken away says nothing.
         .filter(|(_, at, _)| state.overlays.section.is_none_or(|section| !section.takes(*at)));
-    // What the compared run has switched, under its tool.
+    // What the compared run has otherwise, and how far its tool is away, under that.
     let ghost = state.ghost.as_ref().and_then(|g| {
-        let effect = state
-            .model
-            .tr
-            .tr(&format!("effect-{}", g.effect.strip_prefix("effects.").unwrap_or(&g.effect)))
-            .to_string();
-        let text = state.model.tr.tr_arg(if g.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
+        let apart = match &state.posed {
+            Some(posed) => posed.apart,
+            None => g.apart(&state.model.track, state.timeline, state.now),
+        };
+        let text = ghost::legend(&state.model, &g.label, apart);
         Some((0, to_bevy(g.scene.tool?) - Vec3::Y * 0.12, text))
     });
     let aid = marks::scale(state.bounds);
@@ -3374,12 +3388,15 @@ fn shoot_to(state: &mut State, path: std::path::PathBuf) {
 /// Starts recording the view, or stops and has the video made.
 fn set_recording(state: &mut State, on: bool) {
     match (on, state.recording.take()) {
-        (true, None) => match places::ready(state.desk.folder.as_deref(), places::Kind::Videos)
-            .and_then(|folder| video::Recording::start(&folder))
-        {
-            Ok(recording) => state.recording = Some(recording),
-            Err(message) => state.model.messages.push(message),
-        },
+        (true, None) => {
+            let fps = video::RATES[usize::from(state.panels.smooth_video)];
+            let ffmpeg = sim_app::film::find_ffmpeg(state.shooting.chosen.as_deref());
+            let folder = places::ready(state.desk.folder.as_deref(), places::Kind::Videos);
+            match folder.and_then(|folder| video::Recording::start(&folder, fps, ffmpeg)) {
+                Ok(recording) => state.recording = Some(recording),
+                Err(message) => state.model.messages.push(message),
+            }
+        }
         (false, Some(recording)) => state.encodings.push(recording.stop()),
         (_, kept) => state.recording = kept,
     }
@@ -3442,18 +3459,6 @@ fn go_live(state: &mut State) {
     set_timeline(state, live);
 }
 
-/// Keeps the ghost run's window (as long as the scopes') as a run.
-fn keep_ghost(state: &mut State) {
-    let (Some(ghost), model) = (&state.ghost, &mut state.model) else { return };
-    let effect = ghost.effect.strip_prefix("effects.").unwrap_or(&ghost.effect);
-    let effect = model.tr.tr(&format!("effect-{effect}")).to_string();
-    let switched = model.tr.tr_arg(if ghost.on { "ui-compare-ghost-on" } else { "ui-compare-ghost-off" }, &effect);
-    let label = format!("{} · {switched}", model.tr.tr(RunKind::Ghost.key()));
-    let of = (ghost.session.signals.clone(), ghost.session.motors.clone());
-    let rows = ghost.history.last_seconds(model.window_s);
-    model.keep_run(label, RunKind::Ghost, rows, of, ghost.config.clone());
-}
-
 /// A file to save to, from the system's dialog, starting with `name`; `None` where it is cancelled. The dialog holds
 /// up the window until it is closed, as the config's does.
 fn save_path(kind: &str, extension: &str, name: &str) -> Option<std::path::PathBuf> {
@@ -3491,20 +3496,28 @@ const LABEL: egui::Color32 = egui::Color32::from_rgb(36, 40, 45);
 struct Covered {
     places: Vec<Transform>,
     seen: Mat4,
+    eye: Vec3,
     away: Option<f32>,
     view: egui::Rect,
     cover: labels::Cover,
+    /// How many of the places are in the cover, and the next one on its way, a few places a frame.
+    done: usize,
+    next: Option<Box<Covered>>,
 }
 
 impl Covered {
     fn nothing(view: egui::Rect) -> Self {
         let cover = labels::Cover::new(view);
-        Self { places: Vec::new(), seen: Mat4::IDENTITY, away: None, view, cover }
+        Self { places: Vec::new(), seen: Mat4::IDENTITY, eye: Vec3::ZERO, away: None, view, cover, done: 0, next: None }
     }
 }
 
+/// How many points of the parts are looked at in a frame, a part's own aside: labels wait a few frames for what moved.
+const COVERED: usize = 6000;
+
 /// What the parts of `scene` cover of the view (`labels::Cover`): points spread over each part's box, a cell apart. The
-/// `last` stays where nothing has moved.
+/// `last` stays where nothing has moved, and while the next is being made, `COVERED` points a frame; a view or a machine that
+/// has none is looked at whole.
 fn covered(
     scene: &Scene,
     view: egui::Rect,
@@ -3516,17 +3529,36 @@ fn covered(
     // The parallel camera sees everything as from the orbit's distance.
     let away = state.overlays.ortho.then_some(state.orbit.distance);
     let seen = lens.clip_from_view() * seen_from.to_matrix().inverse();
-    let places: Vec<Transform> = scene.parts.iter().map(part_transform).collect();
-    if last.as_ref().is_some_and(|l| l.seen == seen && l.view == view && l.away == away && l.places == places) {
-        return;
+    let mut next = last.as_mut().and_then(|l| l.next.take()).filter(|n| n.view == view);
+    if next.is_none() {
+        let places: Vec<Transform> = scene.parts.iter().map(part_transform).collect();
+        if last.as_ref().is_some_and(|l| l.seen == seen && l.view == view && l.away == away && l.places == places) {
+            return;
+        }
+        next = Some(Box::new(Covered { places, seen, away, eye: seen_from.translation(), ..Covered::nothing(view) }));
     }
-    let mut cover = labels::Cover::new(view);
-    let tan = std::f32::consts::FRAC_PI_8.tan();
+    let Some(mut job) = next else { return };
+    let whole = last.as_ref().is_none_or(|l| l.view != view || l.places.len() != job.places.len());
     let [left, top, ..] = state.view_rect;
     let size = lens.logical_viewport_size().unwrap_or_default();
-    for place in &places {
-        let away = away.unwrap_or_else(|| place.translation.distance(seen_from.translation()));
-        let cells = view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
+    cover_more(&mut job, Vec2::new(left, top), size, if whole { usize::MAX } else { COVERED });
+    match last {
+        Some(last) if job.done < job.places.len() => last.next = Some(job),
+        _ => *last = Some(*job),
+    }
+}
+
+/// Goes on with a cover part by part, until `most` points are looked at, in a view of `size` whose corner is at `corner`.
+fn cover_more(job: &mut Covered, corner: Vec2, size: Vec2, most: usize) {
+    let (seen, away, mut points) = (job.seen, job.away, 0);
+    let tan = std::f32::consts::FRAC_PI_8.tan();
+    for place in &job.places[job.done..] {
+        if points >= most {
+            break;
+        }
+        job.done += 1;
+        let away = away.unwrap_or_else(|| place.translation.distance(job.eye));
+        let cells = job.view.height() / (2.0 * tan * away.max(0.1)) / labels::CELL;
         // Along the part's shortest edge three points will do.
         let short = (0..3).fold(0, |s, i| if place.scale[i] < place.scale[s] { i } else { s });
         let counts: [usize; 3] = std::array::from_fn(|i| {
@@ -3534,6 +3566,7 @@ fn covered(
         });
         // As `on_screen`, with the camera's matrix taken once for all of the part's points.
         let to_clip = seen * place.to_matrix();
+        points += counts.iter().product::<usize>();
         for i in 0..counts.iter().product() {
             let at = [i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]];
             let share = Vec3::from_array(std::array::from_fn(|k| (at[k] as f32 + 0.5) / counts[k] as f32 - 0.5));
@@ -3542,11 +3575,10 @@ fn covered(
             // Behind the camera, or nearer or farther than it sees.
             if clip.w > 0.0 && (0.0..=1.0).contains(&ndc.z) {
                 let at = (Vec2::new(ndc.x, -ndc.y) + 1.0) / 2.0 * size;
-                cover.mark(egui::pos2(left + at.x, top + at.y));
+                job.cover.mark(egui::pos2(corner.x + at.x, corner.y + at.y));
             }
         }
     }
-    *last = Some(Covered { places, seen, away, view, cover });
 }
 
 /// How near the pointer has to come to the dot of a label the 3D view had no room for to show it, pixels.
@@ -3596,6 +3628,7 @@ fn developer_hooks(
     mut measured: Local<usize>,
     mut told: Local<Option<f64>>,
     pictures: Query<(), With<Screenshot>>,
+    programs: Res<stage::Programs>,
 ) {
     let Ok(path) = std::env::var("SIM_APP_SCREENSHOT") else { return };
     state.frame += 1;
@@ -3658,7 +3691,7 @@ fn developer_hooks(
                 ..Default::default()
             };
             if let Some(effect) = words.iter().find_map(|w| w.strip_prefix("compare-")) {
-                start_ghost(&mut state, format!("effects.{effect}"));
+                start_ghost(&mut state, Other::Effect(format!("effects.{effect}")));
             }
             if let Some(factor) = asked("SIM_APP_EXAGGERATION").and_then(|f| f.parse().ok()) {
                 state.model.set_exaggeration(factor);
@@ -3845,10 +3878,12 @@ fn developer_hooks(
             }
             kinds.into_iter().for_each(|kind| model.run_analysis(kind));
             // The compared run starts the cycle with the machine.
-            if let (Some(ghost), true) = (&state.ghost, cycle) {
-                ghost.session.send(Request::Command(Command::StartCycle));
+            if let (Some(ghost), true) = (&mut state.ghost, cycle) {
+                ghost.command(Command::StartCycle);
             }
         }
+        // Its first pictures are empty until the card's programs are made.
+        60 if std::env::var_os("SIM_APP_SOON").is_some() && !programs.ready() => state.frame -= 1,
         // Soon, where a frame takes a second and nothing is being worked out.
         60 if std::env::var_os("SIM_APP_SOON").is_some() => state.frame = 539,
         // Nearer, to the picked part where there is one, in time for the camera to have come to rest.

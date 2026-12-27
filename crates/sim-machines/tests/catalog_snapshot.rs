@@ -29,8 +29,12 @@ fn snapshot() -> String {
     let mut out = String::new();
     let single = &machine_single_axis::ENTRY;
     let gantry = &machine_t_gantry::ENTRY;
-    let base = single.config();
-    let exct = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    let mut base = single.config();
+    base.set_text("parts.motor_brake = false").unwrap();
+    // The catalogue's bare motors, as they were recorded: without their holding brakes.
+    let mut exct = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    exct.set_text("parts.motor_brake = false").unwrap();
+    exct.set_text("motor.rotor_inertia_kgm2 = 5.1e-4").unwrap();
     let applied = |f: &dyn Fn(&mut Config) -> Result<(), sim_core::ConfigError>| {
         let mut cfg = base.clone();
         f(&mut cfg).map(|()| cfg)

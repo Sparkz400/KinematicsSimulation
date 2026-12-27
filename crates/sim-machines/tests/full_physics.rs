@@ -1,6 +1,8 @@
 //! The cycle with every physical effect on (`sim_components::full_physics`), and the stability of all loops together
 //! (`sim_components::mimo`) on whole machines.
 
+mod hand;
+
 use sim_components::analysis::{Progress, analyse_cycle, velocity_loop_margins, velocity_loop_responses, verdicts};
 use sim_components::full_physics::{Kind, Off, Size, full, kind, left_out, left_out_lines, study};
 use sim_components::{Sim, mimo};
@@ -44,7 +46,7 @@ fn every_switch_of_every_config_is_physics_or_a_choice() {
 /// What the T-gantry's results leave out, by hand, with its carriage in the middle of the beam: the sag 110.148 N * (1.3 m)^3 /
 /// (48 * 93842 N m2) = 53.72 um (`the_beam_sags_under_a_central_carriage_by_f_l3_over_48_ei` with the shipped belt of 0.08 kg/m, 0.232
 /// kg of it hanging on the carriage, and the shipped profile), 54 % of the settling tolerance
-/// of 100 um; the drag 0.125 N m of 1.27 N m; the stiction 0.03 - 0.02 N m; the lost motion (1.454e-4 + 1.454e-4) / 2 rad at
+/// of 100 um; the drag 0.275 N m of 1.27 N m; the stiction 0.045 - 0.03 N m; the lost motion (1.454e-4 + 1.454e-4) / 2 rad at
 /// each of the two pulleys of 19.8944 mm, which move the tool by r / sqrt(2) a rad each: 4.09 um. Switched on, an effect is no
 /// longer named; one that is a choice never is.
 #[test]
@@ -64,7 +66,7 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
     near(share, 0.53724);
     let Some(Size::Tool(lost, _)) = size("gearbox_lost_motion") else { panic!("{found:?}") };
     near(lost, 2.0 * 1.454e-4 * 0.0198944 / 2f64.sqrt());
-    for (name, torque) in [("gearbox_drag", 0.125), ("motor_stiction", 0.01)] {
+    for (name, torque) in [("gearbox_drag", 0.275), ("motor_stiction", 0.015)] {
         let Some(Size::Torque(t, false, share)) = size(name) else { panic!("{found:?}") };
         near(t, torque);
         near(share, torque / 1.27);
@@ -77,8 +79,8 @@ fn what_a_result_leaves_out_is_named_with_its_size() {
 }
 
 /// A cylinder's axis stands where its valve holds it, not where the motors put the tool: the lost motion of the hydraulic axis's
-/// one gearbox, (1.454e-4 + 1.454e-4) / 2 rad on the pinion of 0.002 * 30 / (2 cos 19.5283 deg) = 31.8310 mm, moves the tool
-/// by 4.62823 um. (With the cylinder's 0.14 m of stroke counted as play it said 140000 um.)
+/// one gearbox, (1.454e-4 + 1.454e-4) / 2 rad on the pinion of 0.002 * 27 / (2 cos 19.5283 deg) = 28.6479 mm, moves the tool
+/// by 4.16541 um. (With the cylinder's 0.14 m of stroke counted as play it said 140000 um.)
 #[test]
 fn a_cylinders_stroke_is_no_lost_motion() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines/hydraulic-axis.toml");
@@ -88,7 +90,7 @@ fn a_cylinders_stroke_is_no_lost_motion() {
     let found = left_out(entry, &cfg).unwrap();
     let size = found.iter().find(|l| l.effect == "gearbox_lost_motion").and_then(|l| l.size);
     let Some(Size::Tool(lost, _)) = size else { panic!("{found:?}") };
-    assert!((lost / 4.62823e-6 - 1.0).abs() < 1e-3, "{lost} m");
+    assert!((lost / 4.16541e-6 - 1.0).abs() < 1e-3, "{lost} m");
 }
 
 /// One motor on one belt: S is one number, so its peak and the margins of its one eigenvalue are the single loop's own,
@@ -96,7 +98,7 @@ fn a_cylinders_stroke_is_no_lost_motion() {
 #[test]
 fn one_loop_together_is_the_loop_alone() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = sim_core::testkit::by_hand(entry.config());
+    let mut cfg = sim_core::testkit::by_hand(hand::config(entry));
     cfg.set_text("effects.gearbox_backlash = false").unwrap();
     let together = mimo::margins(entry, &cfg).unwrap();
     let alone = velocity_loop_margins(entry, &cfg, &[]).unwrap();
@@ -202,4 +204,20 @@ fn coupled_loops_have_no_more_margin_than_each_alone() {
     assert!(together.iter().all(|(_, _, t)| t.stable() && t.loci.len() == 2));
     let disk = together.iter().map(|(_, _, t)| t.disk.0).fold(f64::INFINITY, f64::min);
     assert!(disk > 0.0 && disk <= least * 1.02, "{disk} {least}");
+}
+
+/// A cutting force set while its switch is off does nothing to the cycle: said first, and gone once the switch is on.
+#[test]
+fn a_cutting_force_without_its_switch_is_named() {
+    let entry = sim_machines::find("t-gantry").unwrap();
+    let named = |edits: &[&str]| {
+        let mut cfg = entry.config();
+        edits.iter().for_each(|e| sim_components::set_config_text(entry, &mut cfg, e).unwrap());
+        let all = left_out(entry, &cfg).unwrap();
+        all.iter().position(|l| l.effect == "process_force")
+    };
+    let force = "process.force_tangential_n = 100.0";
+    assert_eq!(named(&[]), None);
+    assert_eq!(named(&[force]), Some(0));
+    assert_eq!(named(&[force, "effects.process_force = true"]), None);
 }

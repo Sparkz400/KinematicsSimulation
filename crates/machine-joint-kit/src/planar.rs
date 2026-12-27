@@ -307,6 +307,10 @@ impl Mechanism for Planar {
         let (pos, force) = ([q[0], q[1], q[2]], [push[0], push[1], push[2]]);
         out.push(sim_core::Arrow { pos, force, owner_key: "force-drive" });
     }
+    /// One mover over a flat floor.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-mover")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["mover", "payload"]
     }

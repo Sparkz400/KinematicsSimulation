@@ -1,0 +1,54 @@
+# Two tools on a changer: append this to a copy of the single axis' config, then sim-cli verdicts <machine> --config <copy>
+# (docs/user-guide.md, "A tool changer"). Values are ours, to be replaced by yours.
+[tool_changer]
+couple_s = 0.4            # [estimate] how long it takes to couple, and to let go
+max_force_n = 500.0       # [placeholder] the maker's rated force and moment at the coupling; without them not judged
+max_moment_nm = 40.0      # [placeholder]
+
+[[tool_changer.tool]]
+name = "wide"
+mass_kg = 1.2                         # [estimate]
+centre_m = [0.0, 0.0, -0.06]          # [estimate] its centre of mass from the coupling's middle, at the tool point's axes
+inertia_kgm2 = [0.004, 0.004, 0.003]  # [estimate] about that centre
+part_centre_m = [0.0, 0.0, -0.15]     # [chosen] where it holds the part
+
+[[tool_changer.tool]]
+name = "narrow"
+mass_kg = 0.5                         # [estimate]
+centre_m = [0.0, 0.0, -0.04]          # [estimate]
+inertia_kgm2 = [0.001, 0.001, 0.001]  # [estimate]
+
+# The config's own two segments pick at 0.1 m and place at 0.9 m with the tool of the last segment, "wide". These go on:
+# the wide tool goes into its rack at 0.4 m, the narrow one comes out of its own at 0.6 m, moves a part, and back.
+[[cycle.segment]] # [chosen]
+target = [0.9]
+dwell_s = 0.1
+payload = false
+[[cycle.segment]]
+target = [0.4]
+dwell_s = 0.0
+payload = false
+tool = ""
+[[cycle.segment]]
+target = [0.6]
+dwell_s = 0.0
+payload = false
+tool = "narrow"
+[[cycle.segment]]
+target = [0.1]
+dwell_s = 0.1
+payload = true
+[[cycle.segment]]
+target = [0.9]
+dwell_s = 0.1
+payload = false
+[[cycle.segment]]
+target = [0.6]
+dwell_s = 0.0
+payload = false
+tool = ""
+[[cycle.segment]]
+target = [0.4]
+dwell_s = 0.0
+payload = false
+tool = "wide"

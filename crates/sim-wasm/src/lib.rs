@@ -9,7 +9,7 @@
 //! | 0    | language                                             | `[{"id", "name", "file"}]`, every machine         |
 //! | 1    | machine id                                           | `{"config"}`, the machine's default config (TOML) |
 //! | 2    | machine id, language and options, a config (TOML)    | the run's load per motor and its verdicts         |
-//! | 3    | machine id, language and options, a config (TOML)    | `{"dt_s", "centre", "radius", "motors", "sample"}`: the 3D view starts |
+//! | 3    | machine id, language and options, a config (TOML)    | `{"dt_s", "low", "high", "motors", "sample"}`: the 3D view starts |
 //! | 4    | file name, language, then a machine file (TOML)      | `{"id", "name", "config"}`: the machine to use as an id |
 //! | 5    | machine id, language and options, a config (TOML)    | `{"motor", "points"}`: frequency response of one motor |
 //! | 6    | machine id, language, a config, `---`, a trace (CSV) | `{"rows", "advice"}`: masses and friction fitted to the trace |
@@ -23,6 +23,7 @@
 //! | 14   | machine id, language and options, a config (TOML)    | `{"pdf"}`: the sizing report, in base64           |
 //! | 15   | machine id, language, a config, `---`, a change      | `{"config", "dials", "faults", "hidden"}`: the simple mode's sliders and faults |
 //! | 16   | machine id, language, a config (TOML)                | `{"config", "lines"}`: a setting that passes every check |
+//! | 17   | machine id, language                                 | `[name]`: what the 3D view's forces act on, by the number in their records |
 //!
 //! An empty config is the machine's default one. Parts the config names (`[parts]`) come from the built-in catalogue,
 //! as in every front end. WebAssembly starts no threads, so analyses that share the processors natively run one after
@@ -43,11 +44,12 @@
 //! Machines: the registered ones by their id, the machine files of `machines/` built into the module as
 //! `file:<name>.toml`, and a file the page hands in (kind 4) as `upload:<name>`.
 //!
-//! The 3D view: kind 3 sets the machine at its start pose and starts its cycle or path; `centre` and `radius` are the
-//! sphere round its scene there, to fit the camera to. Then the page calls `frame(seconds)`, which runs the simulation
+//! The 3D view: kind 3 sets the machine at its start pose and starts its cycle or path; `low` and `high` are the corners
+//! of the box round its scene there, to fit the camera to and to lay the floor under. Then the page calls `frame(seconds)`, which runs the simulation
 //! on by that many seconds and returns where `frame_len()` 32-bit floats lie, no JSON: a head of `HEAD` floats
-//! (`time_s`, `cycle_s`, the tool's x, y, z, the number of parts, of obstacles and of samples; NaN for what is not
-//! known yet), `RECORD` floats per part and per obstacle, as `record` lays them out, and `sample` floats per sample as
+//! (`time_s`, `cycle_s`, the tool's x, y, z, the number of parts, of obstacles, of samples and of arrows; NaN for what is
+//! not known yet), `RECORD` floats per part, per obstacle and per arrow of a force or a motor's torque, as `record`,
+//! `record_force` and `record_torque` lay them out, and `sample` floats per sample as
 //! `Player::sample` lays them out: the plots' and the trail's data since the last frame. A request that is not a
 //! finite time from 0 to `MAX_FRAME_S` is refused: `frame` returns null and the error is the answer at `out_ptr`.
 
@@ -59,7 +61,8 @@ use sim_components::numerics::Numerical;
 use sim_components::sim::with_path;
 use sim_components::simple::{self, Offer, Told};
 use sim_components::{Command, Sim, load_config};
-use sim_core::scene::{Obstacle, Part, Scene, Shape, part_color};
+use sim_core::draw::{cross, mix, norm, scale, unit};
+use sim_core::scene::{Arrow, Obstacle, Part, Scene, Shape, part_color};
 use sim_core::{Config, MachineEntry, Translations};
 use sim_machines::{LANGUAGES, MACHINES, find, translations};
 use std::cell::RefCell;
@@ -68,15 +71,45 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 /// Floats in front of the parts in a frame.
-pub const HEAD: usize = 8;
+pub const HEAD: usize = 9;
 /// Floats per part in a frame.
-pub const RECORD: usize = 20;
+pub const RECORD: usize = 24;
+
+// The page's meshes, by the number in a record. Each lies in the unit cube about the origin, which the record's matrix
+// stretches to the part; what keeps its shape whatever the part's proportions (a bevel, a bolt, a ball) is made in the
+// record's `edge`. The app draws the same kinds of part by the same words (`look::design`).
+/// A box with bevelled edges.
+pub const BOX_MESH: f32 = 0.0;
+/// A cylinder along y with bevelled rims.
+pub const ROUND_MESH: f32 = 1.0;
 /// The mesh number of an obstacle: a cube drawn see-through.
 pub const OBSTACLE_MESH: f32 = 2.0;
 
 /// The mesh of a triangle's plate: half the unit cube, cut along y: its corners in x and z are (-0.5, -0.5), (0.5, -0.5) and
 /// (-0.5, 0.5).
 pub const WEDGE_MESH: f32 = 3.0;
+/// A strip of a rope, a cable or a hose along y, round at both ends so that a bend has no gaps.
+pub const LINE_MESH: f32 = 4.0;
+/// A screw along y; the record's `pitch` is its lead.
+pub const SCREW_MESH: f32 = 5.0;
+/// An aluminium profile along y with T-slots.
+pub const PROFILE_MESH: f32 = 6.0;
+/// A plate or block, thin along y, with a bolt in each corner.
+pub const PLATE_MESH: f32 = 7.0;
+/// A servo motor in a box, its shaft towards -y and its connector on +z.
+pub const MOTOR_MESH: f32 = 8.0;
+/// The same in a cylinder.
+pub const ROUND_MOTOR_MESH: f32 = 9.0;
+/// A toothed pulley along y between two flanges; the record's `pitch` is that of its teeth.
+pub const PULLEY_MESH: f32 = 10.0;
+/// A thin tube along y with a ball joint at each end.
+pub const ROD_MESH: f32 = 11.0;
+/// A gearbox's stepped housing along y.
+pub const GEARBOX_MESH: f32 = 12.0;
+/// A force's arrow from the origin to y = 1.
+pub const FORCE_MESH: f32 = 13.0;
+/// A torque's arrow bent about y.
+pub const TORQUE_MESH: f32 = 14.0;
 /// The most simulated time one `frame` runs, s: more is refused rather than left to hang the page.
 pub const MAX_FRAME_S: f64 = 60.0;
 /// Floats of a sample in front of its motors: time, the tool's x, y, z, and its distance from the plan.
@@ -245,6 +278,7 @@ pub fn handle(kind: u32, request: &str) -> Result<String, String> {
         14 => report(&r),
         15 => simple_mode(&r),
         16 => make_it_work(&r),
+        17 => force_names(&r),
         _ => Err(format!("unknown request kind: {kind}")),
     }
 }
@@ -426,6 +460,12 @@ struct Player {
     range: Vec<f32>,
     /// The samples since the last frame, `sample_len` floats each.
     samples: Vec<f32>,
+    /// What the forces drawn so far act on, translation keys; a force's record has its place here.
+    owners: Vec<&'static str>,
+    /// How large the arrows are drawn on this machine (`arrow_scale`).
+    arrows: f64,
+    /// The motors whose torque turns a shaft, which an arrow can go round: the place of the k-th's among them.
+    turning: Vec<bool>,
     /// The motors' angles and speeds, room kept from one step to the next.
     angle: Vec<f64>,
     speed: Vec<f64>,
@@ -433,6 +473,13 @@ struct Player {
 
 thread_local! {
     static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
+}
+
+/// What the forces drawn so far act on, in the language asked for; a force's record has its place in the list.
+fn force_names(r: &Request) -> Result<String, String> {
+    let tr = translations(r.lang, machine(r.id, r.lang)?);
+    let owners = PLAYER.with(|p| p.borrow().as_ref().map_or(Vec::new(), |player| player.owners.clone()));
+    Ok(format!("[{}]", owners.iter().map(|key| quote(tr.tr(key))).collect::<Vec<_>>().join(",")))
 }
 
 /// Floats per sample for a machine of `motors` motors.
@@ -450,7 +497,15 @@ fn play(r: &Request) -> Result<String, String> {
     };
     sim.command(command).map_err(|e| tr.tr(e.key).to_string())?;
     let motors = sim.machine.motors().to_vec();
+    let infos = sim.signal_infos();
+    let turning = motors.iter().map(|m| {
+        let id = format!("motor.{}.torque", m.id);
+        infos.iter().any(|s| s.id == id && s.unit == "N m")
+    });
     let mut player = Player {
+        turning: turning.collect(),
+        owners: Vec::new(),
+        arrows: 1.0,
         passes: sim.control.cycle_passes(),
         every: ((SAMPLE_S / sim.dt).round() as u64).max(1),
         gathered: 0,
@@ -467,17 +522,15 @@ fn play(r: &Request) -> Result<String, String> {
     player.advance(0.0);
     let drawn = (player.frame[5] + player.frame[6]) as usize * RECORD;
     let (lo, hi) = bounds(&player.frame[HEAD..HEAD + drawn]);
-    let centre: [f32; 3] = std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0);
-    let radius = (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0;
+    player.arrows = arrow_scale(lo, hi);
+    let corner = |at: [f32; 3]| at.map(|v| number(v.into())).join(",");
     let names: Vec<String> =
         motors.iter().map(|m| format!("{{\"id\":{},\"name\":{}}}", quote(m.id), quote(tr.tr(m.key)))).collect();
     let json = format!(
-        "{{\"dt_s\":{},\"centre\":[{},{},{}],\"radius\":{},\"motors\":[{}],\"sample\":{}}}",
+        "{{\"dt_s\":{},\"low\":[{}],\"high\":[{}],\"motors\":[{}],\"sample\":{}}}",
         number(player.sim.dt),
-        number(centre[0].into()),
-        number(centre[1].into()),
-        number(centre[2].into()),
-        number(radius.into()),
+        corner(lo),
+        corner(hi),
         names.join(","),
         sample_len(motors.len())
     );
@@ -508,14 +561,41 @@ impl Player {
         self.frame.clear();
         let samples = self.samples.len() / sample_len(self.speed.len());
         let mut drawn = Vec::new();
-        self.scene.parts.iter().for_each(|part| record(part, &mut drawn));
+        let among = Among::of(&self.scene.parts);
+        self.scene.parts.iter().for_each(|part| record(part, &among, &mut drawn));
         let (parts, obstacles) = (drawn.len() / RECORD, self.scene.obstacles.iter().filter(|o| !o.away).count());
         let head = [self.sim.time(), self.cycle_s, tool[0].into(), tool[1].into(), tool[2].into()];
         self.frame.extend(head.map(|v| v as f32));
-        self.frame.extend([parts, obstacles, samples].map(|n| n as f32));
+        self.frame.extend([parts, obstacles, samples, 0].map(|n| n as f32));
         self.frame.append(&mut drawn);
         self.scene.obstacles.iter().filter(|o| !o.away).for_each(|o| record_obstacle(o, &mut self.frame));
+        let before = self.frame.len();
+        self.record_arrows();
+        self.frame[8] = ((self.frame.len() - before) / RECORD) as f32;
         self.frame.extend_from_slice(&self.samples);
+    }
+
+    /// The arrows the app shows (`Overlays::forces`): the machine's forces over 0.5 N, and each turning motor's torque from
+    /// 0.01 N m round its shaft.
+    fn record_arrows(&mut self) {
+        for arrow in &self.scene.arrows {
+            if norm(arrow.force) > 0.5 {
+                let owner = self.owners.iter().position(|o| *o == arrow.owner_key).unwrap_or_else(|| {
+                    self.owners.push(arrow.owner_key);
+                    self.owners.len() - 1
+                });
+                record_force(arrow, owner, self.arrows, &mut self.frame);
+            }
+        }
+        // The k-th motor housing is motor k's; one without a rotor's bar after it has no shaft (a planar motor's coils).
+        let parts = &self.scene.parts;
+        let housings = parts.iter().enumerate().filter(|(_, p)| p.id == sim_core::scene::MOTOR_PART);
+        for (k, (i, part)) in housings.take(self.turning.len()).enumerate() {
+            let torque = self.sim.control.drives[k].torque;
+            if self.turning[k] && torque.abs() >= 0.01 && parts[i..].iter().any(|p| p.id == "rotor-bar") {
+                record_torque(part, k, torque, self.arrows, &mut self.frame);
+            }
+        }
     }
 
     /// Takes this base step's motor signals into the sample being gathered, and closes the sample after `every`
@@ -563,53 +643,258 @@ pub fn record_obstacle(obstacle: &Obstacle, out: &mut Vec<f32>) {
     out.extend([s[0], 0.0, 0.0, 0.0, 0.0, s[1], 0.0, 0.0, 0.0, 0.0, s[2], 0.0].map(|v| v as f32));
     out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 1.0]);
     out.extend(if obstacle.contact { [0.9, 0.15, 0.1] } else { [0.55, 0.57, 0.62] });
+    out.extend([0.0, 0.6, 0.0, 0.0]);
 }
 
-/// One part as the page draws it, records of `RECORD` floats: the mesh (0 a cube of side 1, 1 a cylinder of diameter and
-/// length 1 along y, both centred on the origin, 3 `WEDGE_MESH`), the matrix that takes the mesh to the part in scene
-/// coordinates (4 × 4, column by column, as WebGL takes it), and the colour (`part_color`, red, green, blue in 0..1).
-/// A strip is a cube stretched from `pos` to `to`, or a cylinder where it is a rope or a rod; a plate of any outline
-/// (`Shape::Prism`) is a record per triangle of it, any other part one.
-pub fn record(part: &Part, out: &mut Vec<f32>) {
+/// How many times as large as on a machine of 1.5 m across the arrows are drawn: with the machine, as in the app
+/// (`marks::scale`), so that a crane's are seen and a small stage's do not hide it.
+pub fn arrow_scale(low: [f32; 3], high: [f32; 3]) -> f64 {
+    (norm(std::array::from_fn(|i| f64::from(high[i] - low[i]))) / 1.5).clamp(0.4, 12.0)
+}
+
+/// Half the thickness of an arrow's shaft on a machine of 1.5 m, m, as in the app.
+const SHAFT: f64 = 0.0045;
+
+/// A force's arrow, `RECORD` floats laid out as a part's: mesh `FORCE_MESH`, the matrix that stretches it from where the force
+/// acts to 0.1 log10(1 + F / 10 N) m along it, times `large`, and in place of the colour the force in N, `owner` and 0.
+pub fn record_force(arrow: &Arrow, owner: usize, large: f64, out: &mut Vec<f32>) {
+    let force = norm(arrow.force);
+    let length = 0.1 * (1.0 + force / 10.0).log10() * large;
+    let along = unit(arrow.force);
+    let up = if along[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+    let across = unit(cross(along, up));
+    // The head takes at most 0.6 of the arrow: 6 of its shaft's half thickness.
+    let edge = (SHAFT * large).min(0.1 * length);
+    push(FORCE_MESH, [across, scale(along, length), cross(across, along)], arrow.pos, [force, owner as f64, 0.0], out);
+    out.extend([0.0, 0.0, edge as f32, 0.0]);
+}
+
+/// The arrow of motor `k`'s torque (N m) round its shaft at the flange, laid out as a force's: mesh `TORQUE_MESH`, bent about
+/// the matrix's y at the length of its x, and in place of the colour the torque, `k` and the angle it goes round, positive
+/// right-handed about y: an eighth of a turn up to 0.1 N m, three quarters from 100 N m, between them with the logarithm.
+pub fn record_torque(motor: &Part, k: usize, torque: f64, large: f64, out: &mut Vec<f32>) {
+    let [x, y, z] = motor.axes();
+    // The shaft points along the housing's own -y (`draw::motor`).
+    let (shaft, middle, length, across) = match &motor.shape {
+        Shape::Box { size } => (scale(y, -1.0), motor.pos, size[1].abs(), size[0].hypot(size[2])),
+        Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
+            (scale(y, -1.0), motor.pos, length.abs(), radius * 8f64.sqrt())
+        }
+        Shape::Segment { to, width } => {
+            let ([along, ..], length) = motor.strip(*to);
+            (along, std::array::from_fn(|i| 0.5 * (motor.pos[i] + to[i])), length, width * 2f64.sqrt())
+        }
+        Shape::Prism { length, .. } => (scale(y, -1.0), motor.pos, length.abs(), motor.half_extent()[0]),
+    };
+    let up = if shaft[2].abs() > 0.9 { x } else { [0.0, 0.0, 1.0] };
+    let from = unit(cross(shaft, if norm(cross(shaft, up)) > 1e-3 { up } else { z }));
+    let reach = 0.62 * across;
+    let turn = std::f64::consts::TAU * (0.125 + 0.625 * ((torque.abs() / 0.1).max(1.0).log10() / 3.0).min(1.0));
+    let sense = if motor.reversed { -torque.signum() } else { torque.signum() };
+    let at = std::array::from_fn(|i| middle[i] + 0.36 * length * shaft[i]);
+    let columns = [scale(from, reach), shaft, scale(cross(from, shaft), -reach)];
+    push(TORQUE_MESH, columns, at, [torque, k as f64, turn * sense], out);
+    out.extend([0.0, 0.0, (SHAFT * large) as f32, 0.0]);
+}
+
+/// The first 20 floats of a record: mesh, matrix, three more.
+fn push(mesh: f32, columns: [[f64; 3]; 3], at: [f64; 3], three: [f64; 3], out: &mut Vec<f32>) {
+    out.push(mesh);
+    for c in columns {
+        out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
+    }
+    out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
+    out.extend(three.map(|v| v as f32));
+}
+
+/// What a part's look takes from the parts it stands among.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Among {
+    /// A track's segments or magnets: the motors are flat movers on it.
+    track: bool,
+    /// An electric cylinder: a rod slides into it and has no ball joints.
+    cylinder: bool,
+    /// How far apart the belts' teeth are, m: 5 mm where nothing says so.
+    pitch: f32,
+}
+
+impl Among {
+    pub fn of(parts: &[Part]) -> Self {
+        let mut among = Among { pitch: 0.005, ..Default::default() };
+        for part in parts {
+            among.track |= part.is(&["segment", "magnet"]);
+            among.cylinder |= matches!(part.shape, Shape::Segment { .. }) && part.is(&["cylinder"]);
+            if part.id == "belt" && part.pitch > 0.0 {
+                among.pitch = part.pitch;
+            }
+        }
+        among
+    }
+}
+
+/// The mesh of a part of `size` (as the mesh has it: along its own x, y and z) and, where that has a long or a thin axis,
+/// which one of the part's own is the mesh's y. By the words of its id, as the app's `look::design`.
+fn mesh_of(part: &Part, size: [f64; 3], among: &Among) -> (f32, usize) {
+    let order = |a: usize, b: usize| size[a].total_cmp(&size[b]);
+    let longest = (0..3).max_by(|a, b| order(*a, *b)).unwrap_or(1);
+    let thinnest = (0..3).min_by(|a, b| order(*a, *b)).unwrap_or(1);
+    let middle = size.iter().sum::<f64>() - size[longest] - size[thinnest];
+    let slender = size[1] > 8.0 * size[0];
+    let [r, g, b] = part.color;
+    let grey = r.max(g).max(b) - r.min(g).min(b) < 0.1;
+    let is = |words: &[&str]| part.is(words);
+    let mark = ["-bar", "-spoke", "-mark"].iter().any(|end| part.id.ends_with(end)) || part.id == "belt-tooth";
+    let mesh = match &part.shape {
+        Shape::Prism { .. } => WEDGE_MESH,
+        Shape::Screw { .. } => SCREW_MESH,
+        Shape::Cylinder { .. } if is(&["motor"]) => ROUND_MOTOR_MESH,
+        Shape::Cylinder { .. } if is(&["pinion"]) => ROUND_MESH,
+        Shape::Cylinder { .. } if is(&["gearbox", "gear"]) => GEARBOX_MESH,
+        Shape::Cylinder { .. } if is(&["pulley", "idler"]) && size[1] < 1.5 * size[0] => PULLEY_MESH,
+        Shape::Cylinder { .. } if is(&["rod", "forearm"]) && slender => ROD_MESH,
+        Shape::Cylinder { .. } => ROUND_MESH,
+        Shape::Segment { .. } if part.is_round() => match () {
+            _ if is(&["cable", "rope", "sling", "hose", "pipe", "wire"]) => LINE_MESH,
+            _ if is(&["motor"]) => ROUND_MOTOR_MESH,
+            _ if is(&["rod", "forearm"]) && slender && !among.cylinder => ROD_MESH,
+            _ => ROUND_MESH,
+        },
+        Shape::Segment { .. } => {
+            let bar = !is(&["belt", "web", "film", "sheet", "rack", "rail", "brace", "crank", "segment", "effector"])
+                && !is(&["link", "lever", "arm", "shaft", "ram", "quill", "column", "gearbox"]);
+            return if bar && grey && size[0] > 4.0 * size[1] && size[1] >= 0.02 {
+                (PROFILE_MESH, 0)
+            } else {
+                (BOX_MESH, 1)
+            };
+        }
+        Shape::Box { .. } if mark || part.id.ends_with("cable-chain") => BOX_MESH,
+        Shape::Box { .. } if is(&["plug"]) && size[0] < 0.05 && size[1] > 1.5 * size[0] => ROUND_MESH,
+        Shape::Box { .. } if is(&["motor"]) && size[thinnest] > 0.4 * size[longest] && !among.track => MOTOR_MESH,
+        Shape::Box { .. } => {
+            let ground = is(&["rail", "payload", "box", "workpiece", "quill", "follower", "blade", "window", "crank"])
+                || is(&["fixture", "rod", "rack"]);
+            let bolted = is(&["motor", "gearbox", "carriage", "slider", "trolley", "plate", "platform", "table"])
+                || is(&["flange", "bracket", "base", "bed", "fixture", "slide", "effector"]);
+            // Aluminium profiles are made up to some 160 mm wide: a stouter column is steel.
+            if !ground && middle <= 2.5 * size[thinnest] && middle < 0.18 && size[longest] >= 4.0 * middle {
+                return (PROFILE_MESH, longest);
+            }
+            return if bolted && middle > 0.03 { (PLATE_MESH, thinnest) } else { (BOX_MESH, 1) };
+        }
+    };
+    (mesh, 1)
+}
+
+/// How metallic and how rough a part is, 0 to 1, by its kind and, where that says nothing, by its colour: grey is metal, any
+/// other colour paint, as the app's `look::finish`. A colour with a meaning (warmth, a belt's tension) is on matt paint.
+fn finish(part: &Part, mesh: f32) -> [f32; 2] {
+    const PAINT: [f32; 2] = [0.0, 0.42];
+    const PLASTIC: [f32; 2] = [0.0, 0.5];
+    const RUBBER: [f32; 2] = [0.0, 0.8];
+    const STEEL: [f32; 2] = [1.0, 0.34];
+    const GROUND: [f32; 2] = [1.0, 0.25];
+    let [r, g, b] = part.color;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let (grey, dark) = (most - least < 0.1, most < 0.35);
+    let is = |words: &[&str]| part.is(words);
+    match mesh {
+        _ if part.heat.is_some() => [0.0, 0.6],
+        _ if is(&["conveyor", "bumper", "foot"]) || part.id.ends_with("belt") || part.id == "belt-tooth" => RUBBER,
+        MOTOR_MESH | ROUND_MOTOR_MESH => PAINT,
+        LINE_MESH if is(&["hose"]) => [0.0, 0.25],
+        LINE_MESH if is(&["cable"]) => [0.0, 0.55],
+        LINE_MESH if is(&["pipe"]) => STEEL,
+        LINE_MESH => [0.55, 0.62],
+        _ if is(&["plug"]) => STEEL,
+        _ if is(&["glass"]) => [0.0, 0.1],
+        _ if is(&["wafer"]) => [1.0, 0.1],
+        _ if is(&["screw"]) || is(&["rail"]) && grey => GROUND,
+        _ if is(&["chain"]) => [0.0, 0.75],
+        _ if is(&["payload", "tote", "box", "workpiece", "core", "tile", "magnets", "roll", "web", "film"]) => PLASTIC,
+        _ if !grey || mesh == BOX_MESH && is(&["base", "bed", "column", "gearbox", "cabinet"]) => PAINT,
+        ROD_MESH | ROUND_MESH | PULLEY_MESH if !dark => STEEL,
+        _ => [if dark { 0.85 } else { 1.0 }, 0.46],
+    }
+}
+
+/// A part's colour without its load: the scenes' greys near black are lifted as in the app (`look::color`), or a dark arm is
+/// a hole in the picture; what is of rubber, rope or cable and the marks on turning parts stay dark.
+pub fn own_color(part: &Part) -> [f32; 3] {
+    let [r, g, b] = part.color;
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let mark = ["-bar", "-spoke", "-mark"].iter().any(|end| part.id.ends_with(end));
+    match part {
+        _ if mark || most - least >= 0.1 || most >= 0.35 => part.color,
+        _ if part.is(&["belt", "rope", "cable", "chain", "hose", "tile", "magnets", "bumper", "foot"]) => part.color,
+        _ if part.is(&["gearbox"]) => [0.50, 0.47, 0.43],
+        _ if part.is(&["carriage", "slider", "trolley", "ram", "arm", "link", "lever", "tool"]) => [0.29, 0.36, 0.46],
+        _ => [0.38, 0.40, 0.43],
+    }
+}
+
+/// One part as the page draws it, records of `RECORD` floats: the mesh (`*_MESH`), the matrix that takes the mesh to the part
+/// in scene coordinates (4 × 4, column by column, as WebGL takes it), the colour (`part_color`, red, green, blue in 0..1),
+/// how metallic and how rough it is, `edge` (m: its bevel, or what its mesh's details are made in) and `pitch` (m: a screw's
+/// lead, a pulley's teeth). A strip is stretched from `pos` to `to`; a plate of any outline (`Shape::Prism`) is a record per
+/// triangle of it, any other part one. `among` is what stands beside it.
+pub fn record(part: &Part, among: &Among, out: &mut Vec<f32>) {
     // Sizes are drawn as their size, whatever the sign, and never flat, so that the shader can invert the matrix.
     let size = |v: f64| v.abs().max(1e-6);
-    let stretch = |axes: [[f64; 3]; 3], sizes: [f64; 3]| -> [[f64; 3]; 3] {
-        std::array::from_fn(|k| axes[k].map(|v| v * size(sizes[k])))
-    };
-    let mut push = |mesh: f32, columns: [[f64; 3]; 3], at: [f64; 3]| {
-        out.push(mesh);
-        for c in columns {
-            out.extend([c[0] as f32, c[1] as f32, c[2] as f32, 0.0]);
-        }
-        out.extend([at[0] as f32, at[1] as f32, at[2] as f32, 1.0]);
-        out.extend(part_color(part.color, part.highlight, part.heat));
-    };
     let axes = part.axes();
-    match &part.shape {
-        Shape::Box { size: s } => push(0.0, stretch(axes, *s), part.pos),
+    let (axes, sizes, middle) = match &part.shape {
+        Shape::Box { size } => (axes, *size, part.pos),
         Shape::Cylinder { radius, length } | Shape::Screw { radius, length, .. } => {
-            push(1.0, stretch(axes, [2.0 * radius, *length, 2.0 * radius]), part.pos)
+            (axes, [2.0 * radius, *length, 2.0 * radius], part.pos)
         }
         Shape::Segment { to, width } => {
             let ([along, across, through], length) = part.strip(*to);
-            let mid = std::array::from_fn(|i| 0.5 * (part.pos[i] + to[i]));
+            let middle = std::array::from_fn(|i| 0.5 * (part.pos[i] + to[i]));
             if part.is_round() {
-                push(1.0, stretch([across, along, through], [*width, length, *width]), mid)
+                ([across, along, through], [*width, length, *width], middle)
             } else {
-                push(0.0, stretch([along, across, through], [length, *width, part.thickness(*width)]), mid)
+                ([along, across, through], [length, *width, part.thickness(*width)], middle)
             }
         }
-        Shape::Prism { outline, length } => {
-            let [x, y, z] = axes;
-            let point = |p: [f64; 2]| -> [f64; 3] { std::array::from_fn(|i| part.pos[i] + p[0] * x[i] + p[1] * z[i]) };
-            for corners in sim_core::draw::ears(outline) {
-                let [a, b, c] = corners.map(|i| point(outline[i]));
-                let side = |to: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| to[i] - a[i]) };
-                let middle = std::array::from_fn(|i| 0.5 * (b[i] + c[i]));
-                push(WEDGE_MESH, [side(b), y.map(|v| v * size(*length)), side(c)], middle);
-            }
+        Shape::Prism { length, .. } => (axes, [1.0, *length, 1.0], part.pos),
+    };
+    let sizes = sizes.map(size);
+    let (mesh, up) = mesh_of(part, sizes, among);
+    let least = sizes[0].min(sizes[1]).min(sizes[2]);
+    let radius = 0.5 * sizes[0];
+    let bevel = (least / 12.0).clamp(0.0002, 0.004);
+    let (edge, pitch) = match mesh {
+        LINE_MESH => (radius, 0.0),
+        SCREW_MESH => (0.5 * bevel, if let Shape::Screw { lead, .. } = part.shape { size(lead) } else { 0.0 }),
+        // Half the slots' module's corner; a bolt's thread, a twelfth of the narrower side at most.
+        PROFILE_MESH => (0.075 * sizes[(up + 1) % 3].min(sizes[(up + 2) % 3]), 0.0),
+        PLATE_MESH => ((0.09 * sizes[(up + 1) % 3].min(sizes[(up + 2) % 3])).clamp(0.003, 0.012), 0.0),
+        MOTOR_MESH => (0.06 * sizes[0].min(sizes[2]), 0.0),
+        ROUND_MOTOR_MESH | GEARBOX_MESH => (0.04 * radius, 0.0),
+        PULLEY_MESH => {
+            (0.0035f64.min(0.15 * radius), f64::from(if part.pitch > 0.0 { part.pitch } else { among.pitch }))
         }
+        ROD_MESH => ((1.7 * radius).min(0.2 * sizes[1]), 0.0),
+        _ => (bevel, 0.0),
+    };
+    let colour = part_color(own_color(part), part.highlight, part.heat).map(f64::from);
+    let [metal, rough] = finish(part, mesh);
+    let look = [metal, rough, edge as f32, pitch as f32];
+    if let Shape::Prism { outline, .. } = &part.shape {
+        let [x, y, z] = axes;
+        let point = |p: [f64; 2]| -> [f64; 3] { std::array::from_fn(|i| part.pos[i] + p[0] * x[i] + p[1] * z[i]) };
+        for corners in sim_core::draw::ears(outline) {
+            let [a, b, c] = corners.map(|i| point(outline[i]));
+            let side = |to: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| to[i] - a[i]) };
+            push(mesh, [side(b), scale(y, sizes[1]), side(c)], mix(b, c, 0.5), colour, out);
+            out.extend(look);
+        }
+        return;
     }
+    // The part's axis `up` as the mesh's y, the other two after it in turn: the frame stays right-handed.
+    let column = |k: usize| scale(axes[k % 3], sizes[k % 3]);
+    push(mesh, [column(up + 2), column(up), column(up + 1)], middle, colour, out);
+    out.extend(look);
 }
 
 /// The box with edges along the axes round every part of `records` (`RECORD` floats each): lowest and highest corner.
@@ -856,7 +1141,7 @@ fn size(r: &Request) -> Result<String, String> {
     if let Some(study) = &numerics {
         study.mark(&mut bands);
     }
-    let counts = sim_components::marks::Counts::of(&bands, false, unjudged.len());
+    let counts = sim_components::marks::Counts::of(&bands, false, sim_components::marks::open(&unjudged));
     let label = |check: &str, motor: Option<usize>| {
         tr.tr(&sim_components::report::check_key(check, motor.is_some_and(|k| sim.machine.motor_linear(k)))).to_string()
     };
@@ -1014,7 +1299,7 @@ fn bands(r: &Request) -> Result<String, String> {
     let machine = (entry.build)(&cfg).map_err(refused)?;
     let judged = bands.iter().filter(|b| b.nominal).map(|b| (b.verdict.check, b.verdict.motor));
     let unjudged = sim_components::marks::not_judged(entry, &cfg, judged).map_err(refused)?;
-    let counts = sim_components::marks::Counts::of(&bands, true, unjudged.len());
+    let counts = sim_components::marks::Counts::of(&bands, true, sim_components::marks::open(&unjudged));
     let rows: Vec<String> = bands
         .iter()
         .map(|b| {
@@ -1519,6 +1804,9 @@ fn record_path(
             }
             ms += 1;
         }
+    }
+    if let Some(o) = sim.outside() {
+        return Err(sim_components::CommandError { key: o.key() });
     }
     Ok((rows, thin))
 }

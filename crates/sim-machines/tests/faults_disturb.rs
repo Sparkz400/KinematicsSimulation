@@ -2,6 +2,8 @@
 //! parameter faults beside them, against hand calculations. The single axis unless a test says otherwise: a belt axis with a pulley of
 //! 20 mm behind a gearbox 5 : 1, so 4 mm of travel per radian of the motor.
 
+mod hand;
+
 use sim_components::analysis::{BUDGET_TOLERANCE, analyse_cycle_with};
 use sim_components::{DriveMode, Sim};
 use sim_core::{Config, ConfigError, MachineEntry};
@@ -201,7 +203,7 @@ fn a_rail_step_pushes_the_carriage_at_rest() {
 fn a_carriage_at_rest_stands_off_by_the_error_of_its_belt() {
     let stands = |position: f64, edits: &[&str]| {
         let entry = find("single-axis").unwrap();
-        let mut cfg = with(entry, entry.config(), &["effects.guide_friction = false"]);
+        let mut cfg = with(entry, hand::config(entry), &["effects.guide_friction = false"]);
         cfg = with(entry, cfg, edits);
         let start = pose(&Sim::new(entry, &cfg).unwrap())[0];
         let spot =
@@ -559,9 +561,9 @@ fn the_energy_budget_closes_on_a_frame_that_gives() {
 }
 
 /// The Z screw of the portal at the slide, by hand: E A / L of the 12.869 mm root over the length to the fixed bearing at 0.375 m, in series
-/// with the nut (1.965e8 N/m), the bearing (3e8) and the coupling (2500 N m/rad over (0.01 / 2 pi)^2: 9.87e8). With the slide at 0.2 m,
-/// L = 0.175 m and E A = 2.06e11 x 1.3007e-4 = 2.679e7 N: 1 / (6.53e-9 + 5.09e-9 + 3.33e-9 + 1.01e-9) = 6.26e7 N/m. The tool's tip hangs
-/// 0.15 m below; taken at the tip, L was 0.325 m and the screw 4.64e7 N/m.
+/// with the nut (1.965e8 N/m), the bearing (3e8) and the coupling (230 N m/rad over (0.01 / 2 pi)^2: 9.08e7). With the slide at 0.2 m,
+/// L = 0.175 m and E A = 2.06e11 x 1.3007e-4 = 2.679e7 N: 1 / (6.53e-9 + 5.09e-9 + 3.33e-9 + 1.101e-8) = 3.85e7 N/m. The tool's tip hangs
+/// 0.15 m below; taken at the tip, L was 0.325 m and the screw 3.17e7 N/m.
 #[test]
 fn the_screw_of_a_portal_has_its_stiffness_at_the_slide() {
     let (entry, cfg) = file("portal-c.toml");
@@ -578,7 +580,7 @@ fn the_screw_of_a_portal_has_its_stiffness_at_the_slide() {
     let train = machine.trains(&tool)[motor].unwrap();
     let inertia = sim_components::control::rigid_inertias(machine, &tool)[motor];
     let stiffness = (TAU * train.hz).powi(2) * train.load_share * inertia / radius.powi(2);
-    let coupling = 2500.0 / radius.powi(2);
+    let coupling = 230.0 / radius.powi(2);
     let hand = |length: f64| {
         1.0 / (length / (2.06e11 * 0.25 * TAU * 0.5 * 0.012869f64.powi(2)) + 1.0 / 1.965e8 + 1.0 / 3e8 + 1.0 / coupling)
     };

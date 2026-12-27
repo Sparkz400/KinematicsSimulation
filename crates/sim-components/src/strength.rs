@@ -814,7 +814,7 @@ pub fn study(entry: &MachineEntry, cfg: &Config) -> Result<Findings, ConfigError
     if sim.strength.is_none() {
         return Err(ConfigError::Missing("strength".into()));
     }
-    let load = crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| invalid(e.key.into()))?;
+    let load = crate::analysis::analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
     for j in &load.strength {
         out.rows.push(Finding { check: true, ..Finding::new(j.check, &j.of, j.value, "").at_most(1.0) });
     }

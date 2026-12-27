@@ -41,10 +41,10 @@ fn rigid(name: &str) -> Box<dyn Machine> {
 
 /// The screw portal's Z by hand, rigid: the slide and payload, m = 2.5 + 1 = 3.5 kg, lifted at a = 2 m/s2 take
 /// F = m (a + g) = 3.5 * 11.80665 = 41.3233 N from the nut. The screw 15 x 10 turns lever = lead / (2 pi) = 1.59155 mm
-/// per radian, at 90 % efficiency; on the rotor side (coupling ratio 1) the rotor 1.5e-5, the coupling 5e-6 and the
-/// shaft pi 7850 kg/m3 0.45 m 0.015^4 m^4 / 32 = 1.75569e-5 kg m2: J = 3.75569e-5 kg m2. Driving up,
-/// T = J a / lever + F lever / eta = 0.0471954 + 0.0730756 = 0.1202710 N m gives exactly that acceleration; the
-/// loss-free feedforward is 0.0471954 + 0.0657680 = 0.1129634 N m. The nut passes F to the slide, the coupling
+/// per radian, at 90 % efficiency; on the rotor side (coupling ratio 1) the rotor 1.1e-5, the coupling 6.1e-6 and the
+/// shaft pi 7850 kg/m3 0.45 m 0.015^4 m^4 / 32 = 1.75569e-5 kg m2: J = 3.46569e-5 kg m2. Driving up,
+/// T = J a / lever + F lever / eta = 0.0435511 + 0.0730756 = 0.1166267 N m gives exactly that acceleration; the
+/// loss-free feedforward is 0.0435511 + 0.0657680 = 0.1093191 N m. The nut passes F to the slide, the coupling
 /// F lever / eta; the screw turns at 0.3 m/s / 0.01 m = 30 r/s = 1800 r/min.
 ///
 /// Its critical speed by hand (root diameter 12.869 mm, 0.45 m, fixed-supported, steel 206 GPa and 7850 kg/m3):
@@ -55,10 +55,10 @@ fn a_screw_axis_takes_the_hand_calculated_torque_and_has_its_critical_speed() {
     let machine = rigid("screw-portal.toml");
     let (lever, eta, mass, acc) = (0.01 / (2.0 * PI), 0.9, 3.5, 2.0);
     let shaft = PI * 7850.0 * 0.45 * 0.015f64.powi(4) / 32.0;
-    let inertia = 1.5e-5 + 5.0e-6 + shaft;
+    let inertia = 1.1e-5 + 6.1e-6 + shaft;
     let force = mass * (acc + 9.80665);
     let torque = inertia * acc / lever + force * lever / eta;
-    assert!(close(shaft, 1.75569e-5, 1e-5) && close(torque, 0.1202710, 1e-6), "{shaft} {torque}");
+    assert!(close(shaft, 1.75569e-5, 1e-5) && close(torque, 0.1166267, 1e-6), "{shaft} {torque}");
 
     let pose = [0.5, 0.25, 0.15];
     let (mut state, mut held) = (Vec::new(), [0.0; 3]);
@@ -76,7 +76,7 @@ fn a_screw_axis_takes_the_hand_calculated_torque_and_has_its_critical_speed() {
     let mut feedforward = [0.0; 3];
     machine.feedforward_torque(&pose, &[0.0, 0.0, acc], &mut feedforward);
     assert!(
-        close(feedforward[2], inertia * acc / lever + force * lever, 1e-12) && close(feedforward[2], 0.1129634, 1e-6),
+        close(feedforward[2], inertia * acc / lever + force * lever, 1e-12) && close(feedforward[2], 0.1093191, 1e-6),
         "{feedforward:?}"
     );
 
@@ -108,7 +108,7 @@ fn a_machine_file_s_screw_takes_its_efficiency_from_its_lead_and_friction() {
     let eta = (1.0 - 0.003 * tan_beta) / (1.0 + 0.003 / tan_beta);
     assert!(close(tan_beta, 0.212207, 1e-6) && close(eta, 0.985432, 1e-6), "{tan_beta} {eta}");
     let (lever, mass, acc) = (0.01 / (2.0 * PI), 3.5, 2.0);
-    let inertia = 1.5e-5 + 5.0e-6 + PI * 7850.0 * 0.45 * 0.015f64.powi(4) / 32.0;
+    let inertia = 1.1e-5 + 6.1e-6 + PI * 7850.0 * 0.45 * 0.015f64.powi(4) / 32.0;
     let torque = inertia * acc / lever + mass * (acc + 9.80665) * lever / eta;
     let (mut state, mut held) = (Vec::new(), [0.0; 3]);
     machine.equilibrium(&[0.5, 0.25, 0.15], &mut state, &mut held);
@@ -127,13 +127,13 @@ fn a_machine_file_s_screw_takes_its_efficiency_from_its_lead_and_friction() {
 /// x = 1 m, 349.065 rad (5.56 turns of the pinion, 55.6 of the motor). The bridge, Y carriage and payload and the Y
 /// belt that rides on the bridge (its loop's 1.4 m at 0.08 kg/m, the file's spans), m = 12 + 4 + 1 + 0.112 = 17.112 kg, at
 /// a = 2 m/s2 take F = 34.224 N from the rack; the pinion's teeth then carry F / 0.97 = 35.2825 N while driving. The
-/// motor's torque for it, i / r = 349.065 rad/m, the gearbox 96 % and the rack 97 %, the rotor 3e-5, the gearbox 3.59e-5
-/// and the pinion 1.89e-4 / 10^2 kg m2 on the rotor side: T = 6.779e-5 * 2 * 349.065 + 34.224 / (349.065 * 0.96 * 0.97)
-/// = 0.0473263 + 0.1052885 = 0.1526148 N m.
+/// motor's torque for it, i / r = 349.065 rad/m, the gearbox 96 % and the rack 97 %, the rotor 4.3e-5, the gearbox 3.59e-5
+/// and the pinion 1.89e-4 / 10^2 kg m2 on the rotor side: T = 8.079e-5 * 2 * 349.065 + 34.224 / (349.065 * 0.96 * 0.97)
+/// = 0.0564020 + 0.1052885 = 0.1616905 N m.
 ///
 /// The pinion loads the gearbox's output shaft sideways with the tooth force and the force that pushes pinion and
 /// rack apart, F tan 20 deg / cos 19.5283 deg = 0.3861849 F at right angles to it: 35.2825 sqrt(1 + 0.3861849^2) =
-/// 35.2825 * 1.0719789 = 37.82207 N, judged against the gearbox's shaft_max_radial_load_n, 3800 N (the NRB120's FR,max
+/// 35.2825 * 1.0719789 = 37.82207 N, judged against the gearbox's shaft_max_radial_load_n, 1600 N (the NRB080's FR,max
 /// in machines/single-axis.toml).
 #[test]
 fn a_rack_axis_turns_its_motor_by_x_over_r_and_feeds_its_force() {
@@ -145,8 +145,8 @@ fn a_rack_axis_turns_its_motor_by_x_over_r_and_feeds_its_force() {
     assert!(close(motors[0], 10.0 * 1.0 / r, 1e-12) && close(motors[0], 349.0654, 1e-6), "{motors:?}");
 
     let (ratio, mass, acc) = (10.0 / r, 17.112, 2.0);
-    let torque = 6.779e-5 * acc * ratio + mass * acc / (ratio * 0.96 * 0.97);
-    assert!(close(torque, 0.1526148, 1e-6), "{torque}");
+    let torque = 8.079e-5 * acc * ratio + mass * acc / (ratio * 0.96 * 0.97);
+    assert!(close(torque, 0.1616905, 1e-6), "{torque}");
     let (mut state, mut held) = (Vec::new(), [0.0; 2]);
     machine.equilibrium(&[1.0, 0.25], &mut state, &mut held);
     machine.set_tool_velocity(&mut state, &[0.3, 0.0]);
@@ -170,7 +170,7 @@ fn a_rack_axis_turns_its_motor_by_x_over_r_and_feeds_its_force() {
             && check[0].limit == 7672.0
             && check[1].check == "gearbox-radial-load"
             && check[1].signal == "rack.mx.radial_load"
-            && check[1].limit == 3800.0,
+            && check[1].limit == 1600.0,
         "{check:?}"
     );
 }
@@ -443,6 +443,8 @@ rotary = [{ id = "table", gearbox = "gear", axis = "c", inertia_kgm2 = "table.in
 fn a_rotary_axis_turns_in_rad_with_its_strain_wave_gear() {
     let mut cfg = kit_as_file("rotary-table", TABLE_NETLIST);
     cfg.set_text("effects.belt_stretch = false").unwrap();
+    cfg.set_text("gearbox.inertia_at_input_kgm2 = 1.4e-4").unwrap();
+    cfg.set_text("motor.rotor_inertia_kgm2 = 1.7e-4").unwrap();
     let machine = sim_netlist::build(&cfg).unwrap();
     assert_eq!((machine.axes()[0].unit, machine.axes()[0].max, machine.axes()[0].max_vel), ("rad", 4.0, 3.0));
     let mut angle = [0.0];

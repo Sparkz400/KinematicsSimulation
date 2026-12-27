@@ -581,7 +581,7 @@ impl CableChain {
 // Holding brake
 
 /// A brake at its full torque has given way by this angle.
-const BRAKE_DEFLECTION_RAD: f64 = 1e-3;
+pub(crate) const BRAKE_DEFLECTION_RAD: f64 = 1e-3;
 /// A released brake forgets its deflection this fast.
 const BRAKE_RELEASE_S: f64 = 1e-3;
 /// A slipping brake forgets this fast what it is deflected beyond its full torque. Well above the integration
@@ -950,14 +950,22 @@ impl ShaftFriction {
     /// The gearbox's drag acts on the rotor with the seals' friction (every machine has this one call on its rotor), but
     /// its loss is the gearbox's: the machines book `drag_power` in the gearbox's loss, which warms the gearbox.
     pub fn torque(&self, speed: f64) -> f64 {
-        self.level(speed) * smooth_sign(speed / self.smoothing)
-            + self.viscous_at(speed)
-            + self.drag.torque(speed, self.oil)
+        self.torque_by(speed, self.drag_torque(speed))
+    }
+
+    /// `torque` with its `drag_torque` given.
+    pub fn torque_by(&self, speed: f64, drag: f64) -> f64 {
+        self.level(speed) * smooth_sign(speed / self.smoothing) + self.viscous_at(speed) + drag
+    }
+
+    /// The gearbox's drag (effects.gearbox_drag) at a rotor speed.
+    pub fn drag_torque(&self, speed: f64) -> f64 {
+        self.drag.torque(speed, self.oil)
     }
 
     /// The power the gearbox's drag (effects.gearbox_drag) takes at a rotor speed, W: the gearbox's loss, not the motor's.
     pub fn drag_power(&self, speed: f64) -> f64 {
-        self.drag.torque(speed, self.oil) * speed
+        self.drag_torque(speed) * speed
     }
 
     /// With `presliding`: the friction force at travel `x` and speed `speed`, Dahl's law solved from the anchor
@@ -1293,7 +1301,7 @@ impl TravelCompliance {
 /// and 8.82445 J). (The 1.4 and 2.0 % they missed at 10 K1 were the earlier bookkeeping's, of the store's rate.)
 pub const MESH_STIFFNESS: f64 = 1.0;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct GearTorque {
     /// Torque driving the output shaft.
     pub output: f64,

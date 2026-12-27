@@ -371,6 +371,35 @@ fn the_files_lowest_mode_is_the_crates() {
     }
 }
 
+/// The process force of a feed move in the feedforward of the T-gantry, crate and file alike. The path asks for 10 N in X
+/// and 20 N in Z beside the machine's own 30 N in X: the H-belt's motors hold against 40 N and 20 N with r / (2 i), r =
+/// 25 teeth * 5 mm / (2 pi) = 19.8944 mm and i = 5: k = 1.98944 mm, A with -k (40 + 20) = -0.119366 N m, B with
+/// -k (40 - 20) = -0.039789 N m. While the cycle dwells the drives do not know of the force, and without a feed move there is none.
+#[test]
+fn the_feed_force_is_in_the_feedforward_of_crate_and_file() {
+    let krate = find("t-gantry").unwrap();
+    let entry = load_file(&root().join("machines").join("t-gantry.toml")).unwrap_or_else(|e| panic!("{e}"));
+    for entry in [krate, entry] {
+        let mut cfg = sim_core::testkit::by_hand(entry.config());
+        for text in ["effects.process_force = true", "process.force_x_n = 30.0", "process.force_z_n = 0.0"] {
+            cfg.set_text(text).unwrap();
+        }
+        let mut machine = (entry.build)(&cfg).unwrap();
+        let mut torque = |force: Option<&[f64]>, dwelling: bool| {
+            machine.set_dwelling(dwelling);
+            machine.set_feed_force(force);
+            let mut out = [0.0; 2];
+            machine.feedforward_torque_moving(&[0.5, 0.25], &[0.1, 0.0], &[0.0, 0.0], &mut out);
+            out
+        };
+        let (bare, fed) = (torque(None, false), torque(Some(&[10.0, 20.0]), false));
+        let k = 0.0198944 / 10.0;
+        assert!((fed[0] - bare[0] + 60.0 * k).abs() < 1e-9, "{}: A {} N m", entry.id, fed[0] - bare[0]);
+        assert!((fed[1] - bare[1] + 20.0 * k).abs() < 1e-9, "{}: B {} N m", entry.id, fed[1] - bare[1]);
+        assert_eq!(torque(None, true), bare);
+    }
+}
+
 /// A rack's pinion and a rotary's motor spin in the frame momentum. A rotor of the inertia J turning at w adds J w about its
 /// axis: for the rack along x the pinion riding above it turns about up x e = +y (it rolls along +x on the fixed rack:
 /// its contact below stands, so its centre moves at w x (r up) = +r w x), for the

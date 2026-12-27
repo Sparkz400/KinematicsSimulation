@@ -230,7 +230,6 @@ pub fn study(cfg: &Config) -> Result<Findings, ConfigError> {
             used.push(key("pfh_per_h"));
             (Some(given), 4)
         } else {
-            used.extend(keys_of(&table).filter(|k| !k.ends_with("pfh_per_h")));
             let cycles = numbers(cfg, &key("b10d_cycles"))?;
             let years = numbers(cfg, &key("mttfd_years"))?;
             if cycles.is_empty() && years.is_empty() {
@@ -246,6 +245,14 @@ pub fn study(cfg: &Config) -> Result<Findings, ConfigError> {
             let common_cause = number(cfg, &key("ccf_points"), 0.0)?;
             let category = choice(cfg, &key("category"), &CATEGORIES)?;
             let test_mttfd = number(cfg, &key("test_channel_mttfd_years"), 0.0)?;
+            // Neither a 0 that stands for none nor what only category 2 asks for was reckoned with.
+            used.extend(keys_of(&table).filter(|k| match k.rsplit('.').next() {
+                Some("pfh_per_h") => false,
+                Some("b10d_cycles") => !cycles.is_empty(),
+                Some("test_channel_mttfd_years") => category == 2 && test_mttfd > 0.0,
+                Some("tests_per_demand") => category == 2,
+                _ => true,
+            }));
             let tests_per_demand = number(cfg, &key("tests_per_demand"), 0.0)?;
             let built = Architecture { category, mttfd, coverage, common_cause, test_mttfd, tests_per_demand };
             if category == 2 && !built.tested() {
@@ -387,6 +394,10 @@ mod tests {
         assert_eq!((level.of.as_str(), level.ok), ("PL d", Some(true)));
         assert_eq!(found.get("replace_after", "output").unwrap().value, 20.0);
         assert!(found.notes.iter().any(|n| n.0 == "practice-assumed" && !n.1.contains("avoidance")));
+        // Named is what was reckoned with: the contactor's cycles, no empty list of them, nothing category 2 alone asks for.
+        let assumed = found.notes.iter().find(|n| n.0 == "practice-assumed").unwrap().1.clone();
+        assert!(assumed.contains("stop_output.b10d_cycles"), "{assumed}");
+        assert!(["stop_input.b10d_cycles", "test_channel_mttfd", "tests_per"].iter().all(|k| !assumed.contains(k)));
         cfg.set_text("stop_function.avoidance = \"P2\"").unwrap();
         assert!(!study(&cfg).unwrap().passed());
         // Too little against a common cause: no level at all.

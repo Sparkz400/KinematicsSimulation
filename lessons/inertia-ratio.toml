@@ -3,7 +3,7 @@ machine = "single-axis"
 
 [[step]]
 highlight = ["motor"]
-claim = [{ measure = "inertia-ratio", least = 3.3, most = 3.7 }]
+claim = [{ measure = "inertia-ratio", least = 1.05, most = 1.3 }]
 show = ["inertia-ratio"]
 
 [[step]]

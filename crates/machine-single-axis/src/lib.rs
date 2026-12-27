@@ -65,7 +65,9 @@ pub const HAND_VALUES: [&str; 6] = [
 /// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
 pub fn hand_config() -> Config {
     let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
-    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    HAND_VALUES.iter().chain(&sim_core::testkit::HAND_DRIVE_TRAIN).for_each(|v| cfg.set_text(v).unwrap());
+    cfg.set_text("drive.velocity_kp_nm_s_rad = 0.025").unwrap();
+    cfg.set_text("drive.friction_feedforward_torque_nm = [0.084, 0.192]").unwrap();
     cfg
 }
 
@@ -136,6 +138,8 @@ pub struct SingleAxis {
     /// The belt's width, for the scene, m.
     belt_width: f64,
     dwelling: bool,
+    /// What the process adds to `process` along a path's feed move (`Machine::set_feed_force`), N.
+    feed_force: Option<f64>,
     /// An obstacle's push on the carriage towards +x (`Machine::set_tool_force`), held until changed.
     push: f64,
     /// A force between the carriage and its rail or belt (`Machine::set_axis_force`).
@@ -254,6 +258,7 @@ impl SingleAxis {
             chain: CableChain::from_config(cfg)?,
             process: if cfg.bool("effects.process_force")? { process } else { 0.0 },
             dwelling: false,
+            feed_force: None,
             push: 0.0,
             axis_push: 0.0,
             brake: HoldingBrake::from_config(cfg, j_rotor)?,
@@ -366,6 +371,15 @@ impl SingleAxis {
         self.friction.load_scale(self.m() * self.g_normal, self.m_carriage * self.g_normal)
     }
 
+    /// The process force on the carriage: while the cycle dwells, and along a path's feed moves.
+    fn process_force(&self) -> f64 {
+        match self.feed_force {
+            Some(more) => self.process + more,
+            None if self.dwelling => self.process,
+            None => 0.0,
+        }
+    }
+
     /// Force of the end stops on the carriage.
     fn stop_force(&self, x: f64, v: f64) -> f64 {
         self.stops.force(x, v, self.axes[0].max)
@@ -373,10 +387,9 @@ impl SingleAxis {
 
     /// What the cable chain and the process put on the carriage at x and v, beside the chain's inertia and
     /// weight: the chain's drag (it fades out at rest like the guide friction's Stribeck speed), what picking
-    /// up chain costs (see `CableChain::mass`), and the process force while the cycle dwells.
+    /// up chain costs (see `CableChain::mass`), and the process force.
     fn extra_force(&self, x: f64, v: f64) -> f64 {
-        let process = if self.dwelling { self.process } else { 0.0 };
-        process
+        self.process_force()
             - self.chain.drag(v, self.friction.stribeck_v)
             - self.balance.drag(0, x, v)
             - 0.5 * self.chain.mass(x).1 * v * v
@@ -501,7 +514,7 @@ impl SingleAxis {
             let loss = (into - out) / ratio;
             (loss, loss * speed, self.brake.torque(self.brake_engaged, speed, s[3]).0, self.mesh.force(x) * v, 0.0)
         };
-        let process_in = if self.dwelling { self.process * v } else { 0.0 };
+        let process_in = self.process_force() * v;
         let other = (torque[0] - self.ripple.apply(torque[0], angle)) * speed - mesh_in - process_in;
         let stops = self.stops.loss_power(x, v, self.axes[0].max);
         // The gearbox's drag acts on the rotor but is the gearbox's loss.
@@ -658,6 +671,35 @@ impl SingleAxis {
 }
 
 impl Machine for SingleAxis {
+    /// Carriage and payload on the inclined rail; the pulleys with the belt lumped on them move with the carriage.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model, Motor};
+        if !self.balance.is_empty() {
+            return Err("error-export-coupled");
+        }
+        let joint = AxisJoint {
+            name: self.axes[0].id.into(),
+            axis: [self.incline.cos(), 0.0, self.incline.sin()],
+            range: Some((self.axes[0].min, self.axes[0].max)),
+            machine_axis: Some(0),
+            inertia: self.j_pulley / (self.r * self.r),
+            viscous: if self.friction.on { self.friction.viscous } else { 0.0 },
+            coulomb: if self.friction.on { self.friction.coulomb } else { 0.0 },
+            ..Default::default()
+        };
+        let mut bodies = vec![Body::sliding("carriage", None, self.m_carriage, joint)];
+        let payload = self.payload_share * self.m_payload;
+        if payload > 0.0 {
+            bodies.push(Body::payload(0, payload, [0.0; 3], [[0.0; 3]; 3]));
+        }
+        let motor = Motor {
+            per: vec![(0, self.gearbox.ratio / self.r)],
+            inertia: self.j_rotor,
+            viscous: self.shaft.viscous,
+            coulomb: self.shaft.coulomb,
+        };
+        Ok(Model { gravity: self.g_along.hypot(self.g_normal), bodies, motors: vec![motor], ..Default::default() })
+    }
     /// In the axis's frame: x along it, z across it (gravity has g sin(incline) along -x and g cos(incline) along -z).
     /// The carriage, its payload and the chain's moving run along x, the pulley and the rotor turning about y,
     /// positive as x grows.
@@ -677,7 +719,7 @@ impl Machine for SingleAxis {
             inertia: sim_components::base::point_inertia(self.m() + chain, [x, 0.0, 0.0]),
             gravity: [-self.g_along, 0.0, -self.g_normal],
             // An obstacle's push is not in it: a compliant base takes it through the tool's shift (`base::Based`).
-            external: [if self.dwelling { self.process } else { 0.0 }, 0.0, 0.0],
+            external: [self.process_force(), 0.0, 0.0],
             external_at: [x, 0.0, 0.0],
         };
         // The counterweight hangs plumb; without gravity to say so, the incline does.
@@ -773,7 +815,8 @@ impl Machine for SingleAxis {
 
     fn feedforward_torque(&self, pos: &[f64], acc: &[f64], out: &mut [f64]) {
         let mass = self.moved(pos[0]) + self.j() / (self.r * self.r);
-        out[0] = (mass * acc[0] + self.weight(pos[0])) * self.r / self.gearbox.ratio;
+        let fed = self.feed_force.map_or(0.0, |_| self.process_force());
+        out[0] = (mass * acc[0] + self.weight(pos[0]) - fed) * self.r / self.gearbox.ratio;
     }
 
     /// T2 - T1 = F, the force on the carriage and what it carries (without pulley and rotor), and the belt keeps its
@@ -819,6 +862,9 @@ impl Machine for SingleAxis {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.feed_force = force.map(|f| f[0]);
     }
     /// The push acts on the carriage, the tool, in either model; its power is the budget's crash row, not the
     /// process's.
@@ -1195,8 +1241,8 @@ impl Machine for SingleAxis {
                 [down - 0.02, behind + 0.03, foot[0][2] + 0.02],
                 [down, behind, foot[0][2] - 0.12],
                 [down, behind, floor + 0.08],
-                [down, behind + 0.1, floor + 0.005],
-                [down, behind + 0.3, floor + 0.005],
+                [down, behind + 0.1, floor + 0.01],
+                [down, behind + 0.3, floor + 0.01],
             ],
         );
         out.parts.extend(self.on_carriage(x));
@@ -1229,8 +1275,7 @@ impl Machine for SingleAxis {
         on(cx + 0.03, self.r, [tension[1], 0.0, 0.0], "force-belt");
         on(cx, 0.045, [-friction, 0.0, self.m() * self.g_normal], "force-guide");
         on(cx, 0.06, [self.stop_force(x, v), 0.0, 0.0], "force-stop");
-        let process = if self.dwelling { self.process } else { 0.0 };
-        on(cx, 0.075, [process, 0.0, 0.0], "force-process");
+        on(cx, 0.075, [self.process_force(), 0.0, 0.0], "force-process");
         on(cx, 0.09, [self.push + self.axis_push, 0.0, 0.0], "force-contact");
     }
 
@@ -1239,6 +1284,10 @@ impl Machine for SingleAxis {
         Some(apply(&self.rise(), [self.span_min + tool_pose[0], -0.03, 0.06]))
     }
 
+    /// The carriage runs on its beam; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-guide")
+    }
     /// The carriage and the payload on it, where `scene` draws them, without drawing the rest: the live check asks for
     /// them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

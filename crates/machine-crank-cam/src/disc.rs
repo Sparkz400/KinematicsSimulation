@@ -431,6 +431,10 @@ impl Mechanism for DiscCam {
         .collect()
     }
 
+    /// The follower rides on the cam; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-cam")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["follower", "payload"]
     }
