@@ -205,3 +205,19 @@ fn coupled_loops_have_no_more_margin_than_each_alone() {
     let disk = together.iter().map(|(_, _, t)| t.disk.0).fold(f64::INFINITY, f64::min);
     assert!(disk > 0.0 && disk <= least * 1.02, "{disk} {least}");
 }
+
+/// A cutting force set while its switch is off does nothing to the cycle: said first, and gone once the switch is on.
+#[test]
+fn a_cutting_force_without_its_switch_is_named() {
+    let entry = sim_machines::find("t-gantry").unwrap();
+    let named = |edits: &[&str]| {
+        let mut cfg = entry.config();
+        edits.iter().for_each(|e| sim_components::set_config_text(entry, &mut cfg, e).unwrap());
+        let all = left_out(entry, &cfg).unwrap();
+        all.iter().position(|l| l.effect == "process_force")
+    };
+    let force = "process.force_tangential_n = 100.0";
+    assert_eq!(named(&[]), None);
+    assert_eq!(named(&[force]), Some(0));
+    assert_eq!(named(&[force, "effects.process_force = true"]), None);
+}

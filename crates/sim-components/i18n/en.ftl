@@ -385,7 +385,7 @@ effect-cable_chain = Cable chain
 group-cable_chain = Cable chain
 param-length_at_zero_m = Chain length carried at x = 0 [m]
 param-drag_n = Drag force [N]
-effect-process_force = Process force during dwells
+effect-process_force = Process force, in dwells and along feed moves
 group-process = Process
 param-force_x_n = Force on the tool in X [N]
 effect-holding_brake = Motor holding brakes (while drives are disabled)

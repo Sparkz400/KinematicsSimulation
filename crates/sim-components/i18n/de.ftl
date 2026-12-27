@@ -385,7 +385,7 @@ effect-cable_chain = Energiekette
 group-cable_chain = Energiekette
 param-length_at_zero_m = Mitbewegte Kettenlänge bei x = 0 [m]
 param-drag_n = Schleppkraft [N]
-effect-process_force = Prozesskraft während der Verweilzeit
+effect-process_force = Prozesskraft, in Verweilzeiten und entlang von Vorschubbewegungen
 group-process = Prozess
 param-force_x_n = Kraft am Werkzeug in X [N]
 effect-holding_brake = Motor-Haltebremsen (bei gesperrten Antrieben)

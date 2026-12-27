@@ -1086,8 +1086,8 @@ hoist, S210 drives), its wheel or drum the lever: 32:1 on 80 mm wheels, 25:1 on 
   lowering and hoisting travels and changes the rope's length at once, so every drive moves from the start. Shaped,
   every verdict passes (residual sway 4.4 mm, the rope 2718 N at most and never below its least tension, the hoist brake
   loaded to 5.4 of 10 N m); unshaped, the load is left swinging by 0.30 m and `residual-sway` fails (its warm start
-  converges on the default cycle, 0.032 K; with `effects.hook_block` the sway one pass leaves carries into the next and
-  the verdict `thermal-cycle-repeat` names it). A workshop crane's real cycle over the runway takes a minute: a segment's target of [8.0, 4.0, 1.0].
+  converges on the default cycle, 0.032 K; with `effects.hook_block` the sway one pass leaves carries into the next, so
+  it settles over three passes together at best; where not even that, the verdict `thermal-cycle-repeat` names it). A workshop crane's real cycle over the runway takes a minute: a segment's target of [8.0, 4.0, 1.0].
 - **The drives' velocity loops** of bridge and trolley share one gain, 0.15 N m s/rad, tuned for the elastic drives; on the rigid drives, as shipped,
   they cross over at 4.5 and 30.8 Hz. The hoist's is measured at rest under the 265 kg (`sim-cli margins`) with the gearbox's efficiency effect off: with it on, the 94 % gearbox's efficiency, faded in below 0.5 W, is a damper of 2601² ln(1 / 0.94) / 0.5 W = 0.84e6 N s/m at the rope, 3.3 N m s/rad at the motor, which the test torque does not break away from, and the loop shows no gain crossover. Without the gear's losses, with a tenth of the hoist's own rated torque (0.86 N m) as the test torque, it crosses over at 35.4 Hz with 81.7° and 24.10 dB (at 0.32 N m, a tenth of the shared drive's rating: 2.1 Hz, 68.1°, 26.65 dB, where the motor's friction damps the smaller signal more).
 - **Verdicts of its own:** `rope-max-tension` (the highest tension against `rope.breaking_load_n` / `safety_factor`,
