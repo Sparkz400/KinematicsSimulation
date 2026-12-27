@@ -2,6 +2,7 @@
 //! per motor. It works on any machine through the machine interface.
 
 use crate::conveyor::{Conveyor, Pass, Planned};
+use crate::coupling::Attached;
 use crate::drive::{Drive, DriveMode, DriveParams, Motor, WINDING_STATES, quantise, shared_dc_link};
 use crate::fault::{self, Fault, Monitor, Watch};
 use crate::path::{self, Piece};
@@ -28,6 +29,9 @@ pub enum Command {
     /// A path given as poses at times (seconds from its start, the first at 0 and at the present
     /// setpoint, the last at rest). The controller runs a smooth curve through them.
     Trajectory(Vec<(f64, Vec<f64>)>),
+    /// `Trajectory` with the times, from its start, between which it moves at a feed: there the process force acts
+    /// (`process::PathForce`). `Sim::planned_command` has them for a program it planned.
+    FedTrajectory(Vec<(f64, Vec<f64>)>, Vec<[f64; 2]>),
     /// `Trajectory` with the speed and acceleration at every point given (`trace::replay` of a trace that carries the
     /// tool's setpoints): a quintic through them (Hermite interpolation of position, speed and acceleration), so that at
     /// the points the setpoints are exactly those given.
@@ -85,6 +89,11 @@ struct Segment {
     /// With effects.gripper_time: how long the gripper takes to come to `payload` (`Gripper`), ticks; 0 without.
     #[serde(default)]
     grip_ticks: u64,
+    /// With `[tool_changer]`: the tool on it once this segment has arrived (0: none), and how long it couples, ticks.
+    #[serde(default)]
+    tool: usize,
+    #[serde(default)]
+    couple_ticks: u64,
     /// With `via`: the path to the target, planned where the segment starts (see `via_pieces`): by `path::plan`, or
     /// with `profile.cycle_timing = "time_optimal"` by `path::plan_time_optimal`.
     path: Option<Vec<Piece>>,
@@ -115,8 +124,9 @@ impl Segment {
 
     /// Whether something happens at its target, for which the tool has to be there: a dwell, the gripper (the payload is
     /// `attached` now or not), a press, a valve's command or a wait for its sensors.
-    fn acts(&self, attached: bool) -> bool {
+    fn acts(&self, attached: bool, tool: usize) -> bool {
         self.dwell_ticks > 0
+            || self.tool != tool
             || self.payload != attached
             || self.press.is_some()
             || !self.valves.is_empty()
@@ -350,6 +360,9 @@ pub struct Controller {
     /// How far a planned path may leave its lines and arcs for transition curves (`path`) and to round a corner between
     /// two lines (`corner`).
     path_tolerance: path::Tolerance,
+    /// The times of the path under way between which it moves at a feed (`Command::FedTrajectory`).
+    #[serde(default)]
+    feeds: Vec<[f64; 2]>,
     /// `profile.feed_override`: the factor on the programmed feed of the moves of a program (`plan_program`); 1 where the
     /// config has none.
     #[serde(default = "no_override")]
@@ -377,6 +390,12 @@ pub struct Controller {
     /// (`payload_share`). A length of 0, as a snapshot from before has it, is a step at the end.
     #[serde(default)]
     grip_span: (f64, f64),
+    /// `[tool_changer]`: the tool on it (0: none), and the change under way: the tick it is done at, the tool it then has,
+    /// its start and length, s.
+    #[serde(default)]
+    tool: usize,
+    #[serde(default)]
+    tooling: Option<(u64, usize, f64, f64)>,
     /// The ticks of the dwell under way (`dwell_progress`): its segment's `dwell_s`, or the gripper's time if longer.
     #[serde(default)]
     dwell_ticks: u64,
@@ -462,6 +481,9 @@ pub struct Controller {
     /// Each motor's moment of inertia in the rigid model at the start pose, for the constant-inertia torque
     /// feedforward (`rigid_inertias`); empty while no drive uses it.
     inertias: Vec<f64>,
+    /// What the shaft attachments (`[[coupling]]`) add to it, which the machine's own model does not know of.
+    #[serde(default)]
+    attached: Attached,
     /// effects.load_encoder: the step of the load-side scales (`drive.load_encoder_step`, in the tool axes' units, 0
     /// ideal) on which the position loops close; `None` off, on the motor encoders.
     load_encoder: Option<f64>,
@@ -568,6 +590,13 @@ pub fn rigid_inertias(machine: &dyn Machine, pose: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// `rigid_inertias` with what the shaft attachments `attached` add to each motor's (none given: none).
+pub(crate) fn inertias_with(machine: &dyn Machine, pose: &[f64], attached: &[f64]) -> Vec<f64> {
+    let mut out = rigid_inertias(machine, pose);
+    out.iter_mut().zip(attached).for_each(|(inertia, more)| *inertia += more);
+    out
+}
+
 /// Per motor the most jerk (motor units per s^3) the axes' jerk limits give it at a tool pose: sum over the axes of
 /// |d motor / d axis| times the axis's limit, the motor's travel per axis by central differences of the inverse
 /// kinematics (over 1e-6 of the axis's range). Linear at the pose: the speed and acceleration terms of a curved
@@ -630,6 +659,7 @@ impl Controller {
             dc_link_rooms: Vec::new(),
             friction_signals: Vec::new(),
             path_tolerance: path::Tolerance::default(),
+            feeds: Vec::new(),
             feed_override: 1.0,
             cycle_time_optimal: false,
             segments: Vec::new(),
@@ -642,6 +672,8 @@ impl Controller {
             valves: machine.valves().into_iter().map(|(_, command)| command).collect(),
             gripping: None,
             grip_span: (0.0, 0.0),
+            tool: 0,
+            tooling: None,
             dwell_ticks: 0,
             drives: Vec::new(),
             set_pos: vec![0.0; axes],
@@ -678,6 +710,7 @@ impl Controller {
             clock: 0.0,
             history: Default::default(),
             inertias: Vec::new(),
+            attached: Attached::default(),
             load_encoder: None,
             cam: None,
             cam_master: 0.0,
@@ -739,6 +772,7 @@ impl Controller {
         // another pose; a machine built at rest moved 1.2 um in its first 0.2 s while its drives settled.
         let (mut hold, mut ff) = (vec![0.0; motors], vec![0.0; motors]);
         machine.equilibrium(at.unwrap_or(&self.set_pos), &mut Vec::new(), &mut hold);
+        hold.iter_mut().zip(&self.attached.start).for_each(|(hold, more)| *hold += more);
         self.torque_feedforward(machine, &self.set_pos, &self.set_vel, &self.set_acc, &vec![0.0; motors], &mut ff);
         // A winding that was warm stays warm, and a DC link keeps its charge. The current that holds the load comes
         // out of that charge (L i^2 / 2); below the bus level the rectifier makes it up at the next step. Without the DC
@@ -849,8 +883,9 @@ impl Controller {
         };
         let ss1_time =
             if cfg.get("drive.ss1_time_s").is_ok() { cfg.positive("drive.ss1_time_s")? } else { f64::INFINITY };
+        let attached = Attached::new(cfg, machine)?;
         let inertias = if motor_params.iter().any(|p| p.precontrol.constant_inertia) {
-            rigid_inertias(machine, &cfg.f64s("start.pose")?)
+            inertias_with(machine, &cfg.f64s("start.pose")?, &attached.inertia)
         } else {
             Vec::new()
         };
@@ -942,6 +977,11 @@ impl Controller {
         let force_control = press::ForceControl::from_config(cfg, workpiece.as_ref())?;
         let liquid = crate::liquid::Liquid::from_config(cfg)?;
         let gripper = crate::gripper::Gripper::from_config(cfg)?;
+        let tools = match crate::tool_changer::names(cfg)? {
+            Some(names) => Some((names, cfg.non_negative("tool_changer.couple_s")?)),
+            None => None,
+        };
+        let mut named: Vec<Option<usize>> = Vec::new();
         for (i, segment) in cfg.array("cycle.segment")?.iter().enumerate() {
             let bad = || ConfigError::Invalid(format!("cycle.segment[{i}]"));
             let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
@@ -1015,11 +1055,23 @@ impl Controller {
             let grip_ticks = gripper
                 .map_or(0.0, |g| ((if payload { g.close_s } else { g.open_s }) / profile_cycle - 1e-9).ceil())
                 as u64;
+            let tool = match (segment.get("tool"), &tools) {
+                (None, _) => None,
+                (Some(_), None) => return Err(ConfigError::Missing("tool_changer".into())),
+                (Some(name), Some((names, _))) => {
+                    let place = |name: &str| names.iter().position(|n| n == name).map(|p| p + 1);
+                    let of = name.as_str().and_then(|name| if name.is_empty() { Some(0) } else { place(name) });
+                    Some(of.ok_or_else(|| ConfigError::Invalid(format!("cycle.segment[{i}].tool")))?)
+                }
+            };
+            named.push(tool);
             segments.push(Segment {
                 valves,
                 wait,
                 target,
                 grip_ticks,
+                tool: 0,
+                couple_ticks: 0,
                 dwell_ticks: (segment
                     .get("dwell_s")
                     .and_then(number)
@@ -1045,6 +1097,22 @@ impl Controller {
                 end[f.axis] += f.direction * order.max_travel;
                 if !in_range(machine, &end) {
                     return Err(range_error(machine, &end, format!("cycle.segment[{i}].press.max_travel_m")));
+                }
+            }
+        }
+        // A segment that names no tool keeps the one before it, the cycle running round.
+        if let Some((_, couple_s)) = &tools {
+            let mut tool = named.iter().rev().find_map(|t| *t).unwrap_or(0);
+            for i in 0..segments.len() {
+                let (last, before) = (tool, segments[(i + segments.len() - 1) % segments.len()].payload);
+                tool = named[i].unwrap_or(tool);
+                segments[i].tool = tool;
+                if tool != last {
+                    // One tool has to be put down before the next is taken, and neither with a part in it.
+                    if (tool != 0 && last != 0) || before || segments[i].payload {
+                        return Err(ConfigError::Part("tool-changer-order", format!("cycle.segment[{i}].tool")));
+                    }
+                    segments[i].couple_ticks = (couple_s / profile_cycle - 1e-9).ceil() as u64;
                 }
             }
         }
@@ -1129,7 +1197,7 @@ impl Controller {
         let start_pose = cfg.f64s("start.pose")?;
         let trains = machine.trains(&start_pose);
         let jerks = motor_jerks(machine, &start_pose);
-        let speed_kept = rigid_inertias(machine, &start_pose)
+        let speed_kept = inertias_with(machine, &start_pose, &attached.inertia)
             .iter()
             .zip(&motor_params)
             .enumerate()
@@ -1162,6 +1230,7 @@ impl Controller {
             speed_kept,
             loops,
             cycle: Vec::new(),
+            attached: attached.inertia.clone(),
         };
         // A path through via points has to be one the planner times, from where the segment before ends (timed as fast as
         // the motors allow: `cycle_budgets`).
@@ -1227,6 +1296,13 @@ impl Controller {
         (self.n_velocity, self.n_position, self.n_profile) = (n_velocity, n_position, n_profile);
         (self.profile_cycle, self.setpoint_ticks, self.params, self.segments) =
             (profile_cycle, setpoint_ticks, params, segments);
+        // Before its first pass a cycle has on the changer what the pass ends with.
+        if self.cycle.is_none() && self.passes == 0 {
+            self.tool = self.segments.last().map_or(0, |s| s.tool);
+        }
+        let most = tools.map_or(0, |(names, _)| names.len());
+        self.tool = self.tool.min(most);
+        self.tooling = self.tooling.filter(|t| t.1 <= most);
         self.motor_params = motor_params;
         // A rebuilt supply is the healthy one: the faults in force are put on it again.
         self.supply_built.clear();
@@ -1235,7 +1311,7 @@ impl Controller {
         (self.fault_settings, self.monitoring) = (fault_settings, monitoring);
         (self.brake_delays, self.ss1_time) = (brake_delays, ss1_time);
         self.watch.resize(self.motor_params.len(), Watch::default());
-        (self.inertias, self.load_encoder) = (inertias, load_encoder);
+        (self.inertias, self.attached, self.load_encoder) = (inertias, attached, load_encoder);
         self.blend_time = blend_time;
         (self.path_tolerance, self.cycle_time_optimal, self.plan_limits) =
             (path_tolerance, cycle_time_optimal, plan_limits);
@@ -1307,6 +1383,9 @@ impl Controller {
             plan.key = plan_key(&plan.motion, plan.pass.as_ref().map(|(pass, _)| pass), plan.first);
         }
         if let Some((at, _)) = &mut self.gripping {
+            scale(at);
+        }
+        if let Some((at, ..)) = &mut self.tooling {
             scale(at);
         }
         self.dwell_ticks = (self.dwell_ticks as f64 * ratio).round() as u64;
@@ -1442,6 +1521,10 @@ impl Controller {
                 self.motion = Motion::Following { from: self.raw_pos.clone(), to: target, start_tick: u64::MAX };
             }
             Command::Trajectory(points) => self.command_trajectory(points, None, machine)?,
+            Command::FedTrajectory(points, feeds) => {
+                self.command_trajectory(points, None, machine)?;
+                self.feeds = feeds;
+            }
             Command::RatedTrajectory(points, speeds, accelerations) => {
                 let fits = |rates: &[Vec<f64>]| {
                     rates.len() == points.len() && rates.iter().all(|r| r.len() == self.set_pos.len())
@@ -1490,6 +1573,7 @@ impl Controller {
             }
             None => trajectory(points, self.spline_c2),
         };
+        self.feeds.clear();
         Ok(())
     }
 
@@ -1642,7 +1726,10 @@ impl Controller {
         let n = self.drives.len();
         let (links, each) = if self.params.shared_dc_link { (1, n) } else { (n, 1) };
         let mut held: Vec<[f64; 2]> = (0..links)
-            .map(|k| [self.motor_params[k].dc_capacitance * each as f64, self.drives[k].dc_voltage])
+            .map(|k| {
+                let own = self.motor_params[k..k + each].iter().map(|p| p.dc_capacitance).sum();
+                [own, self.drives[k].dc_voltage]
+            })
             .collect();
         let node = crate::drive::common_node(&held, open, ohm, dt);
         let mut drawn = 0.0;
@@ -1727,7 +1814,7 @@ impl Controller {
             torque[k] = drive.torque;
         }
         if self.params.shared_dc_link {
-            shared_dc_link(&self.params, &mut self.drives);
+            shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
         }
         self.track_stop(step, machine, state);
         if ramps.iter().all(Option::is_none) {
@@ -1781,14 +1868,17 @@ impl Controller {
     /// G61 or G64. A run with a feed is planned within the axis limits with the speed along the path of each piece
     /// capped at its own feed times `profile.feed_override` (`path::plan_feeds`); one without as `plan_path` plans it, as
     /// fast as the motors allow with `time_optimal`. A dwell (G4) holds the last pose for its time, in whole profile
-    /// cycles, as a cycle segment's dwell does. A program without a move is refused (`error-path`).
+    /// cycles, as a cycle segment's dwell does. A program without a move is refused (`error-path`). `feeds` takes the times
+    /// between which it moves at a feed.
     pub(crate) fn plan_program(
         &self,
         machine: &dyn Machine,
         runs: &[crate::program::Run],
         time_optimal: bool,
         budgets: &cycle::Budgets,
+        feeds: &mut Vec<[f64; 2]>,
     ) -> std::result::Result<Vec<(f64, Vec<f64>)>, CommandError> {
+        feeds.clear();
         // The dwells alone are counted first, so that a program of dwells is refused before any of them is allocated.
         let dwelt: f64 = runs.iter().map(|r| (r.dwell_s / self.profile_cycle).round()).sum();
         if dwelt > crate::path::PLAN_POINTS_MOST {
@@ -1822,6 +1912,9 @@ impl Controller {
             }
             // Each plan starts at its start at 0 s, which the one before has as its end.
             points.extend(planned.into_iter().skip(1).map(|(t, pose)| (t0 + t, pose)));
+            if run.feed.is_some() {
+                feeds.push([t0, points[points.len() - 1].0]);
+            }
         }
         if !moves {
             return Err(CommandError { key: "error-path" });
@@ -1946,8 +2039,7 @@ impl Controller {
     }
 
     /// `path_deviation` per run of a program (`plan_program`: each run from where the one before ends, a run with a
-    /// feed within the axis limits). A run with a feed reads as without its feeds (`path::deviation`): never lower
-    /// than its own path's.
+    /// feed within the axis limits).
     pub fn program_deviations(
         &self,
         machine: &dyn Machine,
@@ -1972,13 +2064,22 @@ impl Controller {
                     machine.setpoint_slack(),
                 )?
             } else {
-                path::deviation(machine.axes(), &start, &run.pieces, tolerance, machine.setpoint_slack())?
+                let feeds = caps.as_deref().unwrap_or(&[]);
+                path::deviation_fed(machine.axes(), &start, &run.pieces, feeds, tolerance, machine.setpoint_slack())?
             });
             if let Some((_, end)) = planned.last() {
                 start.clone_from(end);
             }
         }
         Ok(out)
+    }
+
+    /// The planned speed of each axis while a path moves at a feed (`Command::FedTrajectory`).
+    pub fn feeding(&self) -> Option<&[f64]> {
+        let Motion::Trajectory { start_tick, .. } = &self.motion else { return None };
+        let t = self.tick.checked_sub(*start_tick)? as f64 * self.profile_cycle;
+        (self.cycle.is_none() && self.feeds.iter().any(|[from, to]| (*from..=*to).contains(&t)))
+            .then_some(&self.set_vel)
     }
 
     /// True while a move, a dwell or the cycle is under way.
@@ -2044,9 +2145,11 @@ impl Controller {
         self.params.torque_curve(speed)
     }
 
-    /// The torque motor `k`'s drive can give at a motor speed: (lowest, highest).
-    pub fn motor_torque_curve(&self, k: usize, speed: f64) -> (f64, f64) {
-        self.drive_params_of(k).torque_curve(speed)
+    /// The torque motor `k`'s drive can give at a motor speed: (lowest, highest). Without `search` one it reaches at least
+    /// (`DriveParams::curve`).
+    pub fn motor_torque_curve(&self, k: usize, speed: f64, search: bool) -> (f64, f64) {
+        let p = self.drive_params_of(k);
+        p.curve(speed, p.max_voltage, search)
     }
 
     /// What the plan does at its last cycle.
@@ -2064,7 +2167,7 @@ impl Controller {
                 Some(last) if over(*start_tick, last.0) => Phase::Settle,
                 _ => Phase::Move { torque: self.cycle_time_optimal },
             },
-            Motion::Dwell { .. } if self.gripping.is_some() => Phase::Gripper,
+            Motion::Dwell { .. } if self.gripping.is_some() || self.tooling.is_some() => Phase::Gripper,
             Motion::Dwell { until_tick: u64::MAX } => Phase::Wait,
             Motion::Dwell { .. } => Phase::Dwell,
             Motion::Held { .. } => Phase::Wait,
@@ -2159,7 +2262,7 @@ impl Controller {
         let moves = crate::disturb::jacobian(machine, &angle);
         let train = crate::disturb::compliance(machine, &angle, f.axis).map_or(0.0, |c| c[f.axis][f.axis]);
         let fixed = train + 1.0 / f.stiffest;
-        let inertias = rigid_inertias(machine, at);
+        let inertias = inertias_with(machine, at, &self.attached.inertia);
         Some(press::margin_deg(f.gain, dead, |w| {
             // The force on the axis comes to each motor through its travel per radian, and its give back the same way.
             let mut out = [fixed, 0.0];
@@ -2278,7 +2381,13 @@ impl Controller {
             self.gripping = Some((tick + grip, s.payload));
             self.grip_span = (self.clock, grip as f64 * self.profile_cycle);
         }
-        self.dwell_ticks = s.dwell_ticks.max(grip);
+        let couple = if s.tool != self.tool { s.couple_ticks } else { 0 };
+        if couple == 0 {
+            self.tool = s.tool;
+        } else {
+            self.tooling = Some((tick + couple, s.tool, self.clock, couple as f64 * self.profile_cycle));
+        }
+        self.dwell_ticks = s.dwell_ticks.max(grip).max(couple);
         self.arrived(i, tick)
     }
 
@@ -2314,6 +2423,15 @@ impl Controller {
         let now = self.base_step as f64 * self.profile_cycle / self.n_profile as f64;
         let done = ((now - start) / length).clamp(0.0, 1.0);
         if holds { done } else { 1.0 - done }
+    }
+
+    /// `[tool_changer]`: the tool on it (0: none) and how much of it: all, or rising and falling evenly while it couples and
+    /// lets go, as `payload_share`.
+    pub fn tool_on(&self) -> (usize, f64) {
+        let Some((_, next, start, length)) = self.tooling else { return (self.tool, 1.0) };
+        let now = self.base_step as f64 * self.profile_cycle / self.n_profile as f64;
+        let done = ((now - start) / length).clamp(0.0, 1.0);
+        if next == 0 { (self.tool, 1.0 - done) } else { (next, done) }
     }
 
     /// Whether `other` (from a snapshot) has the per-axis and per-motor vectors of this controller, so that taking it
@@ -2371,6 +2489,11 @@ impl Controller {
     /// The limits the time-optimal plan keeps beside the motors' (`path::PlanLimits`), as the config gives them.
     pub fn plan_limits(&self) -> &path::PlanLimits {
         &self.plan_limits
+    }
+
+    /// What the shaft attachments (`[[coupling]]`) add to what the machine's own model knows.
+    pub(crate) fn attached(&self) -> &Attached {
+        &self.attached
     }
 
     /// Motor k's DC link room above the bus, J: 1/2 C (U_threshold^2 - U_bus^2) of its own ratings; None without them.
@@ -2560,7 +2683,7 @@ impl Controller {
                 *torque = drive.torque;
             }
             if self.params.shared_dc_link {
-                shared_dc_link(&self.params, &mut self.drives);
+                shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
             }
             self.track_stop(step, machine, state);
             return;
@@ -2755,7 +2878,7 @@ impl Controller {
             }
         }
         if self.params.shared_dc_link {
-            shared_dc_link(&self.params, &mut self.drives);
+            shared_dc_link(&self.params, &self.motor_params, &mut self.drives);
         }
         // A drive that trips on DC link overvoltage takes all drives off, as `Command::Disable` does. Its
         // `tripped` stays until `Command::Enable`; its DC link discharges as a disabled drive's does, and an enable
@@ -2779,6 +2902,11 @@ impl Controller {
         {
             (self.payload_attached, self.gripping) = (holds, None);
         }
+        if let Some((at, tool, ..)) = self.tooling
+            && tick >= at
+        {
+            (self.tool, self.tooling) = (tool, None);
+        }
         if matches!(self.motion, Motion::Idle) {
             self.next_cycle_segment(machine);
         }
@@ -2799,7 +2927,7 @@ impl Controller {
                 }
                 // With input shaping the setpoint arrives after the plan. Where the segment acts (`Segment::acts`),
                 // it waits for the setpoint: the tool is not there before.
-                let waits = self.cycle.is_some_and(|i| self.segments[i].acts(self.payload_attached));
+                let waits = self.cycle.is_some_and(|i| self.segments[i].acts(self.payload_attached, self.tool));
                 // The shaper's oldest copy is its whole length old, read between two stored cycles.
                 let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                 let arrival = mv.duration() + lag * dt;
@@ -2913,7 +3041,7 @@ impl Controller {
                     // A cycle segment's path arrives as a move does (see above): the gripper acts and the dwell starts
                     // once the shaped setpoint is there, where the segment waits for it.
                     if let Some(i) = self.cycle {
-                        let waits = self.segments[i].acts(self.payload_attached);
+                        let waits = self.segments[i].acts(self.payload_attached, self.tool);
                         let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                         self.motion = if t >= points[last].0 + lag * dt && !self.kept_back() {
                             self.arrive(i, tick)
@@ -3120,6 +3248,8 @@ impl Controller {
         for (k, torque) in out.iter_mut().enumerate() {
             if self.motor_params[k].precontrol.constant_inertia {
                 *torque = self.inertias[k] * motor_acc[k];
+            } else {
+                *torque += self.attached.inertia.get(k).copied().unwrap_or(0.0) * motor_acc[k];
             }
         }
     }
@@ -3454,7 +3584,7 @@ impl Controller {
         if self.blend_time <= 0.0
             || self.stopping
             || blending_already
-            || segment.acts(self.payload_attached)
+            || segment.acts(self.payload_attached, self.tool)
             || segment.stop.is_some()
         {
             return None;

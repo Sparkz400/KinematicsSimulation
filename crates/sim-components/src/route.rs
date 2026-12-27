@@ -525,6 +525,7 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
     }
     let list = |p: &[f64]| toml::Value::Array(p.iter().map(|x| toml::Value::Float(*x)).collect());
     // What the cycle as configured keeps between the machine's own parts: ways are blamed only for what they add.
+    let own_limit = crate::collision::own_limit(&resolved)?;
     let own_before = check_cycle(entry, cfg)?.and_then(|c| c.own).map(|o| o.clearance);
     let mut refused = "error-route-none";
     let mut sets: Vec<(Config, Vec<Rerouted>)> = Vec::new();
@@ -553,7 +554,7 @@ pub fn reroute_candidates(entry: &MachineEntry, cfg: &Config) -> Result<Vec<(Con
             routed.set("cycle.segment", toml::Value::Array(segments.clone()))?;
             match check_cycle(entry, &routed)? {
                 Some(c) if c.contact.is_none() && c.clearance >= clearance - 1e-9 => {
-                    if brings_own_too_close(own_before, c.own.as_ref().map(|o| o.clearance), clearance) {
+                    if brings_own_too_close(own_before, c.own.as_ref().map(|o| o.clearance), own_limit) {
                         refused = "error-route-own";
                     } else {
                         sets.push((routed, set));

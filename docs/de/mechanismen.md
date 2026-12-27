@@ -271,8 +271,8 @@ Schub längs der Schienen ist der der Zahnstange; den Rest teilen die Wagen als 
 die Führungsurteile, die eine Last gleich auf einen Satz von vier verteilen und den Satz als einen bewerten
 (`parts.axis = "<wagen>x4"`), diesen Wagen beurteilen: `guide-load` gegen `ratings.guide_max_load_n`, `guide-life` aus
 `ratings.guide_dynamic_load_rating_n` und der Geschwindigkeit der Schiene. Die Momente entscheiden die Größe: Auf dem
-Standardzyklus trägt der höchstbelastete Wagen in der Spitze 887 N gegen die 320 N, die ein Viertel des Gewichts gibt.
-Ausgeliefert: vier HIWIN HGH20CA (Katalog), 3584 N gegen 73360 N, eine Lebensdauer von 1,6 Millionen Stunden.
+Standardzyklus trägt der höchstbelastete Wagen in der Spitze 882 N gegen die 320 N, die ein Viertel des Gewichts gibt.
+Ausgeliefert: vier HIWIN HGH20CA (Katalog), 3526 N gegen 73360 N, eine Lebensdauer von 1,6 Millionen Stunden.
 
 Redundanz: sieben Gelenke für eine Werkzeuglage aus sechs. Im Werkzeugraum (`config/arm-on-track-tool.toml`) ist die
 Stellung der Schiene eine eigene Achse, `"j1"` vor denen der Lage in `kinematics.tool_axes`: sieben Achsen, die Schiene
@@ -398,7 +398,7 @@ gemeinsamen Prüfungen sind dieselben wie oben.
 | `disc-cam` | Kurvenscheibe: Grundkreis 60 mm, ein Rollenstößel von 2 kg (und ein Werkzeug von 1 kg), gegen seine Rückholfeder um 30 mm gehoben, 60 Umdrehungen je Minute | Planetengetriebe 10 | Scheibenwinkel (rad) | `disc-contact-force`, `disc-pressure-angle` |
 | `toggle-press` | Kniehebelpresse: Hebel von 150 mm in Linie zwischen Kopfstück und Stößel, eine Kurbel von 50 mm drückt das Knie über ein Pleuel von 250 mm, Stößel 20 kg und Werkzeug 8 kg, Hub 57,7 mm, Nennkraft 20 kN, Presskraft bis 12 kN | Planetengetriebe 10 | Kurbelwinkel (rad), 0 im Totpunkt der Hebel | `press-capacity`, `upper-link-force`, `lower-link-force`, `rod-force`, `frame-deflection` |
 | `toggle-press-screw` | dieselben Hebel, Stößel, Gestell und Prozess; das Knie auf der Mutter eines Kugelgewindetriebs 25 x 10, dessen Gehäuse mit Motor und Kupplung auf einem Schwenklager 320 mm neben dem gestreckten Knie schwenkt, Weg der Mutter im Zyklus 85 mm | Kupplung und Kugelgewindetrieb (Motor 5 N m, kein Getriebe) | Weg der Mutter auf der Spindel (m), 0 am Anschlag | `press-capacity`, `upper-link-force`, `lower-link-force`, `frame-deflection`; die der Spindel: `screw-speed`, `screw-buckling`, `screw-static`, `screw-dn`, `screw-life` |
-| `geneva-drive` | Rundschalttisch mit 6 Stationen über ein Malteserkreuz mit 6 Schlitzen, Kurbel 60 mm, Achsabstand 120 mm; Tisch 0,4 kg m² mit sechs Teilen zu 0,5 kg auf 200 mm; ein Schritt je Sekunde | Planetengetriebe 20 | Kurbelwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
+| `geneva-drive` | Rundschalttisch mit 6 Stationen über ein Malteserkreuz mit 6 Schlitzen, Kurbel 60 mm, Achsabstand 120 mm; Tisch 0,49 kg m² mit sechs Teilen zu 0,5 kg auf 200 mm; ein Schritt je Sekunde | Planetengetriebe 20 | Kurbelwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 | `cam-indexer` | derselbe Tisch über ein Kurvenschrittgetriebe (Rollenkurve, modifizierter Sinus über 120° der Kurvendrehung, Rollen auf 80 mm) | Planetengetriebe 20 | Kurvenwinkel (rad), 0 in der Mitte eines Schritts | `indexer-contact-force`, `index-accuracy`, `index-settling` |
 
 **Schubkurbel.** Der Abstand des Schiebers vom Kurbelmittelpunkt ist x(θ) = r cos θ + √(l² − r² sin² θ), seine
@@ -560,8 +560,8 @@ weiter (`src/indexer.rs`).
   Drittel und zwei Drittel; das manchmal als Rast genannte „(n - 2) / (2n)“ ist der Anteil der Bewegung). Größtes
   Drehzahlverhältnis lambda / (1 - lambda) (2,414, 1, 0,620 für n = 4, 6, 8), größtes Beschleunigungsverhältnis 5,41, 1,35,
   0,700. Das Rad beginnt und endet in Ruhe, aber mit phi'' = ±tan(pi / n): Seine Beschleunigung springt, der Ruck ist
-  unendlich, und das Moment am Rad und die Kraft des Zapfens auf den Schlitz springen um J tan(pi / n) theta'² (12,5 N m und
-  121 N am mitgelieferten Tisch bei 60 Umdrehungen je Minute). Die Kurbel spürt den Sprung nicht (ihr Moment ist
+  unendlich, und das Moment am Rad und die Kraft des Zapfens auf den Schlitz springen um J tan(pi / n) theta'² (14,4 N m und
+  138 N am mitgelieferten Tisch bei 60 Umdrehungen je Minute). Die Kurbel spürt den Sprung nicht (ihr Moment ist
   J phi' phi'' theta'², und dort ist phi' = 0); der Tisch schon. Die Zapfenkraft ist das Moment am Rad durch den Abstand des
   Zapfens von der Radmitte, C sqrt(1 - 2 lambda cos x + lambda²), quer zum radialen Schlitz. In der Rast hält die
   Sperrscheibe das Rad.
@@ -571,7 +571,7 @@ weiter (`src/indexer.rs`).
   `indexer.index_angle_deg` ihrer Umdrehung und hält ihn über den Rest auf ihrem Raststeg. Kein Sprung der Beschleunigung an
   beiden Enden: Ihr Ruck ist endlich. Die Rollen auf dem Teilkreisradius des Rollensterns nehmen dessen Moment über diesen
   Radius auf, entlang der Normalen mit `indexer.cam_radius_m` (R_c): tan α = r_p φ' / R_c, N = F / cos α (mitgeliefert: α = 35°
-  an der schnellsten Stelle; die größte Kraft, in der Verzögerung, 2,1 % mehr: 359,8 N gegen 352,5 N bei 60 Teilungen je Minute).
+  an der schnellsten Stelle; die größte Kraft, in der Verzögerung, 2 % mehr: 418,6 N gegen 410,2 N bei 60 Teilungen je Minute).
 
 Das Rad, der Tisch und seine Teile (`mass.payload_kg` bei `table.station_radius_m`) ergeben J(theta) = J_driver + J_t phi'² und
 das Geschwindigkeitsglied J_t phi' phi'' theta'²; der Tisch liegt waagerecht, die Schwerkraft tut also nichts (ebenso
@@ -586,11 +586,13 @@ Das Signal `table.settling_time` ist die Zeit, die der Tisch nach einer mit der 
 über `ratings.index_settling_tolerance_m` hinaus schwingt (am Stationsradius), gelöst über 2000 Schritte mit der exakten Lösung
 des Schwingers für eine gehaltene Kraft: der letzte Zeitpunkt, zu dem die Verdrehung selbst in ihrem freien Abklingen nach der
 Teilung außerhalb des Bands liegt. Es springt um bis zu eine halbe Periode der Schwingung (5 ms), wo die Drehzahl des Antriebs
-eine weitere Spitze über das Band lässt. `index-settling` beurteilt es gegen `ratings.index_max_settling_s`. Am mitgelieferten
-Tisch (w_n = 620 rad/s, zeta 0,03) hinterlässt der Sprung des Malteserkreuzes 59 µrad, 11,9 µm, die bei 60 Teilungen je Minute
+eine weitere Spitze über das Band lässt. `index-settling` beurteilt es gegen `ratings.index_max_settling_s`. Am Tisch
+der Handrechnungen (w_n = 620 rad/s, zeta 0,03) hinterlässt der Sprung des Malteserkreuzes 59 µrad, 11,9 µm, die bei 60 Teilungen je Minute
 in 5,7 ms auf 10 µm abklingen (5,7 ms im Lauf; 8,9 und 9,3 ms vor dem 13. Dezember 2026, als die Hüllkurve der Schwingung
 genommen wurde) und in 56 ms im Servozyklus, der die Teilung mit bis zu 10 rad/s fährt (59 ms davor); der modifizierte Sinus des
-Kurvenschrittgetriebes hinterlässt 8 µrad (sein Ruck durch w_n³) und ist eingeschwungen, wenn die Teilung endet. Das
+Kurvenschrittgetriebes hinterlässt 8 µrad (sein Ruck durch w_n³) und ist eingeschwungen, wenn die Teilung endet. Der
+Tisch des mitgelieferten Malteserkreuzes ist steifer (8e5 N m/rad auf 0,61 kg m², 1145 rad/s): An beiden mitgelieferten
+Maschinen ist `index-settling` im Servozyklus und auf der Kurve 0. Das
 Schwingen wird neben der Dynamik gerechnet, nicht in ihr: Der Antrieb sieht es nicht. Mit `effects.table_twist` ist die
 Verdrehung ein eigenes passives Gelenk x: (J_d + J_t φ'²) θ'' + J_s φ' x'' + J_t φ' φ'' θ'² = Moment und
 J_s (φ' θ'' + x'' + φ'' θ'²) = −k x − c x', J_s der Tisch mit seinen Teilen, J_t mit dem Rad, c = 2 ζ √(k J_s); das Schwingen
@@ -684,9 +686,9 @@ k = 9,4e5 N/m, 150 N): Ihre Dehnung lässt Unterarm und Effektor hinter Säule u
 in r zurück, und der Effektor dreht sich aus seiner radialen Linie (`effector.direction_error`; beim Verweilen an einer
 Station geprüft, `effector-direction`); ein Trum, das seine ganze Vorspannung verliert, wird schlaff (`elbow-band-slack`,
 `wrist-band-slack` prüfen den Ausschlag gegen die Hälfte davon). Mit elastischen Getrieben (`effects.joint_elasticity`) sind
-Kupplung und Spindel des Hubs ebenfalls eine Feder (in Reihe 4,56e7 N/m am fernen Ende der Mutter; mit `effects.screw_stiffness_with_position`, mitgeliefert an, an der
-Stelle der Mutter): Die Säule schwingt darauf bei gehaltenem Läufer mit 432 Hz in der Höhe der Startpose (321 Hz am
-fernen Ende), und die größte Kraft der Spindel im Standardzyklus steigt von 171,9 N (starr) auf 184,5 N. Siehe die
+Kupplung und Spindel des Hubs ebenfalls eine Feder (in Reihe 2,98e7 N/m am fernen Ende der Mutter; mit `effects.screw_stiffness_with_position`, mitgeliefert an, an der
+Stelle der Mutter): Die Säule schwingt darauf bei gehaltenem Läufer mit 315 Hz in der Höhe der Startpose (259 Hz am
+fernen Ende), und die größte Kraft der Spindel im Standardzyklus steigt von 189,4 N (starr) auf 207,8 N. Siehe die
 [Modellreferenz](modellreferenz.md#wafer-handler) und die
 [Konfigurationsreferenz](../config-reference.md#wafer-handler).
 
@@ -888,14 +890,15 @@ u der Einheitsvektor vom Anlenkpunkt zum Ablaufpunkt.
 - Trommeln und Läufer der Winden drehen sich um `frame.winch_spin_axes` (sonst waagerecht und quer zur Richtung des
   Seils an der Winde; bei senkrechter die Achse der Rolle in Ruhe), und ihr Drall ist in der Last des Gestells.
 - Die zeitoptimale Planung hält die Kraft jedes Seils im Starrkörpermodell im Band (`cable.min_tension_n` bis zur
-  Nennkraft, `profile.tension_reserve` des Raums): Der Standardzyklus des ebenen Roboters braucht 1,684 s statt 1,653 s
-  ohne das Band, bei dem ein Seil bis auf 0,63 N fiel; cable-spatial 1,207 s statt 1,143 s.
+  Nennkraft, `profile.tension_reserve` des Raums): Der Standardzyklus des ebenen Roboters braucht 1,753 s, und
+  1,742 s mit geöffnetem Band (`cable.min_tension_n` 0,001, `cable.safety_factor` 1); cable-spatial 1,216 s und 1,180 s. Ohne
+  das Band fiel ein Seil des ebenen Roboters bis auf 0,63 N (17. November 2026).
 - Jede Winde ist ein `joint::RotaryJoint` in Metern Seil: Motor, Getriebe mit dem Trommelradius als Hebel, die Trägheit
   der Trommel, Reibung von Lagern und Rolle (`effects.winch_friction`), Anschläge bei leerer und voller Trommel.
   Elastisch sind Trommel und Läufer eigene Körper hinter der Feder des Getriebes; starr behalten die Seile ihre Länge,
   und die Trägheit der Winden kommt zu der der Plattform.
 - Die Zahnreibung der Getriebe (`effects.gearbox_mesh_friction`) hält (1 − eta) des Moments, das jedes Getriebe durchleitet, und
-  das Getriebe einer Winde leitet immer die Vorspannung des Seils durch: bei den 250 N von cable-spatial, 30 mm Trommel, Übersetzung 5 und eta 0,95 ein Band
+  das Getriebe einer Winde leitet immer die Vorspannung des Seils durch: bei den 250 N von cable-spatial, 30 mm Trommel, Übersetzung 5 und dem eta 0,95, das er bei dieser Messung hatte (jetzt 0,98, zwei Fünftel der Reibung), ein Band
   von ±12,5 N am Seil (±0,075 N m am Motor), in dem die Trommel stillsteht. Eine Drehung der Plattform bewegt
   jedes Seil nur wenig (in der Grundstellung 35, 28 und 14 mm je rad für rx, ry, rz), die Summe der acht Bänder längs
   einer Drehung, 3,5, 2,8 und 1,4 N m, ist also gegen die proportionale Steifigkeit des Lageregelkreises durch die Seile (830, 530 und
@@ -929,15 +932,18 @@ u der Einheitsvektor vom Anlenkpunkt zum Ablaufpunkt.
 Die Kurve der Presse wechselt die Geschwindigkeit mit 4-5-6-7-Gesetzen: ein 3-4-5 in die langsame Zone verlangt an seinen
 Enden 6 Δv / Δm² + 60 c / Δm³ = 67,4 rad/rad³ Ruck (Δv 1,468, Δm 0,5 rad, c −0,067 rad), bei π rad/s Leitwert
 2090 rad/s³, mehr als die 2000 der Kurbel; das 4-5-6-7 hat dort keinen eigenen Ruck. Die Drehzahlregler der vier
-Maschinen haben Tn 0,01 s (das Messer Kp 0,25): der Integrator nimmt die Reibung am Ende einer Fahrt dreimal so schnell
-auf wie mit 0,03 s, und die Fehler beim Verweilen fallen auf 0,13 mrad (Kurbel), 0,06 mrad (Messer), 0,03 mm (Säge) und
-0,02 mrad (Scheibe) (Messer, Säge und Scheibe mit der Reibungsvorsteuerung, mit der ihre Konfigurationen ausgeliefert
-werden), mit mindestens 36,5° und 10,0 dB Reserve in jedem Lauf über die Grenzen (`sim-cli margins <id> --bands`); die
-Toleranzen des Einschwingens sind 0,3 mrad, 0,3 mrad, 0,25 mm und 0,5 mrad. Am 15. November neu eingestellt, damit die Reserven auch ohne Reibung
-halten (die Prüfreihe `across_the_bounds`): das Messer Kp 0,18 (bei der weichsten Getriebedämpfung seiner Grenzen ließ 0,25 nur 29,7° übrig; nun
-mindestens 37,8° und 9,9 dB; der Schleppfehler seines Zyklus 8,86 → 12,1 mrad, der der Kurve 4,72 → 5,70 mrad, das Einschwingen 0,042 → 0,072 mrad),
-die Säge Tn 0,04 s, Lageregler kv 57 1/s, Kp 0,25 mit einem Kerbfilter auf der Resonanz von Getriebe und Zahnstange (360 Hz, 250 Hz breit;
-der reibungsfreie Wagen von 45 kg ließ mit Tn 0,03 s und ohne Kerbfilter 33,9° übrig; nun 40,2° und 11,51 dB; er kommt nach einer langen
+Maschinen hatten Tn 0,01 s (das Messer Kp 0,25): der Integrator nimmt die Reibung am Ende einer Fahrt dreimal so schnell
+auf wie mit 0,03 s, und die Fehler beim Verweilen sind 0,06 mrad (Kurbel), 0,08 mrad (Messer), 0,03 mm (Säge) und
+0,03 mrad (Scheibe) (Messer, Säge und Scheibe mit der Reibungsvorsteuerung, mit der ihre Konfigurationen ausgeliefert
+werden); die Toleranzen des Einschwingens sind 0,3 mrad, 0,3 mrad, 0,25 mm und 0,5 mrad. Über die Grenzen
+(`sim-cli margins <id> --bands`) sind die kleinsten Reserven 70,1° und 16,3 dB (Kurbel), 40,3° und 15,1 dB (Messer) und
+68,7° und 16,1 dB (Scheibe). Die Säge behält mit ihrem Kerbfilter bei 300 Hz mindestens 40,9° und 14,5 dB, mit und
+ohne Reibung (27. Dezember 2026): Mit dem Rotor des Motors mit Bremse schwingen Getriebe und Zahnstange bei 301 Hz, und der
+Kerbfilter bei 360 Hz ließ an der unteren Grenze der Getriebedämpfung von 2 N m s/rad nur 7,0° und 1,1 dB übrig. Am 15. November neu eingestellt, damit die Reserven auch ohne Reibung
+halten (die Prüfreihe `across_the_bounds`): das Messer Kp 0,18 (bei der weichsten Getriebedämpfung seiner Grenzen ließ 0,25 nur 29,7° übrig; danach
+mindestens 37,8° und 9,9 dB; mit dem heutigen Kp 0,20 und dem Rotor mit seiner Bremse ließ Tn 0,01 s in der fernen Lage der Walze mit den 4 kg der Grenzen und ohne Reibung 28,2° übrig, Tn 0,02 s hält mindestens 40,4° und 14,4 dB, `--bands --all-poses`; der Schleppfehler seines Zyklus 8,86 → 12,1 mrad, der der Kurve 4,72 → 5,70 mrad, das Einschwingen 0,042 → 0,072 mrad),
+die Säge Tn 0,04 s, Lageregler kv 57 1/s, Kp 0,25 mit einem Kerbfilter auf der Resonanz von Getriebe und Zahnstange (damals 360 Hz, 250 Hz breit;
+der reibungsfreie Wagen von 45 kg ließ mit Tn 0,03 s und ohne Kerbfilter 33,9° übrig; danach 40,2° und 11,51 dB; er kommt nach einer langen
 Fahrt mit einer Bewegung von 12,3 µm in 0,2 s zur Ruhe, vorher 13,5, unter den 20 des Tests; bei 400 Hz trieb die Phasennacheilung des Kerbfilters
 unterhalb seiner Mitte die ungedämpfte Getriebeeigenform bei 367 Hz in den verlustfreien Konfigurationen in die Instabilität). Der Schalter des Kerbfilters gehört jeder
 Kurbel- und Kurvenmaschine selbst (`effects.notch_filter`, der erste Schlüssel ihrer Datei, der auf die Tabelle `[effects]` am Ende von
@@ -1014,11 +1020,11 @@ ist und der Aufwickler auf seinem Kern; der Zyklus fährt 3 m vor und zurück. D
 **Was sich im Lauf ändert.** Der Radius eines Wickels wächst je Umdrehung um die Dicke der Bahn, r² = r_c² + h s / π; die
 Motordrehzahl für eine Bahngeschwindigkeit v ist i v / r, am höchsten am Kern (311 rad/s bei 2 m/s), das Moment für
 einen Bahnzug T r / i, am höchsten beim vollen Wickel (2,14 N m bei 100 N), und die Trägheit, die er sieht, wächst mit
-r⁴: über den Wickel vom 0,23- bis zum 10,4-fachen der von Läufer und Getriebe. Eine Auslegung muss beide Enden halten;
+r⁴: über den Wickel vom 0,19- bis zum 8,6-fachen der von Läufer und Getriebe. Eine Auslegung muss beide Enden halten;
 ein Zyklus fährt Meter eines Wickels von 1286 m, darum tragen die eigenen Prüfurteile Bahngeschwindigkeit, Beschleunigung
 und Bahnzug des Zyklus an den vollen Wickel und an den Kern (Modellreferenz, „Own verdicts“). Mit dem ausgelieferten
-Motor entscheidet das Trägheitsverhältnis (10,4 von erlaubten 15) über den Motor, nicht sein Moment: ein 1FK2205-2AF
-(3,15 kg cm²) hätte das Moment, aber beim vollen Wickel das 22-fache seiner Trägheit.
+Motor entscheidet das Trägheitsverhältnis (8,6 von erlaubten 15) über den Motor, nicht sein Moment: ein 1FK2205-2AF
+mit seiner Bremse (4,05 kg cm²) hätte das Moment, aber beim vollen Wickel das 17-fache seiner Trägheit.
 
 **Die Bahn** dehnt sich in zwei Abschnitten von EA / L (je 80 kN/m), trägt ihre Dehnung von Abschnitt zu Abschnitt und
 hängt unter null Zug durch. Der Tänzer schwingt auf ihnen mit 26,1 Hz, seine Walze mit 56,9 Hz. Die Wickel folgen der
@@ -1037,9 +1043,9 @@ Haltebremsen die Wickel binnen etwa 50 ms greifen, und die Bahn hängt durch. Am
 Bahn die Bahn; nach einem Halt der Kategorie 1 halten die Haltebremsen den Zug, den der Tänzer hält.
 
 **Drehzahlregler.** Der Aufwickler auf seinem Kern hat ein Zehntel der Trägheit des vollen Abwicklers am Motor, darum
-hat jeder seine eigene Verstärkung (1,2 und 3,0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gibt 68,9° und 20,45 dB am
-Abwickler, 57,5° und 9,50 dB am Aufwickler (51,6° und 9,18 dB ohne Reibung), über die Grenzen mindestens 53,6° und
-8,85 dB (`--bands`).
+hat jeder seine eigene Verstärkung (1,2 und 3,0 N m s/rad, Tn 30 ms): `sim-cli margins winder` gibt 68,2° und 20,77 dB am
+Abwickler, 62,1° und 10,95 dB am Aufwickler (56,1° und 10,68 dB ohne Reibung), über die Grenzen mindestens 58,8° und
+10,40 dB (`--bands`).
 
 ```text
 sim-cli verdicts winder
@@ -1110,8 +1116,8 @@ sim-cli verdicts mover-track --set cam.run=true --set track.index_rate_hz=2.5 --
 (x), eine Katze, die 5 m am Träger fährt (y), und ein Hubwerk auf der Katze, dessen Trommel ein einsträngiges Drahtseil
 von 6 mm zum Haken hinunter wickelt. Das Werkzeug ist der Haken, wie die Antriebe ihn stellen: x der Brücke, y der Katze und die Höhe z der Last über dem Boden
 (m); das Pendeln der Last ist nicht darin (ein Kran wird über Brücke und Katze positioniert), hat aber eigene Signale und eine eigene Prüfung. Jeder Antrieb
-ist ein Servomotor hinter einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2105-6AF am
-Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf Rädern von 50 mm, 40:1 auf einer Trommel von 80 mm.
+ist ein Servomotor hinter einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2106-4AF am
+Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 32:1 auf Rädern von 80 mm, 25:1 auf Rädern von 50 mm, 40:1 auf einer Trommel von 80 mm.
 
 - **Das Seil.** Es verlässt die Seilrolle der Katze bei T = (x, y, H), H = 5 m, und läuft gerade zum Lastpunkt P (Haken
   und Last ein Massenpunkt). Seine Länge L = |P − T| über seiner freien Länge l (von der Trommel abgewickelt) ist eine Dehnung e = L − l;
@@ -1154,17 +1160,17 @@ Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 30:1 auf Rädern
   Aufnahmeort fährt die Last 0,2 m und 0,1 m zur Ablage, wird dabei um 0,15 m gesenkt und losgelassen; der leere Haken
   fährt in einer Bewegung hinauf und zurück, hinunter zur nächsten Last, 0,3 s, um sie anzuschlagen, und hebt sie. Jede Bewegung außer dem
   Senken und Heben der Aufnahme fährt und ändert zugleich die Seillänge, jeder Antrieb bewegt sich also von Anfang an. Geformt
-  besteht jedes Prüfurteil (Restpendeln 4,4 mm, das Seil höchstens 2721 N und nie unter seiner kleinsten Kraft, die Bremse des Hubwerks
-  mit 5,4 von 7,5 N m belastet); ungeformt pendelt die Last mit 0,30 m weiter, und `residual-sway` fällt durch (sein Warmstart
-  konvergiert im Standardzyklus, 0,019 K; mit `effects.hook_block` trägt sich das Pendeln eines Durchlaufs in den nächsten, und
-  das Prüfurteil `thermal-cycle-repeat` nennt es). Der wirkliche Zyklus eines Werkstattkrans über die Kranbahn dauert eine Minute: das Ziel eines Abschnitts bei [8.0, 4.0, 1.0].
-- **Die Drehzahlregler der Antriebe** sind so steif eingestellt wie die der anderen Maschinen (Brücke und Katze etwa 60 Hz, 2,0 und 0,24
-  N m s/rad). Der des Hubwerks wird in Ruhe unter den 265 kg gemessen (`sim-cli margins`), mit ausgeschaltetem Wirkungsgradeffekt des Getriebes: Ist er ein, wirkt der Wirkungsgrad des Getriebes von 92 %, unter 0,5 W eingeblendet, als Dämpfer von 2601² ln(1 / 0,92) / 0,5 W = 1,1e6 N s/m am Seil, 4,5 N m s/rad am Motor, von dem das Testmoment nicht losbricht, und der Kreis zeigt keine Durchtrittsfrequenz. Ohne die Getriebeverluste, mit einem Zehntel des eigenen Bemessungsmoments des Hubmotors (0,66 N m) als Testmoment, liegt sie bei 50,5 Hz mit 77,6° und 20,95 dB (bei 0,32 N m, einem Zehntel des Bemessungswerts des gemeinsamen Antriebs: 48,5 Hz, 83,1°, 21,3 dB, wo die Reibung des Motors das kleinere Signal stärker dämpft).
+  besteht jedes Prüfurteil (Restpendeln 4,4 mm, das Seil höchstens 2718 N und nie unter seiner kleinsten Kraft, die Bremse des Hubwerks
+  mit 5,4 von 10 N m belastet); ungeformt pendelt die Last mit 0,30 m weiter, und `residual-sway` fällt durch (sein Warmstart
+  konvergiert im Standardzyklus, 0,032 K; mit `effects.hook_block` trägt sich das Pendeln eines Durchlaufs in den nächsten,
+  er schwingt sich also bestenfalls über drei Durchläufe zusammen ein; wo auch das nicht, nennt es das Prüfurteil `thermal-cycle-repeat`). Der wirkliche Zyklus eines Werkstattkrans über die Kranbahn dauert eine Minute: das Ziel eines Abschnitts bei [8.0, 4.0, 1.0].
+- **Die Drehzahlregler der Antriebe** von Brücke und Katze teilen sich eine Verstärkung, 0,15 N m s/rad, eingestellt für die elastischen Antriebe; an den
+  starren Antrieben, wie ausgeliefert, liegen ihre Durchtrittsfrequenzen bei 4,5 und 30,8 Hz. Der des Hubwerks wird in Ruhe unter den 265 kg gemessen (`sim-cli margins`), mit ausgeschaltetem Wirkungsgradeffekt des Getriebes: Ist er ein, wirkt der Wirkungsgrad des Getriebes von 94 %, unter 0,5 W eingeblendet, als Dämpfer von 2601² ln(1 / 0,94) / 0,5 W = 0,84e6 N s/m am Seil, 3,3 N m s/rad am Motor, von dem das Testmoment nicht losbricht, und der Kreis zeigt keine Durchtrittsfrequenz. Ohne die Getriebeverluste, mit einem Zehntel des eigenen Bemessungsmoments des Hubmotors (0,86 N m) als Testmoment, liegt sie bei 35,4 Hz mit 81,7° und 24,10 dB (bei 0,32 N m, einem Zehntel des Bemessungswerts des gemeinsamen Antriebs: 2,1 Hz, 68,1°, 26,65 dB, wo die Reibung des Motors das kleinere Signal stärker dämpft).
 - **Eigene Prüfurteile:** `rope-max-tension` (die höchste Seilkraft gegen `rope.breaking_load_n` / `safety_factor`,
   4444 N), `rope-min-tension` (jedes Unterschreiten von `rope.min_tension_n`, 50 N, fällt durch: kein Schlaffseil), `residual-sway` (die
   Amplitude des Pendelns √(d² + (d' / ω)²) bei jedem Verweilen, d der waagerechte Versatz der Last gegen die Seilrolle, gegen
   `crane.residual_sway_max_m`, 50 mm), `hoist-brake` (das Moment des Seils am Motor des Hubwerks, t (1 + e / (2 l)) r / i,
-  gegen `motor.hoist.brake_torque_nm` / `hoist.brake_safety_factor`, 12 / 1,6 = 7,5 N m). Signale `rope.tension`,
+  gegen `motor.hoist.brake_torque_nm` / `hoist.brake_safety_factor`, 16 / 1,6 = 10 N m). Signale `rope.tension`,
   `rope.shortfall`, `rope.length`, `load.sway_angle`, `load.sway`, `load.residual_sway`, `hoist.brake_load`.
 - **3D-Ansicht:** die Schienen der Kranbahn auf ihren Säulen, der Träger, die Katze mit ihrer Trommel, Motor und
   Getriebe jedes Antriebs, das Seil nach seiner Kraft gegen das Gewicht der Last gefärbt, Haken und Last; Beschriftungen mit den
@@ -1285,7 +1291,7 @@ verlustfrei die Energie; jedes Gelenk der Arme hat seinen eigenen Katalogmotor; 
 wird jenseits von zehn Millionen Punkten abgelehnt. Der Roboter auf seiner Schiene: Die Schiene schiebt mit -3 · 14,505 =
 -43,515 N, während Gelenk 2 den ausgestreckten Arm mit 3 rad/s² schwenkt, Gelenk 2 hält -2 · 14,505 = -29,01 N m, während
 die Schiene mit 2 m/s² beschleunigt, und die Schiene schiebt 130,5 · 2 = 261 N; die Führungswagen tragen 4 (1279,768 / 4 +
-142,2455 / 1) = 1848,75 N in Ruhe bei quer ausgestrecktem Arm und 2656,85 N beim Beschleunigen, die Welle des Ritzels
+142,2455 / 1) = 1848,75 N in Ruhe bei quer ausgestrecktem Arm und 2756,68 N beim Beschleunigen, die Welle des Ritzels
 261 · 1,071978 N; die Führungsurteile kippen an ihren Grenzen; im Werkzeugraum steht die Schiene auf 1e-12 m, wo die Lage
 es sagt, und Vorwärts der Inversen gibt die Lage auf 1e-9 entlang der ganzen Schiene zurück.
 Eine 1,6 m lange Spindel fällt bei `screw-speed` durch, und eine geforderte Lebensdauer über der der Spindel bei

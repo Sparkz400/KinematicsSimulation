@@ -1,0 +1,41 @@
+schema_version = 1
+class = "electric_cylinder"
+key = ["part_number"]
+default_source = "esbf_2025"
+notes = '''
+Read by: parts.axis (sim-components catalog/mechanics.rs); the check festo_electric_cylinders_are_plausible.
+Electric cylinders ESBF (sizes 32 to 100, ball screw BS or lead screw LS) and EPCC (sizes 25 to 60, ball screw BS), without a motor.
+part_number: series, screw, size and pitch as the type code begins ("ESBF-BS-40-10P"); the stroke is the machine's.
+max_force_n: "Max. cylinder force" (ESBF), "Max. feed force" (EPCC). For the ESBF with a ball screw a long stroke allows less
+  (buckling, a graph on pages 12 and 13 of the catalogue): not in the table, so the force is not judged against the stroke.
+max_speed_m_s: ESBF as printed; EPCC-25 falls with the stroke, from this value to max_speed_longest_stroke_m_s.
+backlash_m: "< 0.03 mm" and alike, in new condition. no_load_torque_nm: at 200 r/min.
+mass, moved mass: at zero stroke, and per metre of stroke (printed per 10 mm).
+inertia: J = J0 + stroke x JH + payload x JL. JL is (lead / 2 pi)^2, printed to two or three digits.
+Not printed as numbers, so not here: the dynamic load rating of the screw (the life is only a graph of mean force against
+  distance, ESBF pages 16 and 17), the axial stiffness, the core diameter of the screw.
+Kept as printed: the ESBF-BS-63-5P has a higher J0 than the 63-10P.
+'''
+
+[[sources]]
+id = "esbf_2025"
+document = 'Festo, catalogue "Electric cylinders ESBF, with spindle drive", English'
+date = "2025-11"
+locator = 'pages 7 to 9: mechanical data, weight and mass moment of inertia, ball screw and lead screw'
+method = "script:tools/extract_festo_electric_cylinders.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/ESBF_EN.PDF"
+retrieved = "2026-12-26"
+
+[[sources]]
+id = "epcc_2025"
+document = 'Festo, catalogue "Electric cylinder EPCC, with spindle drive", English'
+date = "2025-09"
+locator = 'pages 5 and 6: general technical data, mechanical data, weight and mass moments of inertia'
+method = "script:tools/extract_festo_electric_cylinders.py"
+url = "https://ftp.festo.com/Public/PNEUMATIC/SOFTWARE_SERVICE/Documentation/2026/EN/EPCC_EN.PDF"
+retrieved = "2026-12-26"
+
+[[provenance]]
+rows = ["EPCC-BS-25-2P", "EPCC-BS-25-6P", "EPCC-BS-32-3P", "EPCC-BS-32-8P", "EPCC-BS-45-3P", "EPCC-BS-45-10P", "EPCC-BS-60-5P", "EPCC-BS-60-12P"]
+fields = ["vendor", "series", "size", "screw", "lead_m", "screw_diameter_m", "stroke_min_m", "stroke_max_m", "max_force_n", "max_input_torque_nm", "max_shaft_radial_force_n", "max_speed_m_s", "max_speed_longest_stroke_m_s", "max_input_speed_rad_s", "max_acceleration_m_s2", "backlash_m", "repeatability_m", "no_load_torque_nm", "no_load_torque_speed_rad_s", "mass_at_zero_stroke_kg", "mass_per_stroke_kg_m", "moved_mass_at_zero_stroke_kg", "moved_mass_per_stroke_kg_m", "inertia_at_zero_stroke_kgm2", "inertia_per_stroke_kgm2_m", "inertia_per_payload_m2"]
+source = "epcc_2025"

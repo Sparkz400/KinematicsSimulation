@@ -445,6 +445,8 @@ pub struct Delta {
     sheared: [bool; 3],
     /// A broken rod's or arm's model (`broken`), where the config asks for one.
     broken: Option<broken::Broken>,
+    /// An upper arm's mass, the distance of its centre from the joint and its inertia about the joint, as configured.
+    upper_arm: [f64; 3],
 }
 
 // Elastic state: [theta 1..3, omega 1..3, rotor angle 1..3, rotor speed 1..3, brake 1..3].
@@ -556,8 +558,9 @@ impl Delta {
         let mut parts = vec![Part::new("platform", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
             let load = Shape::Box { size: [0.1, 0.1, 0.08] };
-            parts.push(Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]));
-            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
+            let load = Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut parts, [p[0], p[1], p[2] - 0.015], &load, 0.04);
+            parts.push(load);
         }
         parts
     }
@@ -716,6 +719,7 @@ impl Delta {
             rest_slack: 0.0,
             sheared: [false; 3],
             broken: None,
+            upper_arm: [m_arm, cg, i_arm],
         };
         // A clearance in the elbows' pins or ball joints is the arm's play over its length.
         delta.joints.iter_mut().for_each(|j| j.gearbox.loose.pin_lever = Some(la));
@@ -1439,6 +1443,88 @@ impl Delta {
 const JOINT_CONTACTS: [&str; 3] = ["joint.1", "joint.2", "joint.3"];
 
 impl Machine for Delta {
+    /// Each arm on its hinge with its rod pair as one uniform rod on ball joints, the platform kept level on three
+    /// slides, and each rod's end pinned to the platform: at the pose with all three arms level.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Joint, Model, Motor, Pin};
+        let Legs { e, la, lb, .. } = self.legs;
+        if self.broken.is_some() || self.drag.is_some() {
+            return Err("error-export-coupled");
+        }
+        // Level arms put every elbow at the radius e + la; the rods have to reach from there to the centre.
+        let drop = lb * lb - (e + la) * (e + la);
+        if drop <= 0.0 {
+            return Err("error-export-delta-pose");
+        }
+        let drop = drop.sqrt();
+        let turn = |c: f64, s: f64| [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+        let mut model = Model { gravity: self.g, ..Default::default() };
+        let [m_arm, cg, i_arm] = self.upper_arm;
+        let m_elbow = self.m_elbow - self.forearm_share * self.m_forearms;
+        // The arm with its elbow block, a point at its end; only the inertia about the hinge acts.
+        let mass = m_arm + m_elbow;
+        let com = (m_arm * cg + m_elbow * la) / mass;
+        let inertia = i_arm + m_elbow * la * la - mass * com * com;
+        let mut pins = Vec::new();
+        for (i, (c, s)) in self.legs.azimuth.into_iter().enumerate() {
+            let drive = &self.joints[i];
+            let joint = AxisJoint {
+                name: format!("j{}", i + 1),
+                axis: [0.0, 1.0, 0.0],
+                range: Some(drive.range),
+                viscous: drive.friction.viscous,
+                coulomb: drive.friction.coulomb,
+                ..Default::default()
+            };
+            let arm = model.bodies.len();
+            model.bodies.push(Body {
+                name: format!("arm-{}", i + 1),
+                parent: None,
+                rot: turn(c, s),
+                pos: [self.base_radius * c, self.base_radius * s, 0.0],
+                mass,
+                com: [com, 0.0, 0.0],
+                inertia: [[0.0, 0.0, 0.0], [0.0, inertia, 0.0], [0.0, 0.0, inertia]],
+                joint: Joint::Axis(joint),
+                payload: false,
+            });
+            // The rod's x runs from the elbow inwards and down to the platform.
+            let (across, down) = ((e + la) / lb, drop / lb);
+            let bar = self.m_forearms * lb * lb / 12.0;
+            model.bodies.push(Body {
+                name: format!("rods-{}", i + 1),
+                parent: Some(arm),
+                rot: [[-across, 0.0, down], [0.0, 1.0, 0.0], [-down, 0.0, -across]],
+                pos: [la, 0.0, 0.0],
+                mass: self.m_forearms,
+                com: [0.5 * lb, 0.0, 0.0],
+                inertia: [[self.rod_spin, 0.0, 0.0], [0.0, bar, 0.0], [0.0, 0.0, bar]],
+                joint: Joint::Ball,
+                payload: false,
+            });
+            pins.push((arm + 1, [lb, 0.0, 0.0]));
+            model.motors.push(Motor {
+                per: vec![(arm, drive.ratio())],
+                inertia: drive.rotor_inertia,
+                viscous: drive.shaft.viscous,
+                coulomb: drive.shaft.coulomb,
+            });
+        }
+        let platform = model.bodies.len();
+        let rods_on_it = 3.0 * ((1.0 - self.forearm_share) * self.m_forearms - self.m_rod_middle);
+        let still = AxisJoint::default();
+        model.bodies.push(Body {
+            pos: [0.0, 0.0, -drop],
+            joint: Joint::Free3,
+            ..Body::sliding("platform", None, self.m_platform - rods_on_it, still)
+        });
+        let payload = self.payload_share * self.m_payload;
+        if payload > 0.0 {
+            model.bodies.push(Body::payload(platform, payload, [0.0; 3], [[0.0; 3]; 3]));
+        }
+        model.loops = pins.into_iter().map(|(body, at)| Pin { body, at, onto: platform }).collect();
+        Ok(model)
+    }
     fn own_legs(&self) -> bool {
         true
     }

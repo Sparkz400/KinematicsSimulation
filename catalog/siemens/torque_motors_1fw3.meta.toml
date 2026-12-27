@@ -1,0 +1,26 @@
+schema_version = 1
+class = "torque_motor"
+key = ["part_number"]
+default_source = "pkts_2011"
+notes = '''
+Read by: the choice of a motor in the catalogue (sim-components catalog.rs); the check siemens_torque_motors_are_plausible.
+Complete torque motors 1FW3 of shaft heights 150, 200 and 280, water-cooled, on SINAMICS S120. One row per winding and shaft.
+part_number: the order number with a dot for the encoder's place ("1FW3150-1.H") and the shaft after a hyphen: hollow, solid or plug-on.
+Rated data: winding 100 K, 600 V DC link. kT "(100 K)"; kE line to line r.m.s. at 20 degC; the resistance per phase at 20 degC.
+max_speed_inverter: "Max. permissible speed (converter)": above it the back-EMF passes 830 V when the converter trips.
+Put right from the same manual, where a table of chapter 4.1 is misprinted (named in the script):
+  1FW3281-2.E: table 4-37 heads it "-1"; tables 1-3 and 1-4 and the index have "-2".
+  1FW3201-1.L: table 4-21 prints MN = 500 N m; table 1-3 has 300 N m, as PN = 15.7 kW at 500 r/min asks for.
+  1FW3206-1.E and -1.H, solid shaft: the table repeats the hollow shaft's stiffness (and J for the E); table 4-33 has the right ones.
+Kept as printed: 1FW3150-1.P plug-on, stiffness 3.14e7 where the other windings have 4.17e7; its three shafts are all headed
+  "Hollow-shaft version" and taken in the order of every other table (hollow, solid, plug-on).
+'''
+
+[[sources]]
+id = "pkts_2011"
+document = 'Siemens, Configuration Manual (PKTS) 1FW3 complete torque motors, SINAMICS S120, 6SN1197-0AD70-0BP5, English'
+date = "2011-07"
+locator = 'chapter 4.1, tables 4-4 to 4-52, pages 80 to 176; tables 1-3 and 1-4 (pages 21 to 24) for the misprints'
+method = "script:tools/extract_siemens_1fw3.py"
+url = "https://cache.industry.siemens.com/dl/files/103/51670103/att_111084/v1/1FW3_en-US.pdf"
+retrieved = "2026-12-26"

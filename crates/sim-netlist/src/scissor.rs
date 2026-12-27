@@ -756,7 +756,7 @@ impl Machine for ScissorMachine {
         let aside = |y: f64, z: f64| [plug[1][0], y, z];
         draw::motor_cable(
             &mut out.parts,
-            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.07), aside(-0.3, -0.075)],
+            &[plug[0], plug[1], aside(-0.09, 0.03), aside(-0.12, -0.065), aside(-0.3, -0.07)],
         );
         let (from, to) = (left - 0.1, 0.5 * width + 0.02);
         let screw = Shape::Screw { radius: 0.008, length: to - from, lead: std::f64::consts::TAU * lever };
@@ -843,6 +843,31 @@ impl Machine for ScissorMachine {
         out.push(sim_core::Arrow { pos: foot, force: [-pull, 0.0, 0.0], owner_key: "force-screw" });
     }
 
+    /// The base with the drive, the arms, the platform and the payload. The two arms of a pair cross on one pin, side by side,
+    /// and each stands on the ends of the pair below; the lowest on the base, the highest under the platform.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let stages = self.geometry.stages as usize;
+        // Arm `which` (0, 1) of stage k on side `side`: drawn stage by stage, side by side.
+        let arm = |k: usize, side: usize, which: usize| 3 + 4 * k + 2 * side + which;
+        let mut joints = vec![(1, 2)];
+        for (k, side) in (0..stages).flat_map(|k| [(k, 0), (k, 1)]) {
+            joints.push((arm(k, side, 0), arm(k, side, 1)));
+            for which in [0, 1] {
+                joints.extend((k == 0).then_some((0, arm(k, side, which))));
+                joints.extend((k + 1 == stages).then_some((1, arm(k, side, which))));
+                // Its upper end is the lower end of the other one above.
+                joints.extend((k + 1 < stages).then_some((arm(k, side, which), arm(k + 1, side, 1 - which))));
+            }
+        }
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" | "motor" | "gearbox" | "screw" => Some(0),
+            "platform" => Some(1),
+            "payload" => Some(2),
+            "arm" => Some(3 + k),
+            _ => None,
+        })
+    }
     fn scene_point(&self, tool_pose: &[f64]) -> Option<[f64; 3]> {
         Some([0.0, 0.0, tool_pose[0] + 0.03])
     }

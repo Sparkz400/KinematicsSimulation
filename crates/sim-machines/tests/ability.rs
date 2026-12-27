@@ -1,5 +1,7 @@
 //! What the motors can do at the tool (`sim_components::ability`), by hand and against `worst_acceleration`.
 
+mod hand;
+
 use sim_components::Sim;
 use sim_components::ability::{Body, Limit, Quantity, body, compared, limits};
 use sim_components::shapes::worst_acceleration;
@@ -47,11 +49,16 @@ fn a_portals_speeds_are_a_box() {
     // The ellipsoid touches it on the axes.
     assert_eq!(fast.ellipse.len(), 3);
     close(fast.ellipse.iter().map(long).fold(0.0, f64::max), by_hand[0], 1e-6);
-    // x and y are as fast as each other, z half as fast on twice the ratio.
-    assert_eq!(compared(fast.along).map(|(_, worst, times)| (worst, (times * 1e6).round() / 1e6)), Some((2, 2.0)));
-    // Down the weight helps: x and y, which carry none, are equal both ways; z pushes up with less.
+    // x and y are as fast as each other; z on twice the ratio, its motor 837.758 rad/s against their 542.768: 2 x 542.768 /
+    // 837.758 = 1.295763 times slower.
+    assert_eq!(compared(fast.along).map(|(_, worst, times)| (worst, (times * 1e6).round() / 1e6)), Some((2, 1.295763)));
+    // x and y, which carry no weight, push with 3.75 N m x 5 / 19.8944 mm times what the teeth pass on: the NRB080's 0.98 at
+    // 110 N m has the running torque of 0.275 N m in it, so 1 / (1 / 0.98 - 5 x 0.275 / 110) = 0.992154. On z's 0.96 at 38 N m
+    // the running torque is more than all of the loss, so the teeth lose nothing: up it is 1.95 N m x 10 / 19.8944 mm less
+    // the weight of 3.5 kg.
     let push = at(&sim, &pose, Quantity::Force);
-    assert!(push.along[2] < push.along[0], "{:?}", push.along);
+    close(push.along[0], 3.75 * 5.0 / 0.0198944 * 0.992154, 1e-5);
+    close(push.along[2], 1.95 * 10.0 / 0.0198944 - 3.5 * 9.80665, 1e-5);
 }
 
 /// The SCARA with its elbow at a right angle: l1 along x, l2 along y, so the tool moves by (-l2, l1) per radian of the
@@ -70,7 +77,10 @@ fn a_two_link_arm_at_a_right_angle_by_hand() {
     close(fast.along[0], l2 * w2, 1e-5);
     close(fast.along[1], l1 * w1.min(w2), 1e-5);
     let push = at(&sim, &pose, Quantity::Force);
-    let (t1, t2) = (limit[0].torque * i1, limit[1].torque * i2);
+    // The strain wave gears pass on 0.767 at 67 N m (ratio 100) and 63 N m (80); what their running torque takes of that loss
+    // is friction, the rest the teeth's: with 0.2 N m of it 1 / (1 / 0.767 - 0.2 i / T).
+    let teeth = |i: f64, at: f64| 1.0 / (1.0 / 0.767 - i * 0.2 / at);
+    let (t1, t2) = (teeth(i1, 67.0) * limit[0].torque * i1, teeth(i2, 63.0) * limit[1].torque * i2);
     close(push.along[0], (t1 / l2).min(t2 / l2), 1e-5);
     close(push.along[1], t1 / l1, 1e-5);
     // Stretched out it cannot go along the arm: the body is flat, and the text can say so.
@@ -99,9 +109,8 @@ fn the_least_acceleration_is_the_worst_directions() {
             continue;
         }
         let limit = limits(&sim);
-        let peak: Vec<f64> = limit.iter().map(|l| l.torque).collect();
         let Some(quick) = body(&*sim.machine, &pose, &limit, Quantity::Acceleration) else { continue };
-        close(quick.least, worst_acceleration(&*sim.machine, &pose, &peak), 1e-4);
+        close(quick.least, worst_acceleration(&*sim.machine, &pose, &limit), 1e-4);
         seen += 1;
     }
     assert!(seen >= 10, "{seen} machines");
@@ -199,7 +208,13 @@ fn table(hold: [f64; 2], compliance: Option<[f64; 2]>) -> Body {
     let motor = |id| MotorInfo { id, key: id };
     let table = Table { axes: vec![axis("x"), axis("y")], motors: vec![motor("x"), motor("y")], hold, compliance };
     let quantity = if compliance.is_some() { Quantity::Stiffness } else { Quantity::Force };
-    body(&table, &[0.0; 2], &[Limit { speed: 1.0, torque: 10.0 }; 2], quantity).unwrap()
+    body(
+        &table,
+        &[0.0; 2],
+        &[Limit { speed: 1.0, torque: 10.0, efficiency: 1.0, rotor: 0.0, attached: 0.0 }; 2],
+        quantity,
+    )
+    .unwrap()
 }
 
 /// Motors of 10 N m, a metre a radian. The one along y carries 2 N m: it can push on with 8 N and back with 12 N; the
@@ -235,8 +250,43 @@ fn between_two_axes_the_stiffness_is_that_of_both_trains() {
 #[test]
 fn a_drives_own_speed_limit_counts() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("drive.max_speed_rad_s", 300.0.into()).unwrap();
     assert_eq!(cfg.f64("drive.no_load_speed_rad_s").unwrap(), 420.0);
     assert_eq!(limits(&Sim::new(entry, &cfg).unwrap())[0].speed, 300.0);
+}
+
+/// The single axis behind a drive of 5 A at most: 0.45 N m/A less what saturation takes there, (1 - 0.40 / 0.45) (5 / 9.5)^2
+/// = 3.08 %, are 2.1807 N m of the motor's 3.8, as the check motor-peak has it. The teeth of the 5:1 pass on 1 / (1 / 0.95 -
+/// 5 * 0.125 / 195) = 0.9529 (its running torque of 0.125 N m is the rest of the 0.95 at 195 N m), and on the pulley's 19.8944 mm
+/// that pushes with 2.1807 * 5 * 0.9529 / 0.0198944 = 522.3 N; with the config's 10.9 A the motor's peak is the limit, 910.1 N.
+/// The rotor takes its torque before the teeth: a = T / (J k + (M / k) / 0.9529), k = 5 / 0.0198944 1/m, J = 0.3e-4 kg m^2 and
+/// M the rest of the model's own moved mass.
+#[test]
+fn a_drives_current_and_the_gearbox_limit_what_the_axis_pushes_with() {
+    let entry = find("single-axis").unwrap();
+    let mut cfg = hand::config(entry);
+    let along = |cfg: &sim_core::Config, quantity| {
+        let sim = Sim::new(entry, cfg).unwrap();
+        at(&sim, &[0.5], quantity).along[0]
+    };
+    close(along(&cfg, Quantity::Force), 910.06, 1e-4);
+    cfg.set("ratings.drive_max_current_a", 5.0.into()).unwrap();
+    close(along(&cfg, Quantity::Force), 522.27, 1e-4);
+    let machine = (entry.build)(&cfg).unwrap();
+    let (mut still, mut moving, k) = ([0.0], [0.0], 5.0 / 0.0198944);
+    machine.feedforward_torque(&[0.5], &[0.0], &mut still);
+    machine.feedforward_torque(&[0.5], &[1.0], &mut moving);
+    let (rigid, rotor) = (moving[0] - still[0], 0.3e-4 * k);
+    assert!(rigid * k > 7.875 && rigid * k < 8.5, "{}", rigid * k);
+    close(along(&cfg, Quantity::Acceleration), 2.18075 / (rotor + (rigid - rotor) / 0.9529), 1e-4);
+}
+
+/// The carriage on a screw of 20 mm lead: 15 N m * 2 pi / 0.02 m = 4712.4 N of a screw without loss, 0.9 of it on this one, whose
+/// coupling loses nothing.
+#[test]
+fn a_screws_loss_is_not_pushed_with() {
+    let entry = find("screw-axis").unwrap();
+    let sim = Sim::new(entry, &entry.config()).unwrap();
+    close(at(&sim, &start(&sim), Quantity::Force).along[0], 4241.2, 1e-4);
 }

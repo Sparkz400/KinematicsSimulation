@@ -1,16 +1,19 @@
 //! Toothed belts: the strips of a belt the scene gives (`sim_core::scene::belt`), each meeting the next, drawn as one
 //! rubber band with its teeth. The teeth are counted from where the strips begin, which is where the belt is clamped, so
 //! that they keep their place on the belt and run round the pulleys with it as the strips move. They are cut out of a
-//! texture (`look::teeth`), so that a belt of a thousand teeth is a mesh of a few dozen faces, made anew every frame.
+//! texture (`look::teeth`), so that a belt of a thousand teeth is a mesh of a few dozen faces, made anew where it moved; near
+//! the eye each is a solid.
 
 use crate::look::{Design, TEETH_SIDE, TEETH_SOLID, TEETH_TOP, Textures, design};
+use crate::solid::BELT;
 use crate::*;
 use bevy::mesh::Indices;
 
-/// A belt's back and its teeth's height, in metres (an AT5's 2.7 mm in all, a little more to be seen), and how far the
-/// middle between them, where the scene has the belt's line, lies from the back.
-const BACK: f32 = 0.0016;
-const TOOTH: f32 = 0.0016;
+/// How many pixels a belt's pitch takes on screen from which its teeth are solids: below, the texture's edge is as sharp.
+const NEAR: f32 = 4.0;
+/// How many teeth at most are solids in one piece of a belt, and in all of it.
+const CHUNK: f32 = 64.0;
+const SOLID: usize = 3000;
 
 /// A line drawn as one mesh, a belt or a cable (`lines`): the places of its strips among the scene's parts.
 #[derive(Component, Debug, Clone, PartialEq)]
@@ -44,6 +47,52 @@ pub fn joined(parts: &[Part], of: impl Fn(&Part) -> bool) -> Vec<Vec<usize>> {
 /// The distance between two teeth of a belt, `part` a strip of it: what the scene says, else 5 mm, an AT5's.
 fn pitch(part: &Part) -> f32 {
     if part.pitch > 0.0 { part.pitch } else { 0.005 }
+}
+
+/// How thick the mark of a belt's tooth is drawn, as a share of its box: a print, a third of a millimetre proud of the belt.
+pub fn mark(part: &Part) -> f32 {
+    let height = crate::look::size_of(part).y;
+    (2.0 * BELT[0] * pitch(part) + 0.0006) / height
+}
+
+/// How much further round its axis each pulley and pinion among `parts` is drawn, so that its teeth stand in the gaps of the
+/// belt or the rack on it (`mesh_turn`), by its place.
+pub fn meshed(parts: &[Part]) -> std::collections::HashMap<usize, Quat> {
+    let mut belts: Option<Vec<(Vec<Vec3>, f32)>> = None;
+    let mut turns = std::collections::HashMap::new();
+    for (i, part) in parts.iter().enumerate().filter(|(_, p)| matches!(p.shape, Shape::Cylinder { .. })) {
+        let turn = if crate::look::is(part, &["pulley", "idler"]) {
+            let all = || runs(parts).iter().map(|run| (points(run, parts).0, pitch(&parts[run[0]]))).collect();
+            belts.get_or_insert_with(all).iter().find_map(|(points, pitch)| mesh_turn(points, *pitch, part))
+        } else if part.pitch > 0.0 && crate::look::is(part, &["pinion"]) {
+            parts.iter().filter(|p| p.id == "rack").find_map(|rack| rack_turn(rack, part))
+        } else {
+            None
+        };
+        turns.extend(turn.map(|t| (i, t)));
+    }
+    turns
+}
+
+/// `mesh_turn` of a pinion on the `rack` under it: a tooth of the rack stands at its middle (`solid::rack`).
+fn rack_turn(rack: &Part, part: &Part) -> Option<Quat> {
+    let down = crate::mechanism::rack_normal(part, rack)?;
+    let (bar, wheel) = (crate::look::place(rack), crate::look::place(part));
+    let way = bar.rotation * Vec3::AXES[crate::solid::longest(crate::look::size_of(rack))];
+    let at = (wheel.translation - bar.translation).dot(way);
+    let off = (at / part.pitch).round() * part.pitch - at;
+    Some(gap_to(part, part.pitch, down, way, off, 0.0))
+}
+
+/// The turn, no more than half a tooth, that brings a gap of the wheel `part`, its teeth `pitch` apart, to where the tooth stands that lies `off` further
+/// along `way` than the wheel's side towards `arm`; `gap` is where a gap's middle is, as a share of a tooth.
+fn gap_to(part: &Part, pitch: f32, arm: Vec3, way: Vec3, off: f32, gap: f32) -> Quat {
+    let radius = crate::look::size_of(part).x / 2.0;
+    let teeth = crate::solid::teeth(radius, pitch) as f32;
+    let tooth = crate::look::place(part).rotation.inverse() * (arm * (off / radius).cos() + way * (off / radius).sin());
+    // As `solid::extruded` lays the outline: (u, v) to (x, y, -z).
+    let turns = f32::atan2(-tooth.z, tooth.x) / std::f32::consts::TAU * teeth - gap;
+    Quat::from_rotation_y((turns - turns.round()) / teeth * std::f32::consts::TAU)
 }
 
 /// The middle of the round piece of a belt that runs on `part`, a pulley, as its place among the belt's points and how long
@@ -88,17 +137,11 @@ pub fn pitch_on(part: &Part, parts: &[Part]) -> f32 {
 /// more than half a tooth, which the belt's stretch and a radius that is no whole number of teeth leave between them.
 fn mesh_turn(points: &[Vec3], pitch: f32, part: &Part) -> Option<Quat> {
     let (middle, along) = wrap(points, part)?;
-    let place = crate::look::place(part);
-    let radius = crate::look::size_of(part).x / 2.0;
-    let teeth = crate::solid::teeth(radius, pitch) as f32;
     // The belt's tooth nearest to the middle, on ahead by `off`.
     let off = ((along / pitch).floor() + 0.5) * pitch - along;
     let way = (points[middle + 1] - points[middle - 1]).normalize_or_zero();
-    let arm = (points[middle] - place.translation).normalize_or_zero();
-    let tooth = place.rotation.inverse() * (arm * (off / radius).cos() + way * (off / radius).sin());
-    // As `solid::extruded` lays the outline: (u, v) to (x, y, -z).
-    let turns = f32::atan2(-tooth.z, tooth.x) / std::f32::consts::TAU * teeth - crate::solid::GAP;
-    Some(Quat::from_rotation_y((turns - turns.round()) / teeth * std::f32::consts::TAU))
+    let arm = (points[middle] - to_bevy(part.pos)).normalize_or_zero();
+    Some(gap_to(part, pitch, arm, way, off, crate::solid::GAP))
 }
 
 /// How many teeth, `pitch` apart, a belt went on by along itself between two pictures: its teeth are counted from where it
@@ -132,10 +175,41 @@ fn cut(points: &[Vec3], colours: &[Color]) -> (Vec<Vec3>, Vec<Color>, usize) {
     (hung, tints, i + STEPS)
 }
 
+/// The pieces of at most `CHUNK` teeth a belt's strips are drawn in: each its strip and the shares of it where it begins and
+/// ends.
+fn chunks(points: &[Vec3], pitch: f32) -> Vec<(usize, [f32; 2])> {
+    let count = |p: &[Vec3]| (p[0].distance(p[1]) / (CHUNK * pitch)).ceil().max(1.0) as usize;
+    let strips = points.windows(2).map(count).enumerate();
+    strips.flat_map(|(i, n)| (0..n).map(move |k| (i, [k, k + 1].map(|k| k as f32 / n as f32)))).collect()
+}
+
+/// Which of a belt's `chunks` are near enough to the eye for solid teeth, `SOLID` of them at most.
+fn near(points: &[Vec3], pitch: f32, seen: &thin::Seen) -> Vec<bool> {
+    let mut left = SOLID as f32;
+    let close = |(i, [from, to]): (usize, [f32; 2])| {
+        let at = |share: f32| points[i].lerp(points[i + 1], share);
+        // A pixel is smallest at one end of a straight piece, or nowhere on it.
+        let pixel = seen.pixel(at(from)).min(seen.pixel(at(to)));
+        let teeth = at(from).distance(at(to)) / pitch;
+        let solid = pitch >= NEAR * pixel && teeth <= left;
+        left -= if solid { teeth } else { 0.0 };
+        solid
+    };
+    chunks(points, pitch).into_iter().map(close).collect()
+}
+
 /// The band through `points` (Bevy's coordinates), `width` wide, each strip between two of them in its own colour, none
-/// on the strip `gap`; its teeth `pitch` apart. A `fast` one has its teeth's mean, which fill half their height, in their
-/// place (`crate::motion`).
-pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Option<usize>, fast: bool) -> Mesh {
+/// on the strip `gap`; its teeth `pitch` apart, solids on those of its `chunks` that are `near`. A `fast` one has its teeth's
+/// mean, which fill half their height, in their place (`crate::motion`).
+pub fn band(
+    points: &[Vec3],
+    width: f32,
+    pitch: f32,
+    colours: &[Color],
+    gap: Option<usize>,
+    fast: bool,
+    near: &[bool],
+) -> Mesh {
     let strips: Vec<(Vec3, f32)> =
         points.windows(2).map(|p| ((p[1] - p[0]).normalize_or(Vec3::X), p[0].distance(p[1]))).collect();
     // The belt runs in a plane: the sum of its turns' axes stands on it, on the side that says which way it goes round,
@@ -149,7 +223,13 @@ pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Opt
         .normalize();
     let (mut position, mut normal, mut uv, mut colour) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut index: Vec<u32> = Vec::new();
-    let mut along = 0.0;
+    let long: Vec<f32> = strips
+        .iter()
+        .scan(0.0, |along, strip| {
+            *along += strip.1;
+            Some(*along - strip.1)
+        })
+        .collect();
     // Towards the inside of the turn, at a joint the middle of the two strips' own, so that the band is smooth.
     let inside = |i: usize| across.cross(strips[i].0).normalize_or(Vec3::Y);
     let at_joint = |i: usize| {
@@ -157,14 +237,15 @@ pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Opt
         // A sharp corner stays one.
         if before.dot(after) > 0.7 { (before + after).normalize() } else { after }
     };
-    for (i, (_, length)) in strips.iter().enumerate() {
-        let (a, b) = (points[i], points[i + 1]);
-        let (na, nb) = (at_joint(i), if i + 1 < strips.len() { at_joint(i + 1) } else { inside(i) });
-        let (ua, ub) = (along / pitch, (along + length) / pitch);
-        along += length;
+    for (n, (i, [from, to])) in chunks(points, pitch).into_iter().enumerate() {
         if gap == Some(i) {
             continue;
         }
+        let ends = (at_joint(i), if i + 1 < strips.len() { at_joint(i + 1) } else { inside(i) });
+        let at = |share: f32| points[i].lerp(points[i + 1], share);
+        let lean = |share: f32| ends.0.lerp(ends.1, share).normalize_or(ends.0);
+        let (a, b, na, nb) = (at(from), at(to), lean(from), lean(to));
+        let [ua, ub] = [from, to].map(|share| (long[i] + share * strips[i].1) / pitch);
         let tint = colours.get(i).copied().unwrap_or(Color::WHITE).to_linear().to_f32_array();
         // A face across the strip: from `from` to `to` (metres inwards of the line, share of half the width), its
         // normal at either end, and its texture's rows.
@@ -180,7 +261,42 @@ pub fn band(points: &[Vec3], width: f32, pitch: f32, colours: &[Color], gap: Opt
             }
             index.extend([first, first + 2, first + 1, first + 1, first + 2, first + 3]);
         };
-        let (out, root, tip) = (-BACK, 0.0, TOOTH);
+        let [out, root, tip] = [-BELT[0], BELT[1], BELT[2]].map(|share| share * pitch);
+        if near.get(n) == Some(&true) && !fast {
+            face((out, -1.0), (out, 1.0), [-na, -nb], [TEETH_SOLID; 2]);
+            face((root, 1.0), (root, -1.0), [na, nb], [TEETH_SOLID; 2]);
+            face((out, 1.0), (root, 1.0), [across; 2], [TEETH_SOLID; 2]);
+            face((root, -1.0), (out, -1.0), [-across; 2], [TEETH_SOLID; 2]);
+            // Each tooth where its middle is, a trapezium as the texture has it, square to the belt there.
+            for k in (ua - 0.5).ceil() as i32..(ub - 0.5).ceil() as i32 {
+                let share = (k as f32 + 0.5 - ua) / (ub - ua).max(1e-9);
+                let (middle, n) = (a.lerp(b, share), na.lerp(nb, share).normalize_or(na));
+                let way = across.cross(n);
+                let corner = |s: f32, inwards: f32, side: f32| {
+                    let half = if inwards == root { 0.34 } else { 0.23 } * pitch;
+                    middle + n * inwards + way * s * half + across * side * width / 2.0
+                };
+                let mut quad = |p: [Vec3; 4]| {
+                    let facing = (p[1] - p[0]).cross(p[2] - p[0]).normalize_or(n);
+                    let first = position.len() as u32;
+                    for p in p {
+                        position.push(<[f32; 3]>::from(p));
+                        normal.push(<[f32; 3]>::from(facing));
+                        uv.push([0.5, TEETH_SOLID]);
+                        colour.push(tint);
+                    }
+                    index.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                };
+                // With `way`, `across` and `n` a right-handed turn.
+                let c = corner;
+                quad([c(-1.0, tip, -1.0), c(1.0, tip, -1.0), c(1.0, tip, 1.0), c(-1.0, tip, 1.0)]);
+                for s in [1.0, -1.0] {
+                    quad([c(s, root, -s), c(s, root, s), c(s, tip, s), c(s, tip, -s)]);
+                    quad([c(s, root, s), c(-s, root, s), c(-s, tip, s), c(s, tip, s)]);
+                }
+            }
+            continue;
+        }
         if fast {
             let mean = tip / 2.0;
             face((out, -1.0), (out, 1.0), [-na, -nb], [TEETH_SOLID; 2]);
@@ -210,6 +326,18 @@ pub struct Drawn {
     points: Vec<Vec3>,
     colours: Vec<Color>,
     fast: bool,
+    near: Vec<bool>,
+}
+
+/// Whether two rows of colours are the same to the eye: none a step of the screen's 256 away from its own.
+pub fn alike(a: &[Color], b: &[Color]) -> bool {
+    let far = |a: &Color, b: &Color| (a.to_srgba().to_vec4() - b.to_srgba().to_vec4()).abs().max_element() > 0.004;
+    a.len() == b.len() && !a.iter().zip(b).any(|(a, b)| a != b && far(a, b))
+}
+
+/// Whether a line went through `points` so near to where it goes `now` that no one sees it: a tenth of a pixel.
+pub fn stayed(points: &[Vec3], now: &[Vec3], seen: &thin::Seen) -> bool {
+    points.len() == now.len() && points.iter().zip(now).all(|(a, b)| a == b || a.distance(*b) < 0.1 * seen.pixel(*b))
 }
 
 /// Draws the belts of the scene shown, each where its strips are now, in their colours (tension, warmth, load).
@@ -217,16 +345,16 @@ pub struct Drawn {
 pub fn sync_belts(
     state: Res<State>,
     mut commands: Commands,
-    textures: Res<Textures>,
+    (textures, seen): (Res<Textures>, Res<thin::Seen>),
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut material: Local<Option<Handle<StandardMaterial>>>,
     mut drawn: Local<Vec<Drawn>>,
     mut belts: Query<&mut Belt>,
     cad: Query<(), With<CadPart>>,
-    mut pulleys: Query<(&mut Transform, &crate::look::Drawn), Without<Belt>>,
 ) {
     let scene = &state.drawn;
+    let order = load_order(&state, scene);
     // Nothing before the parts themselves are drawn (`sync_scene`); a belt with a CAD mesh of its own is drawn as that.
     let mut runs = if state.parts.is_empty() { Vec::new() } else { runs(&scene.parts) };
     runs.retain(|run| !state.parts.get(run[0]).is_some_and(|(entity, _)| cad.contains(*entity)));
@@ -249,21 +377,16 @@ pub fn sync_belts(
     for (i, run) in runs.into_iter().enumerate() {
         let (mut points, width) = points(&run, &scene.parts);
         let pitch = pitch(&scene.parts[run[0]]);
-        for (part, (entity, _)) in scene.parts.iter().zip(&state.parts) {
-            if let Ok((mut at, drawn)) = pulleys.get_mut(*entity)
-                && matches!(drawn.design, Design::Pulley(_))
-                && let Some(turn) = mesh_turn(&points, pitch, part)
-            {
-                at.rotation *= turn;
-            }
-        }
-        let mut colours: Vec<Color> =
-            run.iter().map(|&k| load_color(&state, scene, k).unwrap_or_else(|| part_color(&scene.parts[k]))).collect();
+        let mut colours: Vec<Color> = run
+            .iter()
+            .map(|&k| load_color(&state, scene, &order, k).unwrap_or_else(|| part_color(&scene.parts[k])))
+            .collect();
         let mut gap = None;
         if torn {
             let (hung, tints, between) = cut(&points, &colours);
             (points, colours, gap) = (hung, tints, Some(between));
         }
+        let near = near(&points, pitch, &seen);
         match drawn.get_mut(i) {
             Some(old) => {
                 if let Ok(mut belt) = belts.get_mut(old.entity) {
@@ -273,19 +396,20 @@ pub fn sync_belts(
                 let fast = state.overlays.blur
                     && state.posed.is_none()
                     && crate::motion::belt(old.fast, went(&old.points, &points, pitch));
-                if (&old.points, &old.colours, old.fast) != (&points, &colours, fast) {
-                    let _ = meshes.insert(&old.mesh, band(&points, width, pitch, &colours, gap, fast));
+                let same = (old.fast, &old.near) == (fast, &near) && alike(&old.colours, &colours);
+                if !same || !stayed(&old.points, &points, &seen) {
+                    let _ = meshes.insert(&old.mesh, band(&points, width, pitch, &colours, gap, fast, &near));
                     // Its box moved with it, by which the camera decides what it sees.
                     commands.entity(old.entity).remove::<bevy::camera::primitives::Aabb>();
-                    (old.points, old.colours, old.fast) = (points, colours, fast);
+                    (old.points, old.colours, old.fast, old.near) = (points, colours, fast, near);
                 }
             }
             None => {
-                let mesh = meshes.add(band(&points, width, pitch, &colours, gap, false));
+                let mesh = meshes.add(band(&points, width, pitch, &colours, gap, false, &near));
                 let entity = commands
                     .spawn((Belt(run), Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), Transform::default()))
                     .id();
-                drawn.push(Drawn { entity, mesh, points, colours, fast: false });
+                drawn.push(Drawn { entity, mesh, points, colours, fast: false, near });
             }
         }
     }
@@ -307,6 +431,61 @@ pub fn nearest_strip(belt: &Belt, parts: &[Part], at: Vec3) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pinion of module 2 mm and 20 teeth (radius 20 mm, pitch 2 pi = 6.283 mm) on a rack whose tooth 0 stands at x = 0:
+    /// wherever its axis is and however it is turned, a gap of its (the nearest at a multiple of 18 degrees) has to stand
+    /// where the rack's nearest tooth is, `off` along the rack and so off / r further round from straight down.
+    #[test]
+    fn a_pinions_gaps_take_the_racks_teeth() {
+        let rack = Part::new("rack", Shape::Box { size: [1.0, 0.02, 0.02] }, [0.0; 3], [0.5; 3]);
+        for (x, angle) in [(0.0, 0.0), (0.0, 0.1), (0.0021, 0.0), (0.2, 1.3), (-0.123, -7.0)] {
+            let wheel = Shape::Cylinder { radius: 0.02, length: 0.02 };
+            let pinion = Part::new("pinion-gear", wheel, [x, 0.0, 0.03], [0.5; 3]).pinion(20.0).turned(angle);
+            let turn = meshed(&[rack.clone(), pinion.clone()])[&1];
+            let stands = crate::look::place(&pinion).rotation * turn;
+            // No more than half a tooth, 9 degrees.
+            assert!(turn.to_axis_angle().1.abs() < 9.01f32.to_radians());
+            let pitch = 0.002 * std::f32::consts::PI;
+            let off = (x as f32 / pitch).round() * pitch - x as f32;
+            let gap = (0..20).map(|k| stands * Quat::from_rotation_y((18.0 * k as f32).to_radians()) * Vec3::X);
+            let wanted = Vec3::new((off / 0.02).sin(), -(off / 0.02).cos(), 0.0);
+            let nearest = gap.map(|g| g.distance(wanted)).fold(f32::MAX, f32::min);
+            assert!(nearest < 2e-3, "at {x}, turned {angle}: a gap {nearest} rad beside the tooth");
+        }
+    }
+
+    /// Near the eye a belt's teeth are solids: of a belt 0.1 m long with a pitch of 5 mm 20, each with its tip 0.345 of 5 mm
+    /// inside the line; each turned outwards, so that none is seen from its back.
+    #[test]
+    fn a_belt_near_the_eye_has_its_teeth_as_solids() {
+        let points = [Vec3::ZERO, Vec3::X * 0.1];
+        let far = band(&points, 0.02, 0.005, &[Color::BLACK], None, false, &[false]);
+        let near = band(&points, 0.02, 0.005, &[Color::BLACK], None, false, &[true]);
+        let count = |mesh: &Mesh| mesh.indices().unwrap().len() / 3;
+        // Four faces of a strip, and five of each tooth, two triangles each.
+        assert_eq!(count(&near), 2 * (4 + 20 * 5));
+        assert!(count(&far) < 20);
+        let bevy::mesh::VertexAttributeValues::Float32x3(at) = near.attribute(Mesh::ATTRIBUTE_POSITION).unwrap() else {
+            panic!()
+        };
+        let bevy::mesh::VertexAttributeValues::Float32x3(n) = near.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap() else {
+            panic!()
+        };
+        let indices: Vec<usize> = near.indices().unwrap().iter().collect();
+        let tip = at.iter().map(|p| p[1].abs()).fold(0.0, f32::max);
+        assert!((tip - 0.001725).abs() < 1e-6, "{tip}");
+        for t in indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(at[i]));
+            let facing = (b - a).cross(c - a).normalize();
+            assert!(facing.dot(Vec3::from(n[t[0]])) > 0.9, "{a} {b} {c}: {facing} not {:?}", n[t[0]]);
+        }
+        // Each tooth's tip looks away from the belt's back, whose normal is the other way.
+        let tips = at.iter().zip(n).filter(|(p, _)| (p[1].abs() - tip).abs() < 1e-6);
+        assert!(tips.clone().any(|(p, n)| n[1] * p[1] > 0.0 && n[1].abs() > 0.99));
+        // With a pixel of 1 mm at 1 m the pitch takes 5 pixels there, over `NEAR`, and 2.5 at 2 m.
+        let from = |away: f32| super::near(&points, 0.005, &thin::Seen::from(Vec3::Z * away, 0.001));
+        assert_eq!([from(1.0), from(2.0)], [vec![true], vec![false]]);
+    }
 
     fn strips(path: &[[f64; 2]]) -> Vec<Part> {
         let mut parts = Vec::new();
@@ -340,7 +519,7 @@ mod tests {
         near(hung[gap], 0.65, -0.25);
         near(hung[gap + 1], 0.35, -0.25);
         assert_eq!((&hung[..3], &hung[hung.len() - 2..]), (&points[..3], &points[3..]));
-        let faces = |gap| band(&hung, 0.02, 0.005, &tints, gap, false).count_vertices();
+        let faces = |gap| band(&hung, 0.02, 0.005, &tints, gap, false, &[]).count_vertices();
         assert_eq!(faces(None) - faces(Some(gap)), 20, "five faces of four corners");
     }
 
@@ -402,12 +581,12 @@ mod tests {
     }
 
     /// By hand: a belt round a square of 0.1 m, counter-clockwise, has its teeth towards the square's middle: the tops of
-    /// the teeth (texture row `TEETH_TOP`) stand 1.6 mm inside the line, its back 1.6 mm outside. At 5 mm a tooth the
+    /// the teeth (texture row `TEETH_TOP`) stand 0.345 of 5 mm, 1.725 mm, inside the line, its back 0.5 mm outside. At 5 mm a tooth the
     /// 0.3 m of three sides are 60 teeth, the last texture coordinate along it.
     #[test]
     fn a_belts_teeth_face_inwards_and_count_from_its_start() {
         let corners = [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]].map(|[x, y]: [f32; 2]| Vec3::new(x, y, 0.0));
-        let mesh = band(&corners, 0.02, 0.005, &[Color::BLACK; 3], None, false);
+        let mesh = band(&corners, 0.02, 0.005, &[Color::BLACK; 3], None, false, &[]);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
             panic!("no texture coordinates")
@@ -415,19 +594,19 @@ mod tests {
         let bottom = |row: f32| -> Vec<f32> {
             points.iter().zip(uv).filter(|(_, t)| t[1] == row && t[0] < 1e-6).map(|(p, _)| p[1]).collect()
         };
-        assert!(bottom(TEETH_TOP).iter().all(|y| (y - TOOTH).abs() < 1e-6) && !bottom(TEETH_TOP).is_empty());
-        assert!(bottom(TEETH_SIDE[0]).iter().all(|y| (y + BACK).abs() < 1e-6));
+        assert!(bottom(TEETH_TOP).iter().all(|y| (y - 0.001725).abs() < 1e-6) && !bottom(TEETH_TOP).is_empty());
+        assert!(bottom(TEETH_SIDE[0]).iter().all(|y| (y + 0.0005).abs() < 1e-6));
         let last = uv.iter().map(|t| t[0]).fold(0.0, f32::max);
         assert!((last - 60.0).abs() < 1e-3, "{last}");
         // The other way round, the teeth change sides with the turn.
         let back: Vec<Vec3> = corners.iter().rev().copied().collect();
-        let mesh = band(&back, 0.02, 0.005, &[Color::BLACK; 3], None, false);
+        let mesh = band(&back, 0.02, 0.005, &[Color::BLACK; 3], None, false, &[]);
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()).unwrap();
-        assert!(points.iter().all(|p| p[1] < 0.1 + BACK + 1e-6), "the back outside, the teeth inside");
+        assert!(points.iter().all(|p| p[1] < 0.1 + 0.0005 + 1e-6), "the back outside, the teeth inside");
     }
 
     /// By hand, 144 pictures a second: at 3 m/s a belt goes on by 20.8 mm, 4.2 teeth of 5 mm, so its mean is drawn: without
-    /// teeth, half as high (0.8 of 1.6 mm). At 0.3 m/s it goes 2.1 mm, 0.42 teeth: as it was; at 0.2 m/s 0.28: its teeth.
+    /// teeth, half as high (0.8625 of 1.725 mm). At 0.3 m/s it goes 2.1 mm, 0.42 teeth: as it was; at 0.2 m/s 0.28: its teeth.
     #[test]
     fn a_belts_teeth_too_fast_to_follow_are_their_mean() {
         let at = |x: f32| vec![Vec3::new(x, 0.0, 0.0), Vec3::new(x + 1.0, 0.0, 0.0)];
@@ -439,11 +618,12 @@ mod tests {
             assert_eq!(crate::motion::belt(was, teeth(speed)), is, "{speed} m/s");
         }
         let high = |fast| {
-            let mesh = band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, fast);
+            let mesh = band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, fast, &[]);
             let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
             points.iter().fold(f32::MIN, |h, p| h.max(p[1]))
         };
-        assert!((high(false) - 0.0016).abs() < 1e-6 && (high(true) - 0.0008).abs() < 1e-6, "{}", high(true));
-        assert_eq!(band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, true).count_vertices(), 16);
+        assert!((high(false) - 0.001725).abs() < 1e-6 && (high(true) - 0.0008625).abs() < 1e-6, "{}", high(true));
+        // Its 200 teeth lie in four pieces of 50, each of four faces.
+        assert_eq!(band(&at(0.0), 0.02, 0.005, &[Color::BLACK], None, true, &[]).count_vertices(), 4 * 16);
     }
 }

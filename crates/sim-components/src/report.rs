@@ -273,7 +273,7 @@ pub fn make(
         |k: Option<usize>| k.map_or(String::new(), |k| format!("{} ({})", motors[k].id, tr.tr(motors[k].key)));
     let nominal: Vec<_> = judged.iter().filter(|b| b.nominal).map(|b| b.verdict.clone()).collect();
     let unjudged = crate::marks::not_judged(entry, &resolved, nominal.iter().map(|v| (v.check, v.motor)))?;
-    let counts = crate::marks::Counts::of(&judged, bands, unjudged.len());
+    let counts = crate::marks::Counts::of(&judged, bands, crate::marks::open(&unjudged));
     // A check not judged is no failure: the report says so and which (exit code and sign-off as before).
     let mut passed = !nominal.is_empty() && counts.fail == 0 && counts.fail_within_bounds == 0 && counts.undecided == 0;
     let missing = unjudged.iter().filter(|n| n.is_gap()).count();
@@ -544,7 +544,7 @@ pub fn make(
     if let Some(study) = &numerics {
         blocks.push(Block::Text(t("report-numerics-text")));
         let mut run = Sim::new(entry, &resolved)?;
-        let detailed = crate::analysis::analyse_cycle(&mut run).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+        let detailed = crate::analysis::analyse_cycle(&mut run).map_err(|e| run.told(e))?;
         blocks.push(Block::Text(t("audit-formulas")));
         if let Some(b) = detailed.budget {
             let mut rows = Vec::new();
@@ -714,7 +714,8 @@ pub fn study(
     Report { title: format!("{}: {machine}", tr.tr(title)), blocks, passed: true, not_judged: 0 }
 }
 
-/// The parts list as a report's part: the table with each line's price, and the total or the parts the price list lacks.
+/// The parts list as a report's part: the table with each line's price (and CO2, where the list has it), and the
+/// totals or the parts the price list lacks.
 pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>, tr: &Translations) -> Vec<Block> {
     if list.is_empty() {
         return vec![Block::Text(tr.tr("report-parts-none").to_string())];
@@ -725,9 +726,16 @@ pub fn parts_blocks(list: &[catalog::Part], prices: Option<&catalog::PriceList>,
         for ((row, _), part) in rows.iter_mut().zip(list) {
             row.push(prices.of(part).map_or("–".into(), |price| format!("{price:.2}")));
         }
+        if prices.has_co2 {
+            head.push(tr.tr("report-co2").to_string());
+            for ((row, _), part) in rows.iter_mut().zip(list) {
+                row.push(prices.co2_kg(part).map_or("–".into(), number));
+            }
+        }
     }
     let said = prices.map(|prices| Block::Text(prices.total_text(list, tr)));
-    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).collect()
+    let emitted = prices.and_then(|prices| prices.co2_text(list, tr)).map(Block::Text);
+    [Block::Text(tr.tr("report-parts-text").to_string()), table].into_iter().chain(said).chain(emitted).collect()
 }
 
 /// The parts list (`catalog::parts_list`) as a table: a weight the catalogue does not have is a dash.
@@ -1010,10 +1018,18 @@ fn rgb(c: (f64, f64, f64)) -> String {
     format!("rgb({},{},{})", (c.0 * 255.0) as u8, (c.1 * 255.0) as u8, (c.2 * 255.0) as u8)
 }
 
+/// The endings a report's file may have: PDF, and HTML under both its names.
+pub const ENDINGS: [&str; 3] = [".pdf", ".html", ".htm"];
+
 impl Report {
-    /// The file `path` is to hold: a PDF by its ending, else HTML. A logo a PDF cannot take is refused.
+    /// The file `path` is to hold: a PDF or HTML by its ending, any other refused (a .docx that holds HTML opens
+    /// nowhere). A logo a PDF cannot take is refused.
     pub fn file(&self, path: &str, lang: &str) -> Result<Vec<u8>, ConfigError> {
-        if !path.to_lowercase().ends_with(".pdf") {
+        let ending = path.to_lowercase();
+        if !ENDINGS.iter().any(|e| ending.ends_with(e)) {
+            return Err(ConfigError::Part("error-report-ending", path.into()));
+        }
+        if !ending.ends_with(".pdf") {
             return Ok(self.html(lang).into_bytes());
         }
         if self.blocks.iter().any(|b| matches!(b, Block::Picture(p) if p.pdf().is_none())) {

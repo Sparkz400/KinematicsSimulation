@@ -250,9 +250,8 @@ fn a_draft_is_offered_and_restored() {
     assert_eq!(d.state().model.inputs.assignment, "a");
     d.wait("the message", |d| d.messages().contains(&"ui-draft-restored"));
     // The work is this run's now: its own draft takes the place of the other's.
-    d.wait("the old draft replaced", |_| !older.exists());
     let files = || std::fs::read_dir(own.join("autosave")).unwrap().count();
-    assert_eq!(files(), 2, "this run's draft and its lock");
+    d.wait("this run's draft and its lock in the old one's place", |_| !older.exists() && files() == 2);
     // Ended as it should be, nothing is left.
     d.send(AppExit::Success);
     d.frames(1);

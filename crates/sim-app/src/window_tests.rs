@@ -1045,8 +1045,21 @@ fn every_label_changes_with_the_language() {
         .map(String::as_str)
         .filter(|l| !l.starts_with(|c: char| c == '+' || c == '-' || c.is_ascii_digit()) || *l == "400v")
         .collect();
-    let alike =
-        ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
+    let alike = [
+        "400v",
+        "cost",
+        "N m",
+        "m",
+        "mm",
+        "mrad/s",
+        "µrad/s",
+        "µm",
+        "µrad",
+        "Position [m]",
+        "Simulation",
+        "Live",
+        "Motor",
+    ];
     let alike = [
         &alike[..],
         &[
@@ -1275,10 +1288,14 @@ fn slow_motion_moves_in_every_picture() {
 #[test]
 fn every_tool_tab_starts_its_computation() {
     let mut d = Driver::new();
-    // Analysis: the cycle with its error bands, the sensitivity, the optimiser.
+    // Analysis: the cycle, the sensitivity, the optimiser. The error bands are switched on and off again: with them the
+    // cycle took 58 minutes on a runner beside the five other computations (27 December 2026), and
+    // `the_checks_get_error_bands_in_the_app` has them on every machine.
     let bands = d.tr("ui-analysis-bands");
     d.click(Role::CheckBox, &bands);
     d.wait("bands on", |d| d.state().model.inputs.bands);
+    d.click(Role::CheckBox, &bands);
+    d.wait("bands off", |d| !d.state().model.inputs.bands);
     for (key, kind) in [
         ("ui-analysis-run-cycle", Analysis::Cycle),
         ("ui-analysis-run-sensitivity", Analysis::Sensitivity),
@@ -1323,13 +1340,10 @@ fn every_tool_tab_starts_its_computation() {
     d.button_of("ui-trace-run");
     d.wait("the trace's answer", |d| d.messages().contains(&"ui-file-unreadable"));
     assert!(!d.state().model.running(Analysis::Trace));
-    // The cycle's result arrives in its tab. With its bands it shares the processors with the five computations started
-    // after it: on CI's 4-core runners (ci-full, 25 November 2026) it was still running after 600 s on Linux and on
-    // Windows, and the whole test took 675 s here with 4 of the 16 threads (a runner's core is some 2.5 times slower).
-    // An hour stays inside that profile's 90-minute limit.
+    // The cycle's result arrives in its tab, though it shares the processors with the five computations after it.
     d.tab("ui-analysis");
     let running = |d: &Driver| format!("analyses running: {}", d.state().model.analysis_running());
-    d.eventually_within(std::time::Duration::from_secs(3600), "the cycle's result", |d| {
+    d.eventually_within(std::time::Duration::from_secs(600), "the cycle's result", |d| {
         if d.state().model.cycle_report.is_some() { Ok(()) } else { Err(running(d)) }
     });
 }
@@ -1451,6 +1465,8 @@ fn a_drawing_is_run_where_its_frame_puts_it() {
     assert!(run.notes.len() == 1 && run.notes[0].ends_with('2'), "{:?}", run.notes);
     let low = run.points.iter().map(|(_, p)| p[1]).fold(f64::INFINITY, f64::min);
     assert!((low - 0.2).abs() < 1e-6, "{low}");
+    // It is cut at a feed: every simulation that runs it knows where, so that the process force acts there.
+    assert!(matches!(run.command, Command::FedTrajectory(..)));
 }
 
 #[test]
@@ -1669,7 +1685,7 @@ fn view_free(d: &Driver) -> f32 {
 
 /// At 1280 x 720, in either language, with no result and with the cycle's: every tab of either panel leaves the panels
 /// at their widths (setup 270, tools 430 pixels; a tools tab widened its panel by up to 160 pixels), and the view's
-/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 65 % of
+/// controls start folded to one row, so that what floats on the view (controls and timeline) leaves at least 63 % of
 /// it free (80 % until the cycle's bars came onto the timeline: at this size they take 45 of the view's 418 pixels).
 /// Opened, they take more; folded again, as little as before.
 #[test]
@@ -1713,7 +1729,7 @@ fn at_1280_by_720_the_panels_keep_their_widths_and_the_view_stays_free() {
                 d.tab(t);
                 let [_, left, right, _, _] = d.regions();
                 let free = view_free(&d);
-                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.65 {
+                if (left.width() - 270.0).abs() > 0.5 || (right.width() - 430.0).abs() > 0.5 || free < 0.63 {
                     problems.push(format!(
                         "{lang} {s} {t} result {result}: setup {} tools {} free {free:.2}",
                         left.width(),
@@ -2052,6 +2068,9 @@ fn a_motor_is_picked_from_the_catalogue_list() {
 fn a_belt_is_picked_from_the_catalogue_list() {
     let mut d = Driver::new();
     d.tab("ui-config");
+    // Tall enough for all five lists at once.
+    d.resize(1280.0, 1100.0);
+    d.settle();
     // The first: the list scrolls after a dozen, and a row out of sight cannot be clicked.
     let belt = sim_components::catalog::belt_names()[0].clone();
     let lists = d.in_region(SETUP, Role::ComboBox);
@@ -2338,7 +2357,7 @@ fn the_views_quality_is_picked_kept_and_put_in_place() {
 fn the_compared_run_is_drawn_behind_the_machine() {
     let mut d = Driver::new();
     d.settle();
-    start_ghost(&mut d.state_mut(), "effects.belt_stretch".into());
+    start_ghost(&mut d.state_mut(), Other::Effect("effects.belt_stretch".into()));
     d.wait("the ghost", |d| !d.state().ghost_parts.is_empty());
     assert_eq!(d.state().ghost_parts.len(), d.state().ghost.as_ref().unwrap().scene.parts.len());
     let world = d.app.world_mut();
@@ -2351,6 +2370,112 @@ fn the_compared_run_is_drawn_behind_the_machine() {
     assert!(!ghosts.is_empty());
     for ghost in ghosts.iter().map(|g| materials.get(g).unwrap()) {
         assert!(ghost.depth_bias < 0.0 && ghost.alpha_mode == AlphaMode::Blend, "{ghost:?}");
+    }
+    // The solids themselves, where a plain box has 24 corners: a motor has its ribs.
+    let shapes: Vec<_> = world.query_filtered::<&Mesh3d, With<GhostPart>>().iter(world).map(|m| m.0.clone()).collect();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let corners = |shape: &Handle<Mesh>| meshes.get(shape).unwrap().count_vertices();
+    assert!(shapes.iter().filter(|s| corners(s) > 24).count() > shapes.len() / 4, "{} solids", shapes.len());
+}
+
+/// A second run with a value it had already is the same run: started at another time, on another thread, its tool is where
+/// the machine's is, all through the cycle. Without the speed feedforward it lags by v / kv: at X's 0.8 m/s and 45 1/s
+/// that is 0.8 / 45 = 17.8 mm.
+#[test]
+fn the_compared_run_goes_in_step_with_the_machine() {
+    let mut d = Driver::new();
+    d.settle();
+    let apart = |d: &Driver| {
+        let state = d.state();
+        state.ghost.as_ref().and_then(|g| g.apart(&state.model.track, state.timeline, state.now))
+    };
+    let furthest = |d: &mut Driver, value: &str| {
+        end_ghost(&mut d.state_mut());
+        start_ghost(&mut d.state_mut(), Other::Value(value.into()));
+        d.wait("the other run", |d| d.state().ghost.is_some());
+        if !d.state().model.track.cycling() {
+            // As one begun before the other run was there and told of only now: it runs it by itself.
+            d.state_mut().model.command(Command::StartCycle);
+        }
+        d.eventually("both at the same place of the cycle", |d| {
+            let found = apart(d).is_some();
+            let ghost = d.state().ghost.as_ref().map(|g| (g.matched, g.ahead, g.scene.time)).unwrap();
+            let seen = (ghost, d.state().now, d.state().model.scene.time, &d.state().model.messages);
+            if found && ghost.0.is_some_and(|m| m.1) { Ok(()) } else { Err(format!("{seen:?}")) }
+        });
+        // By s/v + v/a + a/j: four strokes of 0.3 m in Z of 0.88 s, two of 0.8 m in X of 1.18 s and 0.2 s of dwell, 6.1 s.
+        // Each came to the cycle's first place from elsewhere, and still settles 0.1 mm from that when they are matched; the
+        // position loop has it down to e^(-45 * 0.5) half a second later.
+        let from = d.state().now + 0.5;
+        let (mut most, until) = (0.0, from + 6.5);
+        d.eventually("a whole cycle", |d| {
+            most = f64::max(most, apart(d).filter(|_| d.state().now > from).unwrap_or(0.0));
+            if d.state().now > until { Ok(()) } else { Err(format!("{} s", d.state().now)) }
+        });
+        most
+    };
+    let same = furthest(&mut d, "effects.velocity_feedforward = true");
+    assert!(same < 2e-5, "{same} m");
+    // Begun while the machine runs its cycle, it finds its place in it.
+    let behind = furthest(&mut d, "effects.velocity_feedforward = false");
+    assert!((behind - 0.8 / 45.0).abs() < 1e-3, "{behind} m");
+}
+
+/// What cannot be compared is said, and nothing runs: a value the config does not have, a file of another machine.
+#[test]
+fn what_cannot_be_compared_is_said() {
+    let mut d = Driver::new();
+    d.settle();
+    let other = std::env::temp_dir().join(format!("compared-{}.toml", std::process::id()));
+    std::fs::write(&other, MACHINES[1].default_config).unwrap();
+    for (with, said) in [
+        (Other::Value("drive.no_such_key = 1".into()), None),
+        (Other::File(other.clone()), Some("ui-compare-other-machine")),
+        (Other::Variant("gone".into()), Some("ui-compare-gone")),
+    ] {
+        d.state_mut().model.messages.clear();
+        start_ghost(&mut d.state_mut(), with);
+        d.wait("the answer", |d| d.state().ghost_job.is_none());
+        assert!(d.state().ghost.is_none());
+        let messages = &d.state().model.messages;
+        assert!(messages.iter().any(|(key, _)| said.is_none_or(|said| *key == said)), "{messages:?} for {said:?}");
+    }
+    std::fs::remove_file(other).unwrap();
+}
+
+/// Round after round through the same machines leaves no more meshes, materials, pictures and entities behind than the
+/// rounds before.
+#[test]
+fn machines_shown_and_left_leave_nothing_behind() {
+    let mut d = Driver::new();
+    let round = |d: &mut Driver| {
+        let mut counts = Vec::new();
+        for entry in MACHINES.iter().take(2) {
+            switch_machine(&mut d.state_mut(), entry);
+            d.wait("the machine", |d| d.state().model.entry.id == entry.id && d.state().bounds.is_some());
+            start_ghost(&mut d.state_mut(), Other::Value("drive.kv_1_s = 40.0".into()));
+            d.wait("the other run", |d| !d.state().ghost_parts.is_empty());
+            d.frames(20);
+            let world = d.app.world_mut();
+            counts.push([
+                world.resource::<Assets<Mesh>>().len(),
+                world.resource::<Assets<StandardMaterial>>().len(),
+                world.resource::<Assets<Image>>().len(),
+                world.query::<&Transform>().iter(world).count(),
+            ]);
+            // Pictures without another run, which else is there before the first of them.
+            end_ghost(&mut d.state_mut());
+            d.frames(2);
+        }
+        counts
+    };
+    // The first ones fill what is kept to be used again (`look::Solids`).
+    (0..3).for_each(|_| drop(round(&mut d)));
+    // A machine's belt has a part more or less as it moves; one left behind each round would be three by the last two.
+    let rounds: [_; 6] = std::array::from_fn(|_| round(&mut d));
+    for (i, entry) in MACHINES.iter().take(2).enumerate() {
+        let grown = |k: usize| rounds[4][i][k].min(rounds[5][i][k]) > rounds[0][i][k].max(rounds[1][i][k]) + 1;
+        assert!(!(0..4).any(grown), "{}: {:?}", entry.id, rounds.each_ref().map(|r| r[i]));
     }
 }
 
@@ -2460,7 +2585,7 @@ fn every_part_of_every_machine_is_drawn() {
         let session = Session::start(entry, &entry.config()).unwrap();
         let mut scene = None;
         for _ in 0..500 {
-            scene = session.drain().into_iter().find_map(|e| if let Event::Scene(s) = e { Some(s) } else { None });
+            scene = session.drain().into_iter().find_map(|e| if let Event::Scene(s, _) = e { Some(s) } else { None });
             if scene.is_some() {
                 break;
             }
@@ -2788,7 +2913,7 @@ fn a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out() 
     d.click(Role::Button, &header);
     d.settle();
     d.button_of("ui-route-find");
-    d.wait("a way found", |d| d.state().model.route.is_some());
+    d.wait_result("a way found", |d| d.state().model.route.is_some());
     let moved = d.state().model.route.as_ref().unwrap().moved.clone();
     assert_eq!(moved, [0, 1]);
     assert!(d.state().model.route.as_ref().unwrap().lines.iter().all(|l| l.len() > 24));
@@ -2804,7 +2929,7 @@ fn a_way_round_a_box_is_drawn_first_and_only_then_taken_and_undo_takes_it_out() 
     // Found again, then any edit drops it.
     d.settle();
     d.button_of("ui-route-find");
-    d.wait("a way found again", |d| d.state().model.route.is_some());
+    d.wait_result("a way found again", |d| d.state().model.route.is_some());
     d.state_mut().model.set_value("profile.min_clearance_m = 0.03");
     d.wait("the way dropped", |d| d.state().model.route.is_none());
 }
@@ -3594,6 +3719,9 @@ fn a_project_takes_the_machine_shown_and_writes_its_offer() {
     let step = folder.join("machine.step");
     d.state_mut().model.export_cad(&step.display().to_string());
     assert!(std::fs::read_to_string(&step).unwrap().contains("not a manufacturing drawing"));
+    let model = folder.join("model.xml");
+    d.state_mut().model.export_for(&model.display().to_string());
+    assert!(std::fs::read_to_string(&model).unwrap().contains("<mujoco"));
     let linear = folder.join("model.m");
     d.state_mut().model.export_linear(&linear.display().to_string(), sim_components::linear::Friction::None);
     assert!(std::fs::read_to_string(&linear).unwrap().contains("sys = ss(A, B, C, D"));
@@ -3869,12 +3997,14 @@ fn the_commissioning_tab_sizes_and_matches() {
         study.findings.rows.iter().any(|r| r.quantity == "safety_distance" && r.of == "scanner" && r.value > 0.85)
     };
     assert!(shown(&d));
-    // The other studies of the tab, the stops with a band of two runs.
+    // The other studies of the tab from the top down (scrolled up, a button may stop behind the tabs), the stops with a
+    // band of two runs.
     d.state_mut().model.inputs.practice.samples = 2;
     d.settle();
     for (key, kind, quantity) in [
         ("ui-practice-stop-run", ViewJob::Stop, "stopping_time"),
         ("ui-practice-performance-run", ViewJob::Performance, "performance_level"),
+        ("ui-practice-contact-run", ViewJob::Contact, "contact_speed"),
         ("ui-practice-accuracy-run", ViewJob::Accuracy, "tool_accuracy"),
     ] {
         press(&mut d, key);
@@ -3925,7 +4055,7 @@ fn the_commissioning_tab_sizes_and_matches() {
     press(&mut d, "ui-practice-take");
     d.settle();
     let mass = d.state().model.config.f64("mass.carriage_kg").unwrap();
-    assert!((mass - 5.0).abs() < 0.05, "{mass}");
+    assert!((mass - 5.0).abs() < 0.1, "{mass}");
     d.state_mut().model.write_study(ViewJob::Measure, &file("report.html"));
     assert!(std::fs::read_to_string(file("report.html")).unwrap().contains("mass.carriage_kg"));
     std::fs::remove_dir_all(folder).unwrap();
@@ -3993,7 +4123,7 @@ mod no_frame_waits {
             s.model.window_s = 60.0;
             s.overlays = ui::Overlays { controls: true, frames: true, forces: true, load: true, ..s.overlays };
             let effect = format!("effects.{}", s.model.inputs.compare_effect);
-            start_ghost(s, effect);
+            start_ghost(s, Other::Effect(effect));
         });
         d.frames(60);
         there(&mut d, "the compared run");

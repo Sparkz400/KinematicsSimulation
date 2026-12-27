@@ -17,7 +17,7 @@ pub(super) fn uncertainty(args: &Args, tr: &Translations) -> Result<(), Failure>
         inputs.push((key.to_owned(), v.parse::<f64>().map_err(|_| bad(spec))?));
     }
     if inputs.is_empty() {
-        return Err(bad("--sigma"));
+        return Err(Failure("cli-error-missing-value", "--sigma".into()));
     }
     let mut pairs = Vec::new();
     for spec in args.options("--correlation") {
@@ -101,8 +101,9 @@ pub(super) fn learn(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let (entry, cfg) = machine_and_config(args)?;
     let d = Settings::default();
     let name = args.option("--source").unwrap_or(d.source.name());
-    let source =
-        Source::from_name(name).ok_or_else(|| Failure("cli-error-bad-argument", format!("--source {name}")))?;
+    let source = Source::from_name(name).ok_or_else(|| {
+        Failure("cli-error-choice", format!("--source {name} ({})", Source::ALL.map(Source::name).join(", ")))
+    })?;
     let settings = Settings {
         source,
         gain: args.number("--gain")?.unwrap_or(d.gain),

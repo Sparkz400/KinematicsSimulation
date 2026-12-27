@@ -86,9 +86,29 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(Winder::new(cfg)?))
 }
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a named part's since 26 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 7] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 7.8e-4",
+    "gearbox.efficiency_torque_nm = 60.0",
+    "gearbox.inertia_at_input_kgm2 = 1.0e-4",
+    "gearbox.stiffness_nm_rad = 35752.6",
+    "gearbox.stiffness_k2_nm_rad = 35752.6",
+    "gearbox.stiffness_k3_nm_rad = 35752.6",
+    "motor.brake_torque_nm = 10.0",
+];
+
+/// The shipped config with `HAND_VALUES`.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -490,7 +510,9 @@ impl Winder {
                 cfg,
                 on("web_stretch")?,
                 cfg.positive("web.tension_n")? * roll.full,
-                cfg.positive("gearbox.ratio")?.powi(2) * cfg.positive("motor.rotor_inertia_kgm2")?,
+                cfg.positive("gearbox.ratio")?.powi(2)
+                    * (cfg.positive("motor.rotor_inertia_kgm2")?
+                        + cfg.non_negative("gearbox.inertia_at_input_kgm2")?),
             )?,
             brake_open: [false; 2],
             air: 1.0,
@@ -1225,6 +1247,18 @@ impl Machine for Winder {
         self.energy_parts(&self.eval(s, &[0.0, 0.0])).iter().sum()
     }
 
+    /// The two rolls at their radii, the idlers between them and the dancer with its weight.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (0, 2), (0, 3), (0, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "frame" | "motor" | "gearbox" => Some(0),
+            "roll" | "core" => Some(1 + k),
+            "dancer-roller" | "dancer-slide" | "payload" => Some(3),
+            "idler" => Some(4),
+            _ => None,
+        })
+    }
     /// What moves and can hit an obstacle: the dancer's slide and the weight on it, as `scene` draws them; the rolls are
     /// `collision_capsules`.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
@@ -1587,6 +1621,8 @@ impl Machine for Winder {
         let (top, bottom) = (self.roll.full.max(idlers[0].max(idlers[1])) + 0.05, middle - 3.0 * self.stroke - 0.3);
         let size = [2.0 * (x + self.roll.full) + 0.1, 0.02, top - bottom];
         out.parts.push(Part::new("frame", Shape::Box { size }, [0.0, wall, 0.5 * (top + bottom)], dark));
+        let (far, faces) = (0.5 * size[0] - 0.08, [wall - 0.01, wall + 0.01]);
+        draw::wall_feet(&mut out.parts, [-far, far], faces, bottom, [0.4, 0.25]);
         let seen = |id, size: [f64; 3], at: [f64; 3], color| Part::new(id, Shape::Box { size }, at, color).seen();
         for (k, centre) in [-x, x].into_iter().enumerate() {
             let turn = -phi[k];

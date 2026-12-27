@@ -32,8 +32,8 @@ fn source(entry: &MachineEntry, check: &'static str, motor: Option<usize>, limit
 fn a_machines_own_check_takes_the_source_of_the_values_its_limit_comes_from() {
     let winder = entry("winder");
     assert_eq!(source(winder, "torque-at-full-roll", Some(0), 18.0), Source::Catalogue);
-    // The least web tension that keeps it flat: "[estimate] what the film may carry ... and the least tension".
-    assert_eq!(source(winder, "web-slack", None, 1.0), Source::Estimate);
+    // The least web tension that keeps it flat: "[chosen] what the film may carry ... and the least tension".
+    assert_eq!(source(winder, "web-slack", None, 1.0), Source::Chosen);
     assert_eq!(source(entry("overhead-crane"), "rope-min-tension", Some(2), 0.0), Source::Fixed);
 }
 
@@ -84,7 +84,7 @@ fn a_thermal_input_speed_kept_from_the_old_gearbox_is_an_estimate() {
 }
 
 /// The single axis's config without its comments, as a user's own file may be: "motor-peak" rests on values no tag
-/// names (in the shipped file on estimates: the motor is made up). `on_estimates`, which names the checks a run of the bands would
+/// names (in the shipped file on what follows from its 1FK2104-4AF). `on_estimates`, which names the checks a run of the bands would
 /// test (the `--bands` hint, the report, MCP's `on_estimates`), took only estimates and placeholders, and left it out.
 #[test]
 fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
@@ -95,7 +95,7 @@ fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
     let machine = (entry.build)(&resolved).unwrap();
     let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
     let peak = Verdict { check: "motor-peak", motor: Some(0), value: 0.5, limit: 1.0, ok: true };
-    assert_eq!(shipped.verdict(&peak, &ids), Source::Estimate);
+    assert_eq!(shipped.verdict(&peak, &ids), Source::Derived);
     assert_eq!(origins.verdict(&peak, &ids), Source::NotStated);
     assert_eq!(sim_components::marks::on_estimates(&origins, &ids, [&peak]), ["motor-peak"]);
 }
@@ -166,10 +166,10 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
             assert_eq!(source("ratings.required_life_h"), Source::Fixed, "{}", file.display());
             assert_eq!(source("ratings.bearing_reliability_percent"), Source::Fixed, "{}", file.display());
         }
-        // The S210's and S120's trip level; the induction lift's drive is a placeholder, which takes it over.
+        // The S210's and S120's trip level; the induction lift's drive is no maker's, its level an estimate.
         if has("dc_link_overvoltage_v = 820.0") {
-            let taken = text.contains("Placeholders for a drive of this size");
-            let expected = if taken { Source::Placeholder } else { Source::Catalogue };
+            let taken = file.ends_with("induction-lift.toml");
+            let expected = if taken { Source::Estimate } else { Source::Catalogue };
             assert_eq!(source("ratings.dc_link_overvoltage_v"), expected, "{}", file.display());
         }
         // The rated current standing in for the stall current of a motor named in [parts] (the hexapod's own motor
@@ -243,4 +243,49 @@ fn guide_moments_without_a_rating_are_named() {
     let missing = "ratings.guide_moment_x_nm, ratings.guide_moment_y_nm, ratings.guide_moment_z_nm";
     assert_eq!(named("0.03", false).as_deref(), Some(missing));
     assert_eq!((named("0.03", true), named("0.0", false)), (None, None));
+}
+
+/// A rated gearbox is judged: every motor whose gearbox has a highest torque reports what its gearbox gives
+/// (`gearbox.<id>.output_torque`), or the check "gearbox-peak" would be left out without a word (the crane's and the
+/// cable robots' were until 27 December 2026). At rest the crane's hoist gives the load's weight on its drum.
+#[test]
+fn every_rated_gearbox_reports_its_torque() {
+    let mut left = Vec::new();
+    for entry in sim_machines::MACHINES {
+        let cfg = entry.config();
+        let machine = (entry.build)(&cfg).unwrap();
+        let signals = machine.signal_infos();
+        for motor in machine.motors() {
+            let own = sim_components::catalog::motor_config(&cfg, motor.id).unwrap();
+            let id = format!("gearbox.{}.output_torque", motor.id);
+            // (A ratio of 1 is a coupling, which takes the shared rating with it but is no gearbox.)
+            if own.f64("gearbox.ratio").is_ok_and(|ratio| ratio != 1.0)
+                && own.f64("ratings.gearbox_max_torque_nm").is_ok()
+                && !signals.iter().any(|s| s.id == id)
+            {
+                left.push(format!("{}: {}", entry.id, motor.id));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Each bound alone is a machine that can be built: one that is not (a planar motor's torque constant at its highest
+/// current above the one at rest, `set_bounded`) took the whole study of the bounds down with it.
+#[test]
+fn every_bound_of_every_machine_can_be_built() {
+    let mut refused = Vec::new();
+    for entry in MACHINES {
+        let cfg = entry.config();
+        for (path, low, high) in sim_components::analysis::bounds(&cfg).unwrap() {
+            for value in [low, high] {
+                let mut at = cfg.clone();
+                sim_components::analysis::set_bounded(&mut at, &path, value).unwrap();
+                if let Err(e) = sim_components::Sim::new(entry, &at) {
+                    refused.push(format!("{}: {path} = {value}: {e:?}", entry.id));
+                }
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
 }

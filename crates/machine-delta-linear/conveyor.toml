@@ -35,7 +35,7 @@ motor = ""
 motor_supply = "400v"
 # Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
 # "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
-motor_brake = false
+motor_brake = true
 motor_encoder = ""
 gearbox = ""
 drive = ""
@@ -171,41 +171,41 @@ column_radius_m = 0.52
 plate_radius_m = 0.07
 rod_m = 1.1
 # Distance between the two rods of a pair, for the 3D view only.
-rod_spacing_m = 0.08
+rod_spacing_m = 0.08 # [chosen]
 # The columns' lean from the vertical, degrees: positive with their tops towards the machine's axis (a pyramid whose
 # columns meet above it), negative away from it; below 60 either way. The carriage's place (carriage_top_m, stroke_m) is
 # then its travel along the column, its joint stands at that times the cosine, and column_radius_m is measured at
 # z = 0. Upright, 0, as the shipped machine: Festo gives no angle for the EXPT.
-column_incline_deg = 0.0
+column_incline_deg = 0.0 # [chosen]
 # The carriages' joints at their upper stop, and the stroke below it.
-carriage_top_m = 0.0
-stroke_m = 0.7
+carriage_top_m = 0.0 # [chosen]
+stroke_m = 0.7 # [chosen]
 # [estimate] the EGC-80-TB's drive pulley: 90 mm feed per revolution.
 pulley_radius_m = 0.014324
 # Shortest free belt span between a carriage and either pulley.
-span_min_m = 0.1
+span_min_m = 0.1 # [chosen]
 # Where each rod pair's joints stand from its guide's centre, m: along the column, outward from the machine's axis and
 # tangentially. Their pull then has moments about the guide (Festo's Mx, My, Mz: signals carriage.<k>.guide_moment_*),
 # which add to the guide's load where ratings.guide_moment_*_nm rate them. [estimate] zero, the pull through the centre:
 # the EGC-80's slide with the ball studs on its face, their standoff not in the sources at hand.
-rod_joint_along_m = 0.0
-rod_joint_outward_m = 0.0
-rod_joint_tangent_m = 0.0
+rod_joint_along_m = 0.0 # [chosen]
+rod_joint_outward_m = 0.0 # [chosen]
+rod_joint_tangent_m = 0.0 # [chosen]
 
 # The working range: a cylinder, as Festo draws it.
 # [catalogue] EXPT-95: nominal diameter 950 mm, nominal height 100 mm.
 # [estimate] its top 1.12 m below the carriages' upper stop: at the rim next to a column the carriage then stands 20 mm
 # below its stop, at the rim opposite one 75 mm above its lower stop at the bottom.
 [workspace]
-radius_m = 0.475
-top_z_m = -1.12
-bottom_z_m = -1.22
+radius_m = 0.475 # [chosen]
+top_z_m = -1.12 # [chosen]
+bottom_z_m = -1.22 # [chosen]
 # [estimate] the ball joints' tilt: targets where a rod stands steeper from the vertical than this are refused.
-max_rod_angle_deg = 60.0
+max_rod_angle_deg = 60.0 # [chosen]
 # Targets where the Jacobian's condition number is above this are refused: near a singularity. Above anything in
 # the working range. The cycle is judged against ratings.max_condition_number.
 # [estimate]
-max_condition_number = 10.0
+max_condition_number = 10.0 # [chosen]
 
 [mass]
 # [estimate] the EGC-80's slide with the ball studs.
@@ -258,13 +258,13 @@ rotor_inertia_kgm2 = 4.0e-4
 # [estimate]
 friction_coulomb_nm = 0.02
 friction_viscous_nm_s_rad = 1.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
 friction_breakaway_nm = 0.03
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-ripple_order = 24.0
+ripple_order = 24.0 # [derived] six per electrical period, 4 pole pairs
 cogging_nm = 0.01
 cogging_order = 24.0
 # [catalogue] static torque 3.6 N m over stall current 2.9 A
@@ -299,32 +299,32 @@ start_temperature_rise_k = 0.0 # [chosen] a cold machine
 max_current_a = 9.5
 torque_constant_at_max_current_nm_a = 1.136842
 # With effects.holding_brake. [estimate] the D 32 gives no brake torque.
-brake_torque_nm = 3.0
+brake_torque_nm = 8.0 # [catalogue] 1FK2205: the highest permissible holding torque M4 of its brake at 120 degC (Siemens, S-1FK2 configuration manual)
 
 # No gearbox: each motor drives its pulley through a coupling (ratio 1), as on the EXPT's axes.
 [gearbox]
 ratio = 1.0 # [chosen]
-efficiency = 1.0 # [estimate] a coupling, no gear
-backlash_rad = 0.0 # [estimate] a coupling, no gear
+efficiency = 1.0 # [chosen] a coupling, no gear
+backlash_rad = 0.0 # [chosen] a coupling, no gear
 # [estimate] as the EXCT-30's coupling.
 stiffness_nm_rad = 3.0e3
 damping_nm_s_rad = 0.2
-inertia_at_input_kgm2 = 0.0
+inertia_at_input_kgm2 = 0.0 # [chosen] none
 # A coupling (ratio 1): it has no no-load torque (effects.gearbox_drag leaves a coupling out), no lost motion and one
 # stiffness; these keys are there for a gearbox put in.
-efficiency_torque_nm = 1.0 # [estimate] a coupling, no gear
-no_load_torque_nm = 0.0 # [estimate] a coupling, no gear
-no_load_speed_rpm = 3000.0 # [estimate] a coupling, no gear
-lost_motion_band_rad = 0.0 # [estimate] a coupling, no gear
-hysteresis_rad = 0.0 # [estimate] a coupling, no gear
-stiffness_t1_nm = 1.0 # [estimate] a coupling, no gear
-stiffness_t2_nm = 1.0 # [estimate] a coupling, no gear
-stiffness_k2_nm_rad = 3000.0 # [estimate] a coupling, no gear
-stiffness_k3_nm_rad = 3000.0 # [estimate] a coupling, no gear
+efficiency_torque_nm = 1.0 # [chosen] a coupling, no gear
+no_load_torque_nm = 0.0 # [chosen] a coupling, no gear
+no_load_speed_rpm = 3000.0 # [chosen] a coupling, no gear
+lost_motion_band_rad = 0.0 # [chosen] a coupling, no gear
+hysteresis_rad = 0.0 # [chosen] a coupling, no gear
+stiffness_t1_nm = 1.0 # [chosen] a coupling, no gear
+stiffness_t2_nm = 1.0 # [chosen] a coupling, no gear
+stiffness_k2_nm_rad = 3000.0 # [derived] a coupling, no gear
+stiffness_k3_nm_rad = 3000.0 # [derived] a coupling, no gear
 
 [pulley]
 # [estimate]
-inertia_kgm2 = 2.0e-5
+inertia_kgm2 = 4.3e-6 # [derived] an aluminium disc: pi/2 x 2700 kg/m3 x (14.3 mm)^4 x 24 mm, the belt and 5 mm
 
 # With effects.hard_stops: a spring and damper at both ends of a carriage's stroke that act only beyond it.
 [hard_stop] # [estimate] a rubber or polyurethane stop
@@ -333,8 +333,8 @@ damping_n_s_m = 5.0e3
 
 # Applied only with effects.temperature on: a cold machine has more friction and a stiffer belt.
 [temperature] # [estimate] a hand-set factor
-friction_scale = 1.5
-belt_stiffness_scale = 1.1
+friction_scale = 1.5 # [chosen] the cold start of this case
+belt_stiffness_scale = 1.1 # [chosen] the cold start of this case
 
 # With effects.part_heating: each guide warms with its loss (power.guide_*), each gearbox with its own
 # (power.gearbox_*; the shipped couplings have none and do not warm), through a thermal resistance to the air: the rise
@@ -346,18 +346,18 @@ belt_stiffness_scale = 1.1
 [thermal]
 guide_resistance_k_w = 0.5
 guide_time_constant_s = 2400.0
-guide_max_rise_k = 40.0
+guide_max_rise_k = 40.0 # [chosen] 80 degC at the carriage less 40 degC around
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 # [estimate] a polyurethane belt is rated to 80 C at 20 C around (resistance and time constant of a belt follow from
 # [belt] specific_heat_j_kg_k and convection_w_m2_k, its mass and size).
-belt_max_rise_k = 60.0
+belt_max_rise_k = 60.0 # [derived] a polyurethane belt's 80 degC less 20 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines.
 [thermal_feedback]
 ambient_c = 20.0
-reference_c = 20.0
+reference_c = 20.0 # [chosen]
 viscosity_slope_k = 4000.0
 gearbox_viscous_loss_share = 0.5
 # With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
@@ -368,9 +368,9 @@ belt_stiffness_coefficient_1_k = 3.0e-4
 # The tool's limits along x, y and z. [estimate] 3 m/s and 50 m/s2, as the D3's, below the EXPT's 7 m/s and 110 m/s2
 # (which are for Festo's own CMMT drives and a lighter load); 2500 m/s3 reaches the acceleration in 20 ms.
 [axis.x]
-max_velocity_m_s = 3.0
-max_acceleration_m_s2 = 50.0
-max_jerk_m_s3 = 2500.0
+max_velocity_m_s = 3.0 # [chosen]
+max_acceleration_m_s2 = 50.0 # [chosen]
+max_jerk_m_s3 = 2500.0 # [chosen]
 
 [axis.y] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
@@ -410,8 +410,8 @@ torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "machine"
@@ -440,37 +440,37 @@ no_load_speed_rad_s = 473.9 # [derived] sqrt(3/2) of the DC link over the back-E
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 473.9
+max_speed_rad_s = 473.9 # [derived] the no-load speed, where the torque-speed curve ends
 # [estimate] a 22-bit encoder
-encoder_counts_per_rev = 4194304.0
-velocity_filter_s = 0.2e-3
-torque_filter_s = 0.2e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (catalog/siemens/encoders_1fk2_1ft2.csv)
+velocity_filter_s = 0.2e-3 # [chosen]
+torque_filter_s = 0.2e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 encoder_noise_counts = 4.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
 # go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
 fault_reaction = "off3"
-off1_ramp_s = 1.0
-off3_ramp_s = 0.1
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
 # A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
 # as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 2.09
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
 # What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
 # standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
 # blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
 # torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
-following_error_window_rad = 1.0
-standstill_window_rad = 0.1
-standstill_time_s = 1.0
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
-torque_band = 0.0
+following_error_window_rad = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+torque_band = 0.0 # [chosen]
 # Each axis brakes through its converter's own resistor (S210).
 braking_module = false
 
@@ -478,13 +478,13 @@ braking_module = false
 [ratings]
 # [estimate] what the EGC-80's belt takes; Festo gives the axis's feed force, not the belt's tension.
 belt_max_tension_n = 1000.0
-belt_min_tension_n = 0.0
+belt_min_tension_n = 0.0 # [chosen]
 # [catalogue] EXPT: positioning accuracy +-0.5 mm (calibrated system); the repeatability is +-0.1 mm.
 settling_tolerance_m = 0.0005
 # [catalogue] EGC-80-TB-KF: max. driving torque 5 N m (Festo, "Toothed belt axes EGC-TB-KF", 2024/01, page 12; it
 # gives the max. feed force Fx 350 N, the same at the 28.65 mm pulley). [estimate] the radial load its pulley shaft
 # takes.
-pulley_max_torque_nm = 5.0
+pulley_max_torque_nm = 5.0 # [catalogue] EGC-80-TB-KF: maximum driving torque
 shaft_max_radial_load_n = 1500.0
 # [catalogue] the EGC-80-TB-KF's recirculating ball guide, Fy max = Fz max for a service life of 5000 km: 3050 N (same
 # document, page 16; "must not be exceeded during dynamic operation"). The guide load is the force across the column
@@ -507,14 +507,15 @@ pulley_bearing_load_rating_n = 5000.0
 # 19.3 mm wide, page 13), only the axis's 350 N of feed force. [estimate] the specific tooth load that gives those 350 N
 # at every speed up to the axis's 5 m/s (3333 r/min) with 12 teeth in mesh and a service factor of 1: 350 / (1.93 *
 # 12) = 15.1 N/cm. Half a turn of the 30-tooth pulley (90 mm / 3 mm) holds 15 teeth, of which the method counts 12.
-belt_tooth_load_rpm = [0.0, 3333.0]
-belt_tooth_load_n_cm = [15.1, 15.1]
-belt_width_mm = 19.3
-belt_service_factor = 1.0
-belt_teeth_in_mesh = 15.0
-# The DC link of the S210 converter. [estimate] as for the delta picker; the chopper at 770 V.
-dc_link_capacitance_uf = 66.0
-braking_threshold_v = 770.0
+belt_tooth_load_rpm = [0.0, 3333.0] # [derived] the 350 N of feed force the axis is rated for, above
+belt_tooth_load_n_cm = [15.1, 15.1] # [derived] the 350 N of feed force the axis is rated for, above
+belt_width_mm = 19.3 # [chosen]
+belt_service_factor = 1.0 # [chosen]
+belt_teeth_in_mesh = 15.0 # [derived] half of the pulley's 30 teeth
+# The DC link of the S210 converter. Siemens prints no capacitance: [estimate] in proportion to the rated power, from
+# the 139 uF measured on a 6SL5310-1BE10-8DF0 of 0.75 kW (catalog/siemens/dc_link_measured.csv), 185 uF per kW.
+dc_link_capacitance_uf = 185.0 # [estimate] 1 kW
+braking_threshold_v = 770.0 # [estimate] the Braking Module's; the Basic Line Modules' 774 V
 # [catalogue] the 6SL3210-5HE11-0UF0's internal braking resistor and trip level (catalog/siemens/braking_s210.csv):
 # 50 W, 3 kW, 820 V.
 braking_resistor_continuous_w = 50.0
@@ -549,7 +550,7 @@ drive_chip_time_constant_s = 1.0
 drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 # The highest condition number of the Jacobian the cycle may reach ("singularity"). [estimate] a design rule.
-max_condition_number = 5.0
+max_condition_number = 5.0 # [chosen]
 
 [profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
@@ -599,31 +600,34 @@ corner_tolerance_m = 0.0
 cycle_timing = "axis_limits"
 # For `sim-cli optimise`: the cycle's own 25 mm lift, as if something that high stood between pick and place.
 min_clearance_m = 0.025
+# The machine's own parts against each other (check "self-collision"): only a contact fails. Without this key the
+# clearance above would count, which is the height of a lift. [chosen]
+min_own_clearance_m = 0.0
 
 # With effects.base_compliance [estimate]: the welded steel frame the picker hangs from, about 300 kg with the
 # robot, swaying at 15 Hz across (k = 300 (2 pi 15)^2 = 2.7e6 N/m) and 40 Hz up and down (1.9e7 N/m); typical
 # for a picker cell's frame (10 to 25 Hz across), not measured. Rigid in its tilts: its sway is the plate's move.
 [base]
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 300.0
-inertia_x_kgm2 = 100.0
-inertia_y_kgm2 = 100.0
-inertia_z_kgm2 = 100.0
+inertia_x_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
 # 0: rigid in that direction (no state).
 stiffness_x_n_m = 2.7e6
 stiffness_y_n_m = 2.7e6
 stiffness_z_n_m = 1.9e7
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
 
 # effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
 # go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
@@ -680,7 +684,6 @@ motor.cogging_nm = [0.005, 0.02]
 motor.resistance_ohm = [7.449, 9.579]
 gearbox.stiffness_nm_rad = [2.0e3, 4.5e3]
 gearbox.damping_nm_s_rad = [0.1, 0.4]
-pulley.inertia_kgm2 = [1.0e-5, 4.0e-5]
 ratings.dc_link_discharge_time_constant_s = [30.0, 300.0]
 ratings.line_module_efficiency = [0.95, 0.99]
 thermal_feedback.ambient_c = [10.0, 40.0]
@@ -702,6 +705,24 @@ ratings.pulley_bearing_load_rating_n = [3000.0, 10000.0]
 motor.friction_breakaway_nm = [0.02, 0.04]
 motor.friction_stribeck_rad_s = [0.5, 10.0]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+ratings.dc_link_capacitance_uf = [92.5, 370.0]
+ratings.braking_threshold_v = [750.0, 790.0]
+belt.mass_kg_m = [0.049, 0.091]
+belt.tooth_mesh_stiffness_n_m = [2.5e6, 1e7]
+belt.damping_time_s = [0.000125, 0.0005]
+friction.stribeck_m_s = [0.005, 0.02]
+friction.bristle_stiffness_n_m = [2.5e5, 1e6]
+friction.bristle_damping_n_s_m = [750.0, 3000.0]
+friction.preload_n = [100.0, 400.0]
+motor.cogging_order = [24.0, 72.0]
+hard_stop.stiffness_n_m = [5e5, 2e6]
+hard_stop.damping_n_s_m = [2500.0, 1e4]
+thermal.gearbox_resistance_k_w = [0.8, 3.0]
+thermal.gearbox_time_constant_s = [600.0, 2400.0]
+drive.encoder_noise_counts = [1.0, 16.0]
+drive.current_noise_a = [0.0025, 0.04]
+ratings.belt_max_tension_n = [670.0, 1500.0]
+ratings.shaft_max_radial_load_n = [1125.0, 2250.0]
 [start]
 pose = [0.0, -0.25, -1.13] # [chosen] where the cycle starts
 

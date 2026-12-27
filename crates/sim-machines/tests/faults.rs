@@ -2,6 +2,8 @@
 //! friction: the one fault Phase 0 gives a machine, to carry the machinery's checks. What a fault does to a part is
 //! tested where the part is; here the schedule, the planning model, snapshots and reconfiguring.
 
+mod hand;
+
 use sim_components::{Command, Sim};
 use sim_core::{Config, ConfigError};
 use sim_machines::find;
@@ -198,8 +200,14 @@ fn a_fault_the_machine_does_not_have_is_refused() {
         }
     };
     let key = |e: &ConfigError| (e.key(), e.detail().to_string());
-    assert_eq!(key(&refused(r#"{ part = "wheel", kind = "friction" }"#)), ("error-fault-unknown-part", "wheel".into()));
-    assert_eq!(key(&refused(r#"{ part = "guide", kind = "cut" }"#)), ("error-fault-unknown-kind", "guide: cut".into()));
+    // With the ones it has.
+    let named = |fault: &str, what: &str, meant: &str| {
+        let (key, detail) = key(&refused(fault));
+        assert!(detail.starts_with(&format!("{what} (")) && detail.contains(meant), "{detail}");
+        key
+    };
+    assert_eq!(named(r#"{ part = "wheel", kind = "friction" }"#, "wheel", "guide"), "error-fault-unknown-part");
+    assert_eq!(named(r#"{ part = "guide", kind = "cut" }"#, "guide: cut", "friction"), "error-fault-unknown-kind");
     assert_eq!(key(&refused(r#"{ part = "guide", kind = "friction", severity = 1.5 }"#)).0, "error-config-invalid");
     assert_eq!(key(&refused(r#"{ part = "guide", kind = "friction", start_s = -1.0 }"#)).0, "error-config-invalid");
     assert_eq!(key(&refused(r#"{ kind = "friction" }"#)).0, "error-config-missing");
@@ -235,7 +243,7 @@ fn the_fault_signals_are_always_there() {
 fn a_belt_torn_mid_move_drops_the_z_axis_and_its_energy_is_booked() {
     let entry = find("t-gantry").unwrap();
     let run = |stops: bool| {
-        let mut cfg = entry.config();
+        let mut cfg = hand::config(entry);
         cfg.set_text(&format!("effects.hard_stops = {stops}")).unwrap();
         sim_components::set_config_text(
             entry,

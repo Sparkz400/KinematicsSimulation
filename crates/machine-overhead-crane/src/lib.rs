@@ -105,9 +105,71 @@ pub const LOSSY_EFFECTS: [&str; 8] = [
     "holding_brake",
 ];
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a named part's since 26 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 50] = [
+    "drive.hoist.back_emf_constant_v_s_rad = 1.3162",
+    "drive.hoist.current_kp_v_a = 67.58",
+    "drive.hoist.current_tn_s = 0.01331",
+    "drive.hoist.max_speed_rad_s = 502.5",
+    "drive.hoist.no_load_speed_rad_s = 502.5",
+    "drive.hoist.peak_torque_nm = 24.0",
+    "drive.hoist.rated_torque_nm = 6.6",
+    "drive.hoist.velocity_kp_nm_s_rad = 0.15",
+    "gearbox.efficiency = 0.94",
+    "gearbox.hoist.efficiency = 0.92",
+    "gearbox.hoist.efficiency_torque_nm = 300.0",
+    "gearbox.hoist.inertia_at_input_kgm2 = 0.0001",
+    "gearbox.inertia_at_input_kgm2 = 5e-05",
+    "gearbox.no_load_torque_nm = 0.1",
+    "gearbox.ratio = 30.0",
+    "gearbox.trolley.efficiency = 0.94",
+    "gearbox.trolley.inertia_at_input_kgm2 = 5e-05",
+    "motor.brake_torque_nm = 4.0",
+    "motor.hoist.brake_torque_nm = 12.0",
+    "motor.hoist.cogging_nm = 0.03",
+    "motor.hoist.d_inductance_h = 0.02703",
+    "motor.hoist.friction_breakaway_nm = 0.09",
+    "motor.hoist.friction_coulomb_nm = 0.06",
+    "motor.hoist.friction_viscous_nm_s_rad = 0.0002",
+    "motor.hoist.inductance_h = 0.02703",
+    "motor.hoist.max_current_a = 24.0",
+    "motor.hoist.rated_current_a = 5.6",
+    "motor.hoist.resistance_ohm = 2.031",
+    "motor.hoist.rotor_inertia_kgm2 = 0.00035",
+    "motor.hoist.stall_current_a = 6.7",
+    "motor.hoist.thermal_time_constant_s = 2400.0",
+    "motor.hoist.torque_constant_at_max_current_nm_a = 1.0",
+    "motor.hoist.torque_constant_nm_a = 1.19403",
+    "gearbox.stiffness_nm_rad = 20000.0",
+    "gearbox.stiffness_k2_nm_rad = 20000.0",
+    "gearbox.stiffness_k3_nm_rad = 20000.0",
+    "gearbox.stiffness_t1_nm = 10.0",
+    "gearbox.stiffness_t2_nm = 30.0",
+    "gearbox.hoist.stiffness_nm_rad = 20000.0",
+    "gearbox.hoist.stiffness_k2_nm_rad = 20000.0",
+    "gearbox.hoist.stiffness_k3_nm_rad = 20000.0",
+    "gearbox.hoist.stiffness_t1_nm = 10.0",
+    "gearbox.hoist.stiffness_t2_nm = 30.0",
+    "gearbox.trolley.stiffness_nm_rad = 20000.0",
+    "gearbox.trolley.stiffness_k2_nm_rad = 20000.0",
+    "gearbox.trolley.stiffness_k3_nm_rad = 20000.0",
+    "gearbox.trolley.stiffness_t1_nm = 10.0",
+    "gearbox.trolley.stiffness_t2_nm = 30.0",
+    "gearbox.efficiency_torque_nm = 40.0",
+    "gearbox.trolley.efficiency_torque_nm = 40.0",
+];
+
+/// The shipped config with `HAND_VALUES`.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -344,6 +406,26 @@ pub struct Crane {
 }
 
 impl Crane {
+    /// What each gearbox gives its wheel or drum, N m: its force at the axis on that lever. Of a skewing bridge's two
+    /// gearboxes (`skew`) the one that gives more.
+    fn gear_torques(&self, s: &[f64], torque: &[f64]) -> [f64; 3] {
+        let force = match self.layout.rotor.filter(|_| self.full) {
+            Some(r0) => {
+                let of = |d: usize| {
+                    let (pos, speed) = self.travel(s, d);
+                    self.drive(d).gearbox.torque(s[r0 + d], s[r0 + self.layout.drives + d], pos, speed).output
+                };
+                let bridge = match self.skew {
+                    Some(_) if of(3).abs() > of(0).abs() => of(3),
+                    _ => of(0),
+                };
+                [bridge, of(1), of(2)]
+            }
+            None => self.motion(s, torque).out,
+        };
+        std::array::from_fn(|k| force[k] * [self.wheels[0], self.wheels[1], self.drum_radius][k])
+    }
+
     pub fn new(cfg: &Config) -> Result<Self, ConfigError> {
         let stops = |table: &str| -> Result<HardStop, ConfigError> {
             Ok(if cfg.bool("effects.hard_stops")? {
@@ -1565,6 +1647,14 @@ impl Machine for Crane {
             ]);
         }
         for motor in &self.motors {
+            out.push(SignalInfo::new(
+                format!("gearbox.{}.output_torque", motor.id),
+                motor.key,
+                "quantity-gearbox-torque",
+                "N m",
+            ));
+        }
+        for motor in &self.motors {
             out.extend(TORQUE_PARTS.map(|part| {
                 SignalInfo::new(
                     format!("motor.{}.torque_{part}", motor.id),
@@ -1641,6 +1731,7 @@ impl Machine for Crane {
             };
             out.extend([s[i], self.travel(s, 0).0, self.travel(s, 3).0, torque_of(0), torque_of(3)]);
         }
+        out.extend(self.gear_torques(s, torque));
     }
 
     /// Torque breakdown per motor: inertia (the axis's own mass and rotor), gravity (the rope's pull on the axis: the
@@ -1835,6 +1926,10 @@ impl Machine for Crane {
         }
         // The cables: in loops on runners along the girder to the trolley, along the rail to the bridge.
         let loops = |parts: &mut Vec<Part>, from: V3, to: V3, longest: f64, count: usize| {
+            // Their sag costs more than the rest of the crane.
+            if draw::only_solid() {
+                return;
+            }
             let first = parts.len();
             for i in 0..count {
                 let [a, b] = [i, i + 1].map(|i| mix(from, to, i as f64 / count as f64));
@@ -1949,6 +2044,21 @@ impl Machine for Crane {
 
     fn scene_point(&self, tool: &[f64]) -> Option<[f64; 3]> {
         Some([tool[0], tool[1], tool[2]])
+    }
+    /// The runway, the bridge, the trolley, the hook and the load on its rope.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (3, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "rail" | "column" => Some(0),
+            "bridge" => Some(1),
+            // The bridge's drive, then the trolley's and the hoist's.
+            "motor" | "gearbox" => Some(if k == 0 { 1 } else { 2 }),
+            "trolley" | "drum" => Some(2),
+            "hook" => Some(3),
+            "payload" => Some(4),
+            _ => None,
+        })
     }
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let load = [s[LOAD], s[LOAD + 1], s[LOAD + 2]];

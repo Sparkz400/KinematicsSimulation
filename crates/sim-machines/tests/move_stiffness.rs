@@ -1,5 +1,7 @@
 //! The belt's stiffness from an ordinary move's trace, no sweep (`identify::fit_move_stiffness`).
 
+mod hand;
+
 use sim_components::Command;
 use sim_components::identify::{BELT_STIFFNESS_KEY, MOVE_RINGING_RATIO, MOVE_STIFFNESS_LIMIT, fit_move_stiffness};
 use sim_components::sim::Sim;
@@ -37,7 +39,7 @@ fn move_trace(entry: &MachineEntry, cfg: &Config, targets: &[f64], rows: usize, 
 #[test]
 fn a_trace_of_the_config_itself_fits_to_its_own_stiffness() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set_text("effects.payload = false").unwrap();
     let mut sim = Sim::new(entry, &cfg).unwrap();
     sim.command(Command::StartCycle).unwrap();

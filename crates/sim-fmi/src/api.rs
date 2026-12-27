@@ -431,7 +431,8 @@ impl Instance {
         let text = if file.is_empty() {
             self.model.config_text.clone()
         } else {
-            let text = std::fs::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?;
+            let text =
+                sim_core::files::read_to_string(&file).map_err(|e| ("fmi-error-config", format!("{file}: {e}")))?;
             sim_core::upgrade::read(sim_core::upgrade::Kind::Config, text, &file)
         };
         for (key, detail) in sim_core::upgrade::noted() {
@@ -687,7 +688,8 @@ impl Instance {
     /// (where it is not empty) or of `command.path`, planned from where the machine stands as `sim-cli run --path` plans
     /// it: within the axis limits, or with `time_optimal` as fast as the motors allow.
     fn planned_path(&self, sim: &Sim) -> Result<Vec<(f64, Vec<f64>)>, Fail> {
-        let read = |file: &str| std::fs::read_to_string(file).map_err(|e| ("fmi-error-path", format!("{file}: {e}")));
+        let read =
+            |file: &str| sim_core::files::read_to_string(file).map_err(|e| ("fmi-error-path", format!("{file}: {e}")));
         let trajectory = self.text_value(self.find(&Kind::TrajectoryFile));
         if !trajectory.is_empty() {
             return sim_components::path::parse_trajectory(&read(&trajectory)?)
@@ -974,7 +976,7 @@ pub(crate) fn instantiate(
             return Err((tr, ("fmi-error-type", String::new())));
         }
         let read = |file: &str| {
-            std::fs::read_to_string(resources.join(file))
+            sim_core::files::read_to_string(resources.join(file))
                 .map_err(|e| ("fmi-error-resources", format!("{}: {e}", resources.join(file).display())))
         };
         let (about, config_text) = match (read("model.txt"), read("config.toml")) {

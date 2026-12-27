@@ -123,7 +123,7 @@ impl Findings {
             out += &format!(
                 "{},{},{},{},{},{},{result},{},{}",
                 r.quantity,
-                r.of,
+                field(&r.of),
                 number(Some(r.value)),
                 number(r.error),
                 r.unit,
@@ -132,7 +132,7 @@ impl Findings {
                 number(r.band.map(|b| b[1]))
             );
             if self.compares() {
-                out += &format!(",{},{}", number(r.before), r.note);
+                out += &format!(",{},{}", number(r.before), field(r.note));
             }
             out.push('\n');
         }
@@ -209,5 +209,30 @@ impl Findings {
     /// `of` says what it was made with, where it is of one machine's config.
     pub fn report(&self, machine: &str, of: Option<&Provenance>, tr: &Translations) -> Report {
         Report { passed: self.passed(), ..crate::report::study(self.title, machine, self.blocks(tr), of, tr) }
+    }
+}
+
+/// A field of a CSV line (RFC 4180): quoted where it has a comma, a quote or a line's end. Names come from the user's or
+/// someone else's file: one that a spreadsheet would run as a formula gets a quote in front.
+fn field(text: &str) -> std::borrow::Cow<'_, str> {
+    let formula = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    if !formula && !text.contains([',', '"', '\n', '\r']) {
+        return text.into();
+    }
+    format!("\"{}{}\"", if formula { "'" } else { "" }, text.replace('"', "\"\"")).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name with a comma stays one field, and one that a spreadsheet would run is text.
+    #[test]
+    fn a_name_cannot_forge_a_column_or_a_formula() {
+        for (name, want) in
+            [("left, right", "\"left, right\""), ("=1+1", "\"'=1+1\""), ("a\"b", "\"a\"\"b\""), ("a / b", "a / b")]
+        {
+            assert_eq!(field(name), want);
+        }
     }
 }

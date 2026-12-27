@@ -34,7 +34,7 @@ motor = ""
 motor_supply = "400v"
 # Motor options: the holding brake (its inertia and weight) and the encoder ("" keeps drive.encoder_counts_per_rev;
 # "AS22DQC", "AM22DQC", for a 1FT2 also the 26-bit "AS26DQC", "AM26DQC").
-motor_brake = false
+motor_brake = true
 motor_encoder = ""
 gearbox = ""
 drive = ""
@@ -156,21 +156,21 @@ platform_radius_m = 0.05
 upper_arm_m = 0.4
 forearm_m = 0.7
 # Distance between the two rods of a forearm pair, along the joints' axis (y), for the 3D view only.
-forearm_spacing_m = 0.1
+forearm_spacing_m = 0.1 # [chosen]
 
 # The working range in the x-z plane: a band of half_width_m either side of the centre below top_z_m, its bottom an
 # arc through both edges at height_edge_m and the centre at height_centre_m below the top.
 # [catalogue] Codian D2-800-S020: 800 mm wide, 477 mm high.
 # [estimate] 250 mm high at the edges (Codian draws the shape behind the listing), the top 400 mm below the shoulders.
 [workspace]
-half_width_m = 0.4
-top_z_m = -0.4
-height_edge_m = 0.25
-height_centre_m = 0.477
+half_width_m = 0.4 # [chosen]
+top_z_m = -0.4 # [chosen]
+height_edge_m = 0.25 # [chosen]
+height_centre_m = 0.477 # [chosen]
 # Targets where the Jacobian's condition number is above this are refused: near a singularity. Above anything in
 # the working range (1.56). The cycle is judged against ratings.max_condition_number.
 # [estimate]
-max_condition_number = 10.0
+max_condition_number = 10.0 # [chosen]
 
 # [estimate] all: a carbon tube arm with an aluminium elbow block, carbon rods with ball cups, an aluminium plate;
 # heavier than the D3's for the 5 kg payload.
@@ -199,31 +199,31 @@ payload_kg = 5.0
 # [estimate] two angular contact bearings of the arm's shaft, about 1 % of the arm's holding torque.
 friction_coulomb_nm = 0.3
 friction_viscous_nm_s_rad = 0.05
-friction_smoothing_rad_s = 0.01
+friction_smoothing_rad_s = 0.01 # [chosen] numerical: friction and process forces fade in below it
 # The stops. [estimate] beyond the -49 to +70 degrees the working range needs (+81 for the standard suite's range,
 # 150 mm lower).
-min_angle_deg = -60.0
-max_angle_deg = 85.0
+min_angle_deg = -60.0 # [chosen]
+max_angle_deg = 85.0 # [chosen]
 # [estimate] a rubber buffer.
 stop_stiffness_nm_rad = 2.0e4
 stop_damping_nm_s_rad = 20.0
 
 [motor]
-# [catalogue] 1FT2105-4AF, D 32: rotor 1.7 kg cm2. Its data in D 32 are the 1FK2105-4AF's (5 N m static, 15 N m maximum,
+# [catalogue] 1FT2105-4AF, D 32: rotor with its brake 2.6 kg cm2. Its data in D 32 are the 1FK2105-4AF's (5 N m static, 15 N m maximum,
 # 4.6 N m and 4.35 A rated at 400 V, the same S210), but for a higher top speed (7400 against 6000 r/min); the 1FT2 is
 # taken because Siemens fits its SP+ precision gearboxes to 1FT2 motors only (see [gearbox]). Until 14 November 2026
 # the 1FK2105-4AF. The values below that cite the 1FK2 hold for both.
-rotor_inertia_kgm2 = 1.7e-4
+rotor_inertia_kgm2 = 2.60e-4 # [catalogue] 1FT2105-4AF with holding brake (catalog/siemens/motors_s210.csv)
 # [estimate]
 friction_coulomb_nm = 0.05
 friction_viscous_nm_s_rad = 2.0e-4
-friction_smoothing_rad_s = 0.5
+friction_smoothing_rad_s = 0.5 # [chosen] numerical: friction and process forces fade in below it
 # With effects.motor_stiction [estimate]: the shaft's breakaway torque, 1.5 times its Coulomb level (lip seals and
 # bearings break away at about 1.3 to 2 times their running torque), and the speed over which it falls to that level.
 friction_breakaway_nm = 0.075
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
-ripple_order = 24.0
+ripple_order = 24.0 # [derived] six per electrical period, 4 pole pairs
 cogging_nm = 0.02
 cogging_order = 24.0
 # [catalogue] static torque 5 N m over stall current 4.65 A
@@ -259,7 +259,7 @@ max_current_a = 18.0
 torque_constant_at_max_current_nm_a = 0.83333
 # With effects.holding_brake: while the drives are disabled, a brake holds each motor shaft up to this torque.
 # [estimate] the D 32 gives no brake torque.
-brake_torque_nm = 8.0
+brake_torque_nm = 8.0 # [catalogue] 1FK2105: the highest permissible holding torque M4 of its brake at 120 degC (Siemens, S-1FK2 configuration manual)
 
 # The gearbox of each arm. [catalogue] Siemens SP100, two stages, ratio 20, for motor frame 05, with the
 # reduced-backlash option (catalog/siemens/gearbox_sp.csv, the SP+ 100 of WITTENSTEIN alpha): 94 % at full load,
@@ -272,13 +272,13 @@ brake_torque_nm = 8.0
 # The ratio: the arms hold up to 25 N m against the plate's weight at the range's edge (1.27 N m at the motor), and
 # the motors turn at up to 1507 r/min in the cycle, of the rated 3000.
 [gearbox]
-ratio = 20.0
-efficiency = 0.94
+ratio = 20.0 # [chosen]
+efficiency = 0.94 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 backlash_rad = 6.545e-4
-stiffness_nm_rad = 106570.15
+stiffness_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 # [estimate]
 damping_nm_s_rad = 5.0
-inertia_at_input_kgm2 = 7.0e-5
+inertia_at_input_kgm2 = 7.0e-5 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 # The torque at which `efficiency` holds: [catalogue] WITTENSTEIN alpha SP+ 100 MF, two stages, ratio 20 (the SP100
 # Siemens fits, chapter 6.5 of its manual): "efficiency at full load 94 %" at its nominal torque T2N = 259 N m.
 efficiency_torque_nm = 259.0
@@ -298,22 +298,22 @@ no_load_speed_rpm = 3000.0
 lost_motion_band_rad = 1.454e-4
 hysteresis_rad = 1.454e-4
 # With effects.gearbox_stiffness_curve: a planetary gearbox has one stiffness, the knees at T2B and K2 = K3 = K1.
-stiffness_t1_nm = 347.0
-stiffness_t2_nm = 347.0
-stiffness_k2_nm_rad = 106570.15
-stiffness_k3_nm_rad = 106570.15
+stiffness_t1_nm = 347.0 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_t2_nm = 347.0 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_k2_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
+stiffness_k3_nm_rad = 106570.15 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages (catalog/wittenstein/gearbox_sp.csv)
 
 # With effects.part_heating: each gearbox warms with its loss (power.gearbox_*). [estimate] as for the D3.
 [thermal]
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines; the belt's
 # coefficient is read but not used, as the delta has no belt.
 [thermal_feedback]
 ambient_c = 20.0
-reference_c = 20.0
+reference_c = 20.0 # [chosen]
 viscosity_slope_k = 4000.0
 gearbox_viscous_loss_share = 0.5
 # With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
@@ -323,9 +323,9 @@ belt_stiffness_coefficient_1_k = 3.0e-4
 
 # The tool's limits along x and z. [estimate] Codian publishes none; the D3's 3 m/s, 50 m/s2 and 2500 m/s3.
 [axis.x]
-max_velocity_m_s = 3.0
-max_acceleration_m_s2 = 50.0
-max_jerk_m_s3 = 2500.0
+max_velocity_m_s = 3.0 # [chosen]
+max_acceleration_m_s2 = 50.0 # [chosen]
+max_jerk_m_s3 = 2500.0 # [chosen]
 
 [axis.z] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
@@ -353,8 +353,8 @@ torque_feedforward_factor = 1.0 # [chosen]
 torque_feedforward_model = "rigid"
 # With effects.friction_feedforward: the friction characteristic, torque over speed at rising speeds, linear between
 # the points from 0 and held beyond the last (S120 p3820-p3839). [estimate] none recorded: no feedforward.
-friction_feedforward_speed_rad_s = [10.0]
-friction_feedforward_torque_nm = [0.0]
+friction_feedforward_speed_rad_s = [10.0] # [chosen]
+friction_feedforward_torque_nm = [0.0] # [chosen]
 # With effects.friction_feedforward: "characteristic" adds the characteristic above; "machine" adds in its place the
 # friction of the machine's own model at the planned speed (guides, motor shaft, gearbox drag, joints).
 friction_feedforward_model = "machine"
@@ -382,37 +382,37 @@ no_load_speed_rad_s = 560.1 # [derived] sqrt(3/2) of the DC link over the back-E
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
-max_speed_rad_s = 560.1
+max_speed_rad_s = 560.1 # [derived] the no-load speed, where the torque-speed curve ends
 # [estimate] a 22-bit encoder
-encoder_counts_per_rev = 4194304.0
-velocity_filter_s = 0.1e-3
-torque_filter_s = 0.1e-3
-notch_frequency_hz = 60.0
-notch_bandwidth_hz = 20.0
+encoder_counts_per_rev = 4194304.0 # [catalogue] the 22-bit encoder AM22DQC (catalog/siemens/encoders_1fk2_1ft2.csv)
+velocity_filter_s = 0.1e-3 # [chosen]
+torque_filter_s = 0.1e-3 # [chosen]
+notch_frequency_hz = 60.0 # [chosen]
+notch_bandwidth_hz = 20.0 # [chosen]
 encoder_noise_counts = 4.0
 current_noise_a = 0.01
-noise_seed = 1
+noise_seed = 1 # [chosen]
 # effects.drive_monitoring: how a drive stops when the drives trip. "off1" ramps the speed setpoint down in off1_ramp_s
 # from the rated speed (S120 p1121), "off3" in off3_ramp_s (p1135), "sto" takes the torque off at once (the motor
 # coasts), "current_limit" brakes at the torque limit; at standstill, below pulse_off_speed_rad_s (p1226), the pulses
 # go off. [estimate] OFF3 in 0.1 s, as commissioned for a fast stop; OFF1 1 s.
 fault_reaction = "off3"
-off1_ramp_s = 1.0
-off3_ramp_s = 0.1
+off1_ramp_s = 1.0 # [chosen]
+off3_ramp_s = 0.1 # [chosen]
 # A category 1 stop (sim-cli run --stop-category 1, sim-cli stop) takes the torque off after this time at the latest,
 # as SS1's timer (p9652) does. [estimate] as commissioned: five times the OFF3 ramp.
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 2.09
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 2.09 # [chosen]
 # What trips it, at the motor (rad): the following error beyond its window (p2546); at standstill, after
 # standstill_time_s of a resting setpoint, beyond the standstill window (p2542, p2543); held at the torque limit below
 # blocked_speed_rad_s for blocked_time_s (F07900: p2175, p2177 3 s); the torque further from the model's expected
 # torque than torque_band times the peak torque (0: off), as a robot controller detects a collision. [estimate]
-following_error_window_rad = 1.0
-standstill_window_rad = 0.1
-standstill_time_s = 1.0
-blocked_speed_rad_s = 12.57
-blocked_time_s = 3.0
-torque_band = 0.0
+following_error_window_rad = 1.0 # [chosen]
+standstill_window_rad = 0.1 # [chosen]
+standstill_time_s = 1.0 # [chosen]
+blocked_speed_rad_s = 12.57 # [chosen]
+blocked_time_s = 3.0 # [chosen]
+torque_band = 0.0 # [chosen]
 # The axes brake through one braking resistor for all, an S120 line-up's Braking Module. Off: each axis has a
 # resistor of its own (an S210). A drive by name sets it.
 braking_module = false
@@ -423,7 +423,7 @@ braking_module = false
 # gearboxes' twist and backlash under the plate's weight, which the motors' encoders do not see.
 # [estimate] the positioning accuracy of a delta of this class, +-0.5 mm (Festo EXPT, catalogue 2024/12); Codian's
 # 0.1 mm is the repeatability, which a constant sag does not spoil.
-settling_tolerance_m = 0.0005
+settling_tolerance_m = 0.0005 # [chosen]
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20 (catalog/wittenstein/gearbox_sp.csv): T2N 259 N m, the rated
 # torque, and T2B 347 N m, the maximum acceleration torque. Siemens' sheet of the same gearbox (SP100-05-20 in
 # catalog/siemens/gearbox_sp.csv) prints 347 N m as the rated torque and, as the maximum, 278 N m: the geared motor's
@@ -439,9 +439,10 @@ gearbox_max_input_speed_rpm = 6500.0
 # [catalogue] WITTENSTEIN SP+ 100 MF, two stages, ratio 20: n1N, the permitted average input speed at T2N and 20 degC,
 # 3100 r/min (judged against the cycle's mean input speed, pauses included: gearbox-thermal-speed).
 gearbox_rated_input_speed_rpm = 3100.0
-# The DC link of the S210 converter. [estimate] as for the EXCT-30: 66 uF for 1.5 kW, the chopper at 770 V.
-dc_link_capacitance_uf = 66.0
-braking_threshold_v = 770.0
+# The DC link of the S210 converter. Siemens prints no capacitance: [estimate] in proportion to the rated power, from
+# the 139 uF measured on a 6SL5310-1BE10-8DF0 of 0.75 kW (catalog/siemens/dc_link_measured.csv), 185 uF per kW.
+dc_link_capacitance_uf = 278.0 # [estimate] 1.5 kW
+braking_threshold_v = 770.0 # [estimate] the Braking Module's; the Basic Line Modules' 774 V
 # [catalogue] its internal braking resistor and trip level (catalog/siemens/braking_s210.csv, operating instructions
 # 09/2022): 100 W, 5.7 kW, 820 V.
 braking_resistor_continuous_w = 100.0
@@ -487,7 +488,7 @@ drive_overload_time_constant_s = 10.0
 drive_max_current_time_s = 0.25
 # The highest condition number of the Jacobian the cycle may reach ("singularity"). [estimate] a design rule, as on
 # the D3: the working range has up to 1.56.
-max_condition_number = 5.0
+max_condition_number = 5.0 # [chosen]
 
 [profile] # [chosen] how the path is planned
 cycle_s = 1.0e-3
@@ -533,31 +534,34 @@ corner_tolerance_m = 0.0
 cycle_timing = "axis_limits"
 # For `sim-cli optimise`: the cycle's own 25 mm lift; the same clearance is kept from every obstacle.
 min_clearance_m = 0.025
+# The machine's own parts against each other (check "self-collision"): only a contact fails. Without this key the
+# clearance above would count, which is the height of a lift. [chosen]
+min_own_clearance_m = 0.0
 
 # With effects.base_compliance [estimate]: the welded steel frame the picker hangs from, about 300 kg with the
 # robot, swaying at 15 Hz across (k = 300 (2 pi 15)^2 = 2.7e6 N/m) and 40 Hz up and down (1.9e7 N/m); typical
 # for a picker cell's frame (10 to 25 Hz across), not measured. Rigid in its tilts: its sway is the plate's move.
 [base]
 # Where it tilts about, in the tool pose's frame (x, y, z), m.
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 # Everything that sways with it, the machine on it included: its natural frequency is sqrt(k / M) / 2 pi.
 mass_kg = 300.0
-inertia_x_kgm2 = 100.0
-inertia_y_kgm2 = 100.0
-inertia_z_kgm2 = 100.0
+inertia_x_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 100.0 # [chosen] no effect: the frame is rigid in this direction
 # 0: rigid in that direction (no state).
 stiffness_x_n_m = 2.7e6
 stiffness_y_n_m = 2.7e6
 stiffness_z_n_m = 1.9e7
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 damping_ratio_x = 0.02
 damping_ratio_y = 0.02
 damping_ratio_z = 0.02
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
 
 # effects.brake_delay: how long the holding brakes take to engage once asked to hold, and to release once asked to let
 # go. [estimate] the Siemens motor data in catalog/ gives no brake times; a servo motor's spring-applied brake closes in
@@ -570,7 +574,7 @@ release_delay_s = 0.06
 # [estimate] a carbon tube 20 x 1.5 mm as the D3's: 0.1 kg of a rod's 0.3 kg, the rest its ball cups and end pieces.
 [[section]]
 part = "forearm"
-round_mm = [20.0, 17.0]
+round_mm = [20.0, 17.0] # [chosen]
 
 # Low and high bound of the values that are estimates (see the other machines' configs).
 [bounds] # [estimate] the range each value may lie in; a line of its own says more
@@ -629,6 +633,15 @@ gearbox.backlash_rad = [4.363e-4, 8.727e-4]
 gearbox.lost_motion_band_rad = [0.0, 2.909e-4]
 gearbox.hysteresis_rad = [0.0, 2.909e-4]
 thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+ratings.dc_link_capacitance_uf = [139.0, 556.0]
+ratings.braking_threshold_v = [750.0, 790.0]
+mass.upper_arm_cg_m = [0.04067, 0.09105]
+joint.stop_stiffness_nm_rad = [1e4, 4e4]
+joint.stop_damping_nm_s_rad = [10.0, 40.0]
+motor.cogging_order = [24.0, 72.0]
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+drive.encoder_noise_counts = [1.0, 16.0]
+drive.current_noise_a = [0.0025, 0.04]
 [start]
 pose = [0.1525, -0.5] # [chosen] where the cycle starts
 
@@ -739,9 +752,9 @@ stays = [
 # [estimate] the laws of the three-arm delta's (crates/machine-delta-d3/design.toml): the same tube, longer.
 [[design.dimension]]
 key = "geometry.upper_arm_m"
-min = 0.2
-max = 0.65
-scales = [
+min = 0.2 # [chosen]
+max = 0.65 # [chosen]
+scales = [ # [chosen]
     { key = "mass.upper_arm_kg", power = 1.0, share = 0.304 },
     { key = "mass.upper_arm_cg_m", power = 1.7 },
     { key = "mass.upper_arm_inertia_kgm2", power = 3.0, share = 0.939 },
@@ -749,24 +762,24 @@ scales = [
 
 [[design.dimension]]
 key = "geometry.forearm_m"
-min = 0.45
-max = 1.4
-scales = [
+min = 0.45 # [chosen]
+max = 1.4 # [chosen]
+scales = [ # [chosen]
     { key = "mass.forearm_pair_kg", power = 1.0, share = 0.6 },
 ]
 
 [[design.dimension]]
 key = "geometry.platform_radius_m"
-min = 0.025
-max = 0.1
-scales = [
+min = 0.025 # [chosen]
+max = 0.1 # [chosen]
+scales = [ # [chosen]
     { key = "mass.platform_kg", power = 2.0, share = 0.18 },
 ]
 
 [[design.dimension]]
 key = "geometry.base_radius_m"
-min = 0.075
-max = 0.3
+min = 0.075 # [chosen]
+max = 0.3 # [chosen]
 
 [[design.weight]] # [chosen] the sizes the design tool may change, and what counts
 key = "mass.upper_arm_kg"

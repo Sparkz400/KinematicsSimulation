@@ -86,9 +86,17 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(LinearDelta::new(cfg)?))
 }
 
+/// The shipped config with the pulley the tests' hand calculations and `reference/` are written for; the shipped one is a
+/// catalogue tooth count's since 26 December 2026.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    cfg.set_text("pulley.inertia_kgm2 = 2.0e-5").unwrap();
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }
@@ -1256,13 +1264,10 @@ impl LinearDelta {
         let size = 2.4 * self.plate_radius.max(0.03);
         let mut parts = vec![Part::new("plate", Shape::Box { size: [size, size, 0.03] }, p, [0.55, 0.55, 0.6])];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.1, 0.1, 0.08] },
-                [p[0], p[1], p[2] - 0.06],
-                [0.2, 0.7, 0.3],
-            ));
-            sim_core::draw::gripper(&mut parts, p, [p[0], p[1], p[2] - 0.06], 0.04);
+            let load = Shape::Box { size: [0.1, 0.1, 0.08] };
+            let load = Part::new("payload", load, [p[0], p[1], p[2] - 0.06], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut parts, [p[0], p[1], p[2] - 0.015], &load, 0.04);
+            parts.push(load);
         }
         parts
     }
@@ -2097,6 +2102,23 @@ impl Machine for LinearDelta {
         Some([tool_pose[0], tool_pose[1], tool_pose[2]])
     }
 
+    /// The frame with the drives, per axis its carriage and two rods, the plate and the payload.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..3).flat_map(|i| {
+            let (carriage, rods) = (3 + 3 * i, [4 + 3 * i, 5 + 3 * i]);
+            [(0, carriage), (carriage, rods[0]), (carriage, rods[1]), (1, rods[0]), (1, rods[1])]
+        }));
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "frame" | "column" | "motor" | "gearbox" => Some(0),
+            "plate" => Some(1),
+            "payload" => Some(2),
+            "carriage" => Some(3 + 3 * k),
+            "rod" => Some(4 + 3 * (k / 2) + k % 2),
+            _ => None,
+        })
+    }
     /// The plate and the payload under it, where `scene` draws them (a loose plate's as it tumbles); the rods are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         if let Some(pose) = self.loose_pose(s) {

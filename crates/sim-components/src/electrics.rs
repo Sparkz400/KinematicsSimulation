@@ -71,8 +71,9 @@ const SHORT_CIRCUIT_COPPER: f64 = 115.0;
 /// The displacement power factor of an uncontrolled bridge: what its power factor lacks beyond this is distortion.
 const DISPLACEMENT: f64 = 0.98;
 
-/// What a motor keeps of its torque: per air temperature (up to 30, 40, 45, 50, 55 degC) at each height (m). Siemens, 1FK7
-/// operating instructions 03/2011, Table 3-4, and 1FT7 configuration manual 03/2024, Table 3-3.
+/// What a motor keeps of its continuous (S1) torque, not of its peak: per air temperature (up to 30, 40, 45, 50, 55 degC)
+/// at each height (m). Siemens, 1FK7 operating instructions 03/2011, Table 3-4, and 1FT7 configuration manual 03/2024,
+/// Table 3-3.
 const MOTOR_AIR: [f64; 5] = [30.0, 40.0, 45.0, 50.0, 55.0];
 const MOTOR_DERATING: [(f64, [f64; 5]); 7] = [
     (1000.0, [1.07, 1.00, 0.96, 0.92, 0.87]),
@@ -84,8 +85,8 @@ const MOTOR_DERATING: [(f64, [f64; 5]); 7] = [
     (4000.0, [0.82, 0.77, 0.74, 0.71, 0.67]),
 ];
 
-/// The share of its torque a motor keeps in air of `ambient_c` at `altitude_m`, both rounded up to the table's next step as
-/// its makers say; never above 1. `None` beyond 55 degC or 4000 m.
+/// The share of its continuous torque a motor keeps in air of `ambient_c` at `altitude_m`, both rounded up to the
+/// table's next step as its makers say; never above 1. `None` beyond 55 degC or 4000 m.
 pub fn motor_derating(ambient_c: f64, altitude_m: f64) -> Option<f64> {
     let row = MOTOR_DERATING.iter().find(|r| altitude_m <= r.0)?;
     let column = MOTOR_AIR.iter().position(|a| ambient_c <= *a)?;
@@ -311,7 +312,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let keeps = motor_derating(air, height).ok_or_else(|| {
         ConfigError::Invalid(if air > 55.0 { "wiring.motor_ambient_c" } else { "wiring.altitude_m" }.into())
     })?;
-    let mut unprinted: Vec<&str> = Vec::new();
+    let (mut unprinted, mut without_s1): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     for (k, id) in motors.iter().enumerate() {
         let (amps, mm2, warms) = cables[k];
         let m = &load.motors[k];
@@ -340,7 +341,22 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         if printed.and_then(|p| p.1).is_some_and(|bare| lengths[k] > bare && lengths[k] <= longest) {
             found.note("electrics-line-filter", id.to_string());
         }
-        found.rows.push(Finding::new("motor_torque_in_air", *id, 100.0 * m.utilisation / keeps, "%").at_most(100.0));
+        // The table is of the torque a motor gives for ever: the effective one is held against it, not the peak.
+        let own = catalog::motor_config(&with_cables, id)?;
+        match crate::analysis::s1_limit(&own, m)? {
+            Some(s1) => {
+                let share = 100.0 * m.rms_torque / (s1.max(0.0) * keeps);
+                found.rows.push(Finding::new("motor_torque_in_air", *id, share, "%").at_most(100.0));
+            }
+            None => without_s1.push(*id),
+        }
+        // The same of its warmth, which every motor has: `keeps` of the torque is its square of the copper loss, and so of
+        // the rise worked out with the heat transfer of 40 degC and 1000 m.
+        let allowed = keeps * keeps * own.positive("motor.rated_temperature_rise_k")?;
+        found.rows.push(Finding::new("motor_rise_in_air", *id, m.winding_rise, "K").at_most(allowed));
+    }
+    if !without_s1.is_empty() {
+        found.note("electrics-no-s1", without_s1.join(", "));
     }
     if !unprinted.is_empty() {
         found.note("electrics-cable-limit-estimated", unprinted.join(", "));
@@ -534,6 +550,7 @@ fn supply_powers(entry: &MachineEntry, cfg: &Config) -> Result<Supply, ConfigErr
             break;
         }
         sim.step();
+        sim.check()?;
         if !(path || passes == 2) {
             continue;
         }

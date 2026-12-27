@@ -16,13 +16,14 @@ the mapping and the checker have something to run on:
 Semicolons and decimal commas, as a German Windows writes CSV. Six significant digits; the noise is Python's
 `random.Random(1).gauss(0, 0.003)`, one draw per row.
 
-Regenerated on 24 December 2026 (`sim-cli run single-axis --cycle --time 6 --every 16 --set effects.payload=false`), when
-the machine got a catalogue pulley and belt: `fit` finds the config again, the moved mass 6.521 kg ± 0.003 (config
-6.520 kg), and `fit --stiffness` reads × 0.998 ± 0.006. The traces before it were of 13 and 17 November 2026.
+Regenerated on 26 December 2026 (`sim-cli run single-axis --cycle --time 6 --every 16 --set effects.payload=false`), when
+the machine got a catalogue motor and gearbox: `fit` finds the config again, the moved mass 9.686 kg ± 0.003 (config
+9.685 kg), and `fit --stiffness` reads × 0.993 ± 0.005. The traces before it were of 13 and 17 November and 24 December
+2026.
 
 ```text
 sim-cli identify --trace trace.csv --map map.toml
 ```
 
-gives a total inertia of 1.031e-4 kg m² ± 0.2 % and Coulomb friction of 0.0820 N m. These are the
+gives a total inertia of 1.531e-4 kg m² ± 0.3 % and Coulomb friction of 0.122 N m. These are the
 simulator's own values, reflected to the motor, with its gearbox losses and belt included.

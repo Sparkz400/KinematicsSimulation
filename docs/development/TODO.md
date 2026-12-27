@@ -1,10 +1,20 @@
-# Open in the round for 1.2.1
+# Open after 1.2.1
 
 What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chosen or left out, with its size, is in
 [estimates-and-open-items.md](estimates-and-open-items.md). This file lists what is left to run or decide (state of
-26 December 2026). What the round did is in the last section of [PROGRESS.md](PROGRESS.md).
+26 December 2026, `main` at d3f1ff17; 1.2.1 was released that day). What each round did is in
+[PROGRESS.md](PROGRESS.md).
 
-## Open from this round and the one for 1.2.0
+## Before the next version
+
+- "Publish Python" (all wheels) and "Fuzz" ran on 26 December 2026. "Packages": Linux on both processors built; macOS got
+  no runner from GitHub that day. The first arm64 .deb has no published one to upgrade from. On ARM the app's window was
+  only drawn on Debian 13: Ubuntu's software Vulkan for ARM fails by itself, and no ARM computer with a graphics card was
+  at hand.
+- Open the exported files once where they are meant for: a URDF package in ROS 2, a 3MF in a slicer, KRL and RAPID in the
+  makers' offline tools. Try a SpaceMouse and a touch screen on the 3D view.
+
+## Open from the rounds for 1.2.0 and 1.2.1
 
 - Measure the revised T-gantry gain on hardware. The 0.029 N m s/rad setting kept at least 35.55° and 9.31 dB
   in both supplied variants over the individual active bounds and the eight belt and gearbox corners.

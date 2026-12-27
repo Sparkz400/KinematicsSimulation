@@ -5,7 +5,7 @@
 //! names, and what a command is given, is read and written through here, so that a process that runs someone else's
 //! files (`confine`) opens nothing outside its folder, whichever way the name came in.
 
-use std::io::{Error, ErrorKind, Result, Write};
+use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -63,13 +63,36 @@ pub fn place(path: &Path) -> Result<PathBuf> {
     CONFINED.get().map_or_else(|| Ok(path.to_path_buf()), |(root, from)| within(root, from, path))
 }
 
-/// `std::fs::read`, of a file that may be opened (`place`); so the next ones.
+/// The largest file read whole: CAD of a whole plant and long measurements stay below it, and a wrong pick (a disk
+/// image, a film) is refused before it fills the memory.
+const LARGEST: u64 = 1 << 30;
+/// The largest text (config, task, path, price list): what is parsed from it takes many times its size.
+const LARGEST_TEXT: u64 = 256 << 20;
+
+/// `std::fs::read`, of a file that may be opened (`place`) and is no larger than `LARGEST`; so the next ones.
 pub fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
-    std::fs::read(place(path.as_ref())?)
+    read_up_to(path.as_ref(), LARGEST)
 }
 
 pub fn read_to_string(path: impl AsRef<Path>) -> Result<String> {
-    std::fs::read_to_string(place(path.as_ref())?)
+    let bytes = read_up_to(path.as_ref(), LARGEST_TEXT)?;
+    String::from_utf8(bytes).map_err(|_| Error::new(ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
+}
+
+fn read_up_to(path: &Path, largest: u64) -> Result<Vec<u8>> {
+    let too_large = |bytes: String| {
+        let why = format!("the file is too large to be read here: {bytes}, at most {} MB", largest >> 20);
+        Error::new(ErrorKind::FileTooLarge, why)
+    };
+    let file = std::fs::File::open(place(path)?)?;
+    let length = file.metadata()?.len();
+    if length > largest {
+        return Err(too_large(format!("{} MB", length.div_ceil(1 << 20))));
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    // Counted as it is read too: a device states no length, and a file may grow.
+    file.take(largest + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > largest { Err(too_large("it has no end so far".into())) } else { Ok(bytes) }
 }
 
 pub fn create_dir_all(path: impl AsRef<Path>) -> Result<()> {
@@ -154,6 +177,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 5 bytes against caps of 5 and 4: what is as large as the cap is read, one byte more is refused, by its kind and
+    /// with the cap in the message (1 GB and 256 MB for the two public readers).
+    #[test]
+    fn a_file_over_the_cap_is_refused_before_it_is_read() {
+        let file = folder("cap").join("a.bin");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(read_up_to(&file, 5).unwrap(), b"12345");
+        assert_eq!(read_up_to(&file, 4).unwrap_err().kind(), ErrorKind::FileTooLarge);
+        // Sparse: its length is stated, and nothing of it is written or read.
+        std::fs::File::options().write(true).open(&file).unwrap().set_len(LARGEST + 1).unwrap();
+        assert!(read(&file).unwrap_err().to_string().contains("at most 1024 MB"));
+        assert!(read_to_string(&file).unwrap_err().to_string().contains("at most 256 MB"));
+        std::fs::remove_file(&file).unwrap();
     }
 
     /// A write that fails half way, and a rename that cannot happen (the target is a folder), leave the old file

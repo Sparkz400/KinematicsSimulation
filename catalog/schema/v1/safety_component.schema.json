@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:open-drive-catalogue:schema:1:safety_component",
+  "$comment": "Schema 1 of the catalogue. Every value in SI units, given in each number's \"unit\"; an empty CSV field is a value the source does not give.",
+  "title": "safety_component",
+  "description": "A component of a safety function: a light curtain, a laser scanner or a safety relay.",
+  "type": "object",
+  "required": [
+    "part_number"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "part_number": {
+      "type": "string"
+    },
+    "vendor": {
+      "type": "string"
+    },
+    "series": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string",
+      "description": "\"light curtain\", \"laser scanner\" or \"safety relay\"."
+    },
+    "esp_type": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Type of the electro-sensitive protective equipment, IEC 61496."
+    },
+    "category": {
+      "type": "string",
+      "description": "Category, ISO 13849-1: B, 1, 2, 3 or 4."
+    },
+    "performance_level": {
+      "type": "string",
+      "description": "Highest performance level, ISO 13849-1: a to e."
+    },
+    "sil": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1",
+      "description": "Highest safety integrity level, IEC 62061 / IEC 61508."
+    },
+    "pfh_per_h": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "1/h",
+      "description": "Average frequency of a dangerous failure per hour (PFHD)."
+    },
+    "mission_time_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "Mission time TM, a year of 365 days."
+    },
+    "resolution_min_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Finest detection capability d; the same as resolution_max_m where it is fixed."
+    },
+    "resolution_max_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Coarsest detection capability that can be set."
+    },
+    "protective_height_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Light curtain: height of the protective field."
+    },
+    "range_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Laser scanner: largest protective field range."
+    },
+    "response_time_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "From the event to the switched off output; the settings it holds for and whether it is typical or a maximum are in the notes."
+    },
+    "off_delay_min_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "Shortest adjustable delay of the delayed enabling circuits."
+    },
+    "off_delay_max_s": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "s",
+      "description": "Longest adjustable delay."
+    },
+    "distance_supplement_m": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "m",
+      "description": "Laser scanner: supplement to the minimum distance for the measurement error, as its maker asks for."
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0,
+      "unit": "kg"
+    }
+  }
+}

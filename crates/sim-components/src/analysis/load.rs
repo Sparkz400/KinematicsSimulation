@@ -244,6 +244,9 @@ pub struct CycleLoad {
     /// The torque gravity asks of each motor at rest, N m, at the worst pose found (`torque_at_rest`), with the payload: what
     /// its holding brake has to hold.
     pub held: Vec<f64>,
+    /// Per shaft attachment with `damage` its motor, how fast it wears (m/h) and its damage index grows (1/h) over the
+    /// measured pass, and the limits of the wear (m) and the index over the required life.
+    pub worn: Vec<crate::coupling::Worn>,
     /// Per tool axis in metres what may run into an end stop: the mass it moves (kg, the motors' rotors with it), its
     /// highest speed (m/s) and the most its drives push it with (N).
     pub impacts: Vec<[f64; 3]>,
@@ -267,8 +270,6 @@ pub struct CycleLoad {
     /// The tool's distance to the path every millisecond of the measured pass, of which `path_error_peak` is the most:
     /// [time from the pass's start in s, place in m, turn in rad], for the error views (`charts::tool_error`).
     pub path_error_series: Vec<[f64; 3]>,
-    /// A drive tripped on DC link overvoltage and took all drives off: the run ended there, and the figures
-    /// are those up to the trip.
     /// A drive tripped on DC link overvoltage, or a drive's monitoring tripped (effects.drive_monitoring), and took all
     /// drives off: the run ended there, and the figures are those up to the trip and the stop.
     pub tripped: bool,
@@ -320,6 +321,9 @@ pub struct CycleLoad {
     /// With effects.gripper_dynamics: how far the part slipped in the grip and how far off its place it was put down, at
     /// most, m ("part-slip", "part-placed"; `gripper::LIFTED` where it was lost). `None` where the gripper never held it.
     pub grip: Option<[f64; 2]>,
+    /// With `[tool_changer]`: the most its coupling had to hold with a tool on it, N and N m ("tool-coupling-force",
+    /// "tool-coupling-moment").
+    pub tool_coupling: Option<[f64; 2]>,
 }
 
 impl CycleLoad {

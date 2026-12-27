@@ -26,8 +26,9 @@ fn is_machine_file(path: &str, text: Option<&str>) -> bool {
 
 /// The machine and config of a config or machine file, as `Model::open_config` reads it with the machine `shown`,
 /// without opening it.
-pub(super) fn config_of(shown: &'static MachineEntry, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
-    let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
+pub fn config_of(shown: &'static MachineEntry, path: &str) -> Result<(&'static MachineEntry, Config), Message> {
+    let text =
+        sim_core::files::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")))?;
     let text = upgrade::read(upgrade::Kind::Config, text, path);
     if is_machine_file(path, Some(&text)) {
         let entry = sim_machines::load_file(std::path::Path::new(path))
@@ -262,7 +263,8 @@ impl Model {
     /// The machine and config of the file `path` started; `entry` is the machine shown.
     fn of_file(entry: &'static MachineEntry, lang: &'static str, path: &str) -> Result<Self, Message> {
         let json = path.to_ascii_lowercase().ends_with(".json");
-        let text = std::fs::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")));
+        let text =
+            sim_core::files::read(path).map(|b| decode(&b)).map_err(|e| ("ui-file-unreadable", format!("{path}: {e}")));
         // The editor has an older file as this version writes it; Save then writes that.
         let text = if json { text } else { text.map(|text| upgrade::read(upgrade::Kind::Config, text, path)) };
         let (mut fresh, said) = if is_machine_file(path, text.as_deref().ok()) {
@@ -302,7 +304,7 @@ impl Model {
         // A JSON machine file is read as the TOML it stands for; Save writes TOML, which is no JSON file.
         let json = path.to_ascii_lowercase().ends_with(".json");
         // A file that is there and cannot be read (or, for .json, parsed) is not written over.
-        let old = match std::fs::read(path) {
+        let old = match sim_core::files::read(path) {
             Ok(bytes) => Some(decode(&bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return self.say(("ui-file-unreadable", format!("{path}: {e}"))),
@@ -483,6 +485,21 @@ impl Model {
                 None => Err(path.clone()),
             };
             vec![written.map_or_else(|e| ("ui-cad-failed", e), |()| ("cad-written", path))]
+        });
+    }
+
+    /// Writes the machine or its cycle for another program (`sim_components::export`), by the ending.
+    pub fn export_for(&mut self, path: &str) {
+        let (entry, config, tr, path) = (self.entry, self.config.clone(), self.tr.clone(), path.to_string());
+        self.write_soon(move || {
+            vec![match sim_components::export::file(&path, entry, &config, &tr) {
+                None => ("ui-export-for-failed", path),
+                Some(Err(e)) => refusal(e),
+                Some(Ok(bytes)) => match sim_core::files::write_atomic(std::path::Path::new(&path), bytes) {
+                    Ok(()) => ("ui-fmu-written", path),
+                    Err(e) => ("ui-export-for-failed", format!("{path}: {e}")),
+                },
+            }]
         });
     }
 

@@ -1,5 +1,5 @@
 # The gantry's dimensions a design may change, and what of the config hangs on each (docs/config-reference.md,
-# "design.toml"). [estimate] every min and max: from about half to three times the shipped size.
+# "design.toml"). [chosen] every min and max: from about half to three times the shipped size.
 stays = [
     "geometry.span_min_m",
     "geometry.guide_spacing_m",

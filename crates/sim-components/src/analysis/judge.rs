@@ -18,6 +18,13 @@ pub fn s1_torque(cfg: &Config, speed: f64) -> Result<Option<f64>, ConfigError> {
     Ok(crate::drive::s1_at(&curve, still, rated, rated_speed, speed))
 }
 
+/// What `motor-s1` holds a motor's RMS torque against, by its own config: `s1_torque` at the load's mean speed, of a servo
+/// motor. A stepper's and an induction motor's heat is judged by "motor-thermal" alone.
+pub(crate) fn s1_limit(cfg: &Config, load: &MotorLoad) -> Result<Option<f64>, ConfigError> {
+    let servo = cfg.get("motor.kind").ok().and_then(|v| v.as_str()).is_none_or(|kind| kind == "servo");
+    if servo { s1_torque(cfg, load.mean_speed) } else { Ok(None) }
+}
+
 /// One judgement of a cycle: a value the cycle reached against what a part allows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
@@ -47,6 +54,8 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "validity",
     "coupling",
     "field_path",
+    // What the machine's own parts keep from each other (`collision::own_limit`).
+    "profile.min_own_clearance_m",
     // The strength of struts, welds, bolts and the stand (`strength`).
     "strength",
     "strength.strut",
@@ -208,6 +217,19 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "stop_logic.test_channel_mttfd_years",
     "stop_logic.tests_per_demand",
     "stop_logic.fault_exclusion",
+    // How fast the tool may hit a person (`contact`).
+    "body_contact",
+    "body_contact.area_m2",
+    "body_contact.mass",
+    "body_contact.moving_mass_kg",
+    "body_contact.tool_mass_kg",
+    "body_contact.region",
+    // A changer and its tools (`tool_changer`).
+    "tool_changer",
+    "tool_changer.couple_s",
+    "tool_changer.max_force_n",
+    "tool_changer.max_moment_nm",
+    "tool_changer.tool",
     "stop_output",
     "stop_output.pfh_per_h",
     "stop_output.category",
@@ -290,6 +312,7 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     // What `stop::study` judges the worst stop against.
     "ratings.max_stopping_distance_m",
     "ratings.max_stopping_angle_rad",
+    "ratings.brake_max_work_j",
     // A gearbox's thermal input speed n1N (`gearbox-thermal-speed`), which a catalogue gearbox brings.
     "ratings.gearbox_rated_input_speed_rpm",
     // The other ratings a part of the catalogue brings where the config has none: a coupling's or gearbox's, and those of
@@ -366,6 +389,11 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "payload.liquid.shape_moves",
     "ratings.product_safety_factor",
     "ratings.gripper_safety_factor",
+    // What the process puts on the tool along a path's feed moves (`process::PathForce`).
+    "process",
+    "process.force_tangential_n",
+    "process.force_normal_n",
+    "process.force_axial_n",
     // A path in place of the cycle (`sim::with_path`).
     "path",
     "path.file",
@@ -432,7 +460,10 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "parts.buffer",
     "parts.screw_bearing",
     "parts.rope",
-    // What the last four bring: the shock absorber ahead of an end stop, what the cables in a chain weigh and how tight
+    "parts.pulley",
+    "parts.safety_device",
+    "parts.safety_relay",
+    // What the shock absorber, the cable chain and the screw bearing bring: the shock absorber ahead of an end stop, what the cables in a chain weigh and how tight
     // they bend, and the ratings of the bearing that takes a screw's thrust.
     "hard_stop.buffer_stroke_m",
     "hard_stop.buffer_stiffness_n_m",
@@ -892,10 +923,8 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         if let (true, Some(limit)) = (closed_loop_stepper(cfg), rating("stepper_torque_reserve")) {
             out.push(at_least("stepper-torque-reserve", Some(k), 1.0 - m.utilisation, limit));
         }
-        // Siemens' S1 check: the RMS torque at the mean speed against the S1 curve (`s1_torque`), for a servo motor; a
-        // stepper's and an induction motor's heat is judged by "motor-thermal" alone.
-        let servo = cfg.get("motor.kind").ok().and_then(|v| v.as_str()).is_none_or(|kind| kind == "servo");
-        if let (true, Some(limit)) = (servo, s1_torque(cfg, m.mean_speed)?) {
+        // Siemens' S1 check: the RMS torque at the mean speed against the S1 curve.
+        if let Some(limit) = s1_limit(cfg, m)? {
             out.push(at_most("motor-s1", Some(k), m.rms_torque, limit));
         }
         // The peak speed against the motor's maximum speed, where the config gives it (a catalogue motor does).
@@ -1078,6 +1107,16 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
         out.push(at_most("liquid-spill", None, wave, liquid.limit()));
     }
+    if let Some([force, moment]) = load.tool_coupling {
+        for (check, value, key) in [
+            ("tool-coupling-force", force, "tool_changer.max_force_n"),
+            ("tool-coupling-moment", moment, "tool_changer.max_moment_nm"),
+        ] {
+            if cfg.get(key).is_ok() {
+                out.push(at_most(check, None, value, cfg.positive(key)?));
+            }
+        }
+    }
     if let Some([slip, placed]) = load.grip {
         for (check, value, key) in
             [("part-slip", slip, "part_slip_tolerance_m"), ("part-placed", placed, "part_place_tolerance_m")]
@@ -1098,6 +1137,19 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         let id = load.motors.get(k).map_or("", |m| &m.id);
         if let Some(limit) = brake_limit(shared, id)?.filter(|limit| torque > 1e-3 * limit) {
             out.push(at_most("brake-reserve", Some(k), torque, limit));
+        }
+    }
+    // What a shaft attachment wears and is damaged over the required life, as fast as on this pass. Of several on one
+    // motor the one nearest its limit.
+    if let Some(hours) = rating("required_life_h") {
+        for (q, check) in ["attachment-wear", "attachment-damage"].into_iter().enumerate() {
+            for k in 0..load.motors.len() {
+                let of_motor = load.worn.iter().filter(|(motor, ..)| *motor == k);
+                let judged = of_motor.filter_map(|(_, rate, limit)| Some((rate[q] * hours, limit[q]?)));
+                if let Some((value, limit)) = judged.max_by(|a, b| (a.0 / a.1).total_cmp(&(b.0 / b.1))) {
+                    out.push(at_most(check, Some(k), value, limit));
+                }
+            }
         }
     }
     // A shock absorber ahead of the end stops (`mech::Buffer`), for an axis that runs into one at its highest speed with
@@ -1164,7 +1216,7 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
         });
     }
     if let Some(clearance) = load.own_clearance {
-        let limit = cfg.non_negative("profile.min_clearance_m")?;
+        let limit = crate::collision::own_limit(cfg)?;
         out.push(Verdict {
             check: "self-collision",
             motor: None,

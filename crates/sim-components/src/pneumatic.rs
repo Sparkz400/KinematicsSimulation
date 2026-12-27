@@ -1214,6 +1214,13 @@ impl Machine for Pneumatic {
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(&state[..self.n()], boxes, capsules)
     }
+    /// The machine's: the cylinders sit on what carries the tool, and their rods run in them.
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(&state[..self.n()])
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
+    }
     fn rating_checks(&self) -> Vec<RatingCheck> {
         let mut checks = self.inner.rating_checks();
         for c in &self.cylinders {
@@ -1347,6 +1354,9 @@ impl Machine for Pneumatic {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.inner.set_dwelling(dwelling)
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.inner.set_feed_force(force)
     }
     fn set_brake_engaged(&mut self, engaged: bool) {
         self.inner.set_brake_engaged(engaged)
@@ -1541,6 +1551,9 @@ impl Machine for Pneumatic {
         for (k, c) in self.cylinders.iter().enumerate() {
             c.signals(self.of(state, k), out);
         }
+    }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(&state[..self.n()], torque, out);
     }
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.inner.effect_signals(&state[..self.n()], torque, out);

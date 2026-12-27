@@ -103,6 +103,10 @@ pub const LOSSY_EFFECTS: [&str; 8] = [
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
+///
+/// The disc cam and the indexers have the rotor without its brake: the suite's pulse then lasts a whole number of
+/// periods of the gearbox's own mode (some 2 kHz) and hardly rings it. With the brake it does, and the integrator damps
+/// that ringing away within the suite's 10 s (up to 1.3 % of the pulse's 1.2 mJ), which the energy check would count.
 pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
     match entry.id {
         "flying-saw" => &[
@@ -128,6 +132,20 @@ pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
             "screw.static_load_rating_n = 26000.0",
             "screw.max_dn = 70000.0",
         ],
+        "geneva-drive" => &[
+            "motor.rotor_inertia_kgm2 = 1.7e-4",
+            "gearbox.efficiency = 0.97",
+            "indexer.wheel_inertia_kgm2 = 0.03",
+            "table.inertia_kgm2 = 0.4",
+        ],
+        "cam-indexer" => &[
+            "motor.rotor_inertia_kgm2 = 1.7e-4",
+            "gearbox.efficiency = 0.97",
+            "indexer.driver_inertia_kgm2 = 0.012",
+            "table.inertia_kgm2 = 0.4",
+        ],
+        "disc-cam" => &["motor.rotor_inertia_kgm2 = 1.7e-4"],
+        "rotary-knife" => &["knife.inertia_kgm2 = 0.08"],
         _ => &[],
     }
 }

@@ -17,6 +17,9 @@ use std::sync::Mutex;
 pub struct TaskForm {
     pub pick: [f64; 3],
     pub place: [f64; 3],
+    /// How the part lies about z at the pick and at the place, degrees; both 0: the task asks for no turn.
+    pub pick_deg: f64,
+    pub place_deg: f64,
     pub lift_m: f64,
     pub dwell_s: f64,
     pub payload_kg: f64,
@@ -40,6 +43,8 @@ impl Default for TaskForm {
         Self {
             pick: [-0.15, 0.0, 0.0],
             place: [0.15, 0.0, 0.0],
+            pick_deg: 0.0,
+            place_deg: 0.0,
             lift_m: 0.025,
             dwell_s: 0.035,
             payload_kg: 1.0,
@@ -94,6 +99,9 @@ impl TaskForm {
             "pick = {:?}\nplace = {:?}\nlift_m = {:?}\ndwell_s = {:?}\npayload_kg = {:?}\nrate_per_min = {:?}\nmount = \"free\"\n",
             self.pick, self.place, self.lift_m, self.dwell_s, self.payload_kg, self.per_min
         );
+        if self.pick_deg != 0.0 || self.place_deg != 0.0 {
+            out += &format!("pick_deg = {:?}\nplace_deg = {:?}\n", self.pick_deg, self.place_deg);
+        }
         if self.accuracy_m > 0.0 {
             out += &format!("accuracy_m = {:?}\n", self.accuracy_m);
         }
@@ -108,7 +116,7 @@ impl TaskForm {
         if file.is_empty() {
             return Task::parse(&self.text()).map_err(|e| ("ui-design-bad-task", e));
         }
-        let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+        let bytes = sim_core::files::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
         let text = sim_components::import::decode(&bytes);
         let text = sim_core::upgrade::read(sim_core::upgrade::Kind::Task, text, file);
         Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))
@@ -183,4 +191,17 @@ pub enum TakeOver {
     Study(crate::search_views::ViewJob),
     /// A variant of the project, by its place in the file: opened as the machine shown.
     Variant(usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part picked at 15 degrees and placed at 90; without angles the task asks for none.
+    #[test]
+    fn the_form_says_how_the_part_lies() {
+        assert!(TaskForm::default().task().unwrap().angles.is_empty());
+        let turned = TaskForm { pick_deg: 15.0, place_deg: 90.0, ..TaskForm::default() }.task().unwrap();
+        assert_eq!(turned.angles, [[15f64.to_radians(), 90f64.to_radians()]]);
+    }
 }

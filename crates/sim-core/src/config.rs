@@ -81,6 +81,24 @@ pub enum ConfigHint {
     Bounded(String, Bound),
 }
 
+/// The name of `names` that `word` is most likely a misspelling of: the same but for the case, or a third of its length
+/// in edits away.
+pub fn nearest<'a>(word: &str, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let word = word.to_lowercase();
+    let far = |name: &&str| edit_distance(&word, &name.to_lowercase());
+    names.into_iter().min_by_key(far).filter(|name| far(name) <= word.chars().count().div_ceil(3))
+}
+
+/// What a TOML error says, without the source line it quotes where that is too long to be read (a file on one line).
+pub(crate) fn toml_error(e: &impl std::fmt::Display) -> String {
+    let text = e.to_string();
+    if text.lines().all(|line| line.chars().count() <= 200) {
+        return text;
+    }
+    let quoted = |line: &str| line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ').starts_with('|');
+    text.lines().filter(|line| !quoted(line)).collect::<Vec<_>>().join("\n")
+}
+
 /// The Levenshtein distance of two strings, in characters.
 fn edit_distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
@@ -103,7 +121,7 @@ pub struct Config(Table);
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self> {
-        let table: Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
+        let table: Table = text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(toml_error(&e)))?;
         // An older file is read as `upgrade` brings it up to date; a front end that reads one says what changed.
         match crate::upgrade::upgrade_parsed(crate::upgrade::Kind::Config, text, &table)? {
             None => Ok(Self(table)),
@@ -191,7 +209,8 @@ impl Config {
                 Ok(Value::Table(_)) => return Err(ConfigError::Type(path.into())),
                 Ok(old) => of_type(old, value, path)?,
                 Err(_) if optional.contains(&path) && !value.is_table() => value,
-                Err(e) => return Err(e),
+                // Nothing is missing: the assignment names what there is not.
+                Err(_) => return Err(ConfigError::Unknown(path.into())),
             },
         };
         self.check_table(path, &value, schema, optional)?;
@@ -241,6 +260,11 @@ impl Config {
         &self.0
     }
 
+    /// To add or take out keys as a whole, which `set` does not: checked by whoever reads them, as in a file.
+    pub fn table_mut(&mut self) -> &mut Table {
+        &mut self.0
+    }
+
     /// Whether the two configs hold the same numbers, an integer and a float of the same value counting as one: what a
     /// config is to the file it was read from after `floats_as_in` (`carriage_kg = 4` in the file, 4.0 in the config).
     pub fn same_as(&self, other: &Config) -> bool {
@@ -249,7 +273,7 @@ impl Config {
 
     /// `set`, and where the config has not got `path`, adds it where a file may have it (`check_keys` with the same
     /// `schema` and `optional` takes it): in the type `schema` has there, or as given for a key of `optional`. A path of
-    /// neither is refused as by `set` (`Missing`), so a misspelt key still cannot pass silently.
+    /// neither is refused as by `set` (`Unknown`), so a misspelt key still cannot pass silently.
     pub fn set_within(&mut self, path: &str, value: Value, schema: &Config, optional: &[&str]) -> Result<()> {
         self.put(path, value, schema, optional)
     }
@@ -554,7 +578,7 @@ mod tests {
     #[test]
     fn rejects_wrong_format_version() {
         assert!(matches!(Config::parse("format_version = 2"), Err(ConfigError::Newer(_))));
-        assert!(matches!(Config::parse("x = 1"), Err(ConfigError::Version(_))));
+        assert_eq!(Config::parse("x = 1"), Err(ConfigError::Missing("format_version".into())));
         let mut cfg = Config::parse("format_version = 1").unwrap();
         assert!(matches!(cfg.set_text("format_version = 2"), Err(ConfigError::Version(_))));
         assert!(cfg.set_text("format_version = 1").is_ok() && Config::parse(&cfg.to_text().unwrap()).is_ok());
@@ -600,7 +624,7 @@ mod tests {
         assert_eq!(c.set_text_within("d.x.kp = true", &schema, &optional), Err(ConfigError::Type("d.x.kp".into())));
         assert_eq!(c.set_text_within("d.x = 1", &schema, &optional), Err(ConfigError::Type("d.x".into())));
         let misspelt = c.set_text_within("r.altitud_m = 2000", &schema, &optional).unwrap_err();
-        assert_eq!(misspelt, ConfigError::Missing("r.altitud_m".into()));
+        assert_eq!(misspelt, ConfigError::Unknown("r.altitud_m".into()));
         let fresh = Config::parse("format_version = 1\n").unwrap();
         assert_eq!(fresh.hint_within(&misspelt, &schema, &optional), Some(ConfigHint::Nearest("r.altitude_m".into())));
         assert_eq!(fresh.hint(&misspelt), None);

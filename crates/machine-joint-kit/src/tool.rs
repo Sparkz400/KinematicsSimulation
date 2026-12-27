@@ -16,7 +16,7 @@
 //! The planners move along a line with its orientation by slerp (`path`): turned about one fixed axis at a steady rate.
 
 pub use sim_components::chain::condition_number;
-use sim_components::chain::solve;
+use sim_components::chain::{Short, solve};
 use sim_components::rigid::{BodyMotion, Chain, IDENTITY, M3, V3, cross, dot, log, matmul, mul, room, transpose};
 use std::f64::consts::PI;
 use std::sync::Mutex;
@@ -49,6 +49,9 @@ pub const FIRST_JOINT: usize = 6;
 fn is_turn(a: usize) -> bool {
     (3..6).contains(&a)
 }
+
+/// The tool's axes: at most the pose's six and a first joint's.
+type Coordinates = Short<f64, 7>;
 
 /// The flange's orientation and position at the joints `q`.
 pub type Forward<'a> = &'a dyn Fn(&[f64]) -> (M3, V3);
@@ -255,14 +258,14 @@ impl Pose {
     /// d = R R_0^T e_m, and the turns are the rotation vector of the shortest turn from e_m to d (axis e_m x d, angle
     /// between them; its m-th part 0), whatever the joints turn the tool about d. The rotation vector's own parts would
     /// change with that turn, so that the same rx, ry pointed the tool elsewhere at another twist.
-    fn coordinates(&self, fk: Forward, q: &[f64], scale: f64) -> Vec<f64> {
+    fn coordinates(&self, fk: Forward, q: &[f64], scale: f64) -> Coordinates {
         self.coordinates_of(&fk(q), q, scale)
     }
 
     /// `coordinates` with the flange at the joints known.
-    fn coordinates_of(&self, (rot, pos): &(M3, V3), q: &[f64], scale: f64) -> Vec<f64> {
+    fn coordinates_of(&self, (rot, pos): &(M3, V3), q: &[f64], scale: f64) -> Coordinates {
         let relative = matmul(rot, &transpose(&self.zero_rot));
-        let held: Vec<usize> = (0..3).filter(|k| self.axes.contains(&(3 + k))).collect();
+        let held: Short<usize, 3> = (0..3).filter(|k| self.axes.contains(&(3 + k))).collect();
         let turn = match held[..] {
             [a, b] => {
                 let m = 3 - a - b;
@@ -389,7 +392,7 @@ impl Pose {
         let (mut j, mut before, mut free_before) = (Vec::new(), f64::INFINITY, f64::INFINITY);
         for _ in 0..steps {
             let now = self.coordinates(fk, q, self.length);
-            let e: Vec<f64> = target.iter().zip(&now).map(|(t, c)| t - c).collect();
+            let e: Coordinates = target.iter().zip(&now).map(|(t, c)| t - c).collect();
             let size = e.iter().map(|v| v * v).sum::<f64>().sqrt();
             if !size.is_finite() {
                 return false;
@@ -454,7 +457,7 @@ impl Pose {
         q.copy_from_slice(from);
         for k in 1..=steps {
             let s = k as f64 / steps as f64;
-            let at: Vec<f64> = self
+            let at: Coordinates = self
                 .axes
                 .iter()
                 .enumerate()

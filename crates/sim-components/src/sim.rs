@@ -1,6 +1,7 @@
 //! A machine, its controller and the integrator, stepped together. Every front end runs this.
 
 use crate::control::{Command, CommandError, Controller, LimitViolation, check_limits, in_range};
+use crate::coupling::{Outside, What};
 use sim_core::{
     Config, ConfigError, LOSS_PREFIX, Machine, MachineEntry, Obstacle, Relaxing, Rk4, Scene, SignalInfo,
     TEMPERATURE_PREFIX, ThermalPart,
@@ -197,6 +198,23 @@ fn tool_push_stage(
 /// with, the work a fault's load torque and that the obstacles' pushes took out of the machine (J).
 const STEP_ENTRIES: usize = 4;
 
+/// How often the machine's energy is looked at, s (`Sim::watch`): a run that diverges grows by powers of ten in it.
+const WATCH_S: f64 = 1e-3;
+/// What it may have gained in that time beyond the drives' work: a share of what went to and fro, for a coarse step's
+/// error, and a floor, J, for what no book holds (a cylinder's air).
+const WATCH_SHARE: f64 = 0.5;
+const WATCH_FLOOR_J: f64 = 100.0;
+
+/// The machine's energy at the last look, less all that was given to it by hand, and since then the drives' work, net and
+/// both ways as sizes, J.
+#[derive(Default)]
+struct Watched {
+    outside: Option<Outside>,
+    had: Option<f64>,
+    work: [f64; 2],
+    steps: u32,
+}
+
 // Per drive in the integrated state: winding current, and since the start of the step the electrical energy, the
 // copper loss and the work on the shaft; then a stepper's or an induction motor's further states.
 use crate::drive::{Held, WINDING_STATES};
@@ -233,6 +251,10 @@ pub struct Sim {
     /// budget's row `fault`.
     loads: crate::disturb::Loads,
     pub(crate) coupling: crate::coupling::Network,
+    /// The attachments' states that relax over the coming step, by their place among them (`Network::begin`).
+    coupled_relaxing: Vec<Relaxing>,
+    /// The machine's energy against what it is given (`watch`).
+    watched: Watched,
     /// The tool's pose, speed and push force at a stage of the integration (`tool_push_stage`), as long as the axes.
     tool_buffers: [Vec<f64>; 3],
     payload_attached: bool,
@@ -256,6 +278,9 @@ pub struct Sim {
     pub fault_energy: f64,
     /// With a mass fault: what the plant is rebuilt from (`Sim::sync_plant`).
     rebuild: Option<Rebuild>,
+    /// `[tool_changer]`, and what is on it (`None` before the first step).
+    changer: Option<crate::tool_changer::Changer>,
+    load: Option<crate::tool_changer::Load>,
     /// The config without its faults (`sound`), to tell a fault set from any other change (`reconfigure`).
     sound: Config,
     /// What the drawn rods and ropes carry their force over.
@@ -298,9 +323,15 @@ pub struct Sim {
     pub crash: bool,
     /// `profile.min_clearance_m`: the least clearance to the obstacles a time-optimal path may keep (`plan_path`).
     pub min_clearance: f64,
+    /// The same between the machine's own parts (`collision::own_limit`).
+    pub min_own_clearance: f64,
     /// The path the config's `[path]` gives in place of the cycle (`with_path`): what the analysis of the cycle runs
     /// instead (`analysis::analyse_cycle_with`), and so the verdicts, the search and the optimiser. `None`: the cycle.
     pub path: Option<PathRun>,
+    /// The process force in the path's directions, with effects.process_force.
+    path_force: Option<crate::process::PathForce>,
+    /// The last program planned: its last pose at its time, how many poses it has, and the times of its feed moves.
+    fed: std::sync::Mutex<Option<Fed>>,
     /// With `profile.time_optimal_cycle_limits` the config whose limits over the cycle a time-optimal path keeps too
     /// (`Controller::within_cycle_limits`); `None` without.
     cycle_limits: Option<Config>,
@@ -404,6 +435,8 @@ pub struct Snapshot {
     payload_attached: bool,
     #[serde(default)]
     payload_share: Option<f64>,
+    #[serde(default)]
+    load: Option<crate::tool_changer::Load>,
     payload_energy: f64,
     crash_energy: f64,
     #[serde(default)]
@@ -456,6 +489,9 @@ pub struct PathRun {
     pub reading: crate::program::Reading,
 }
 
+/// See `Sim::fed`.
+type Fed = ((f64, Vec<f64>), usize, Vec<[f64; 2]>);
+
 /// Why `Sim::plan_run` refused a path: its text does not read, or the controller cannot plan it.
 #[derive(Debug)]
 pub enum PathRunError {
@@ -467,14 +503,13 @@ pub enum PathRunError {
 /// it) instead, timed within the axis limits or with `time_optimal` as fast as the motors allow. An optional table
 /// (`analysis::RATINGS_BEYOND_DEFAULT`): a config without it runs its cycle.
 pub fn with_path(cfg: &Config, file: &str, program: &str, time_optimal: bool) -> Result<Config, ConfigError> {
-    let mut table: toml::Table =
-        cfg.to_text()?.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string()))?;
     let mut path = toml::Table::new();
     path.insert("file".into(), file.into());
     path.insert("program".into(), program.into());
     path.insert("time_optimal".into(), time_optimal.into());
-    table.insert("path".into(), toml::Value::Table(path));
-    Config::parse(&toml::to_string(&table).map_err(|e| ConfigError::Parse(e.to_string()))?)
+    let mut out = cfg.clone();
+    out.table_mut().insert("path".into(), toml::Value::Table(path));
+    Ok(out)
 }
 
 /// The config's `[path]` (`with_path`), `None` without it or with no program text.
@@ -682,9 +717,15 @@ fn sound(cfg: &Config) -> Config {
     cfg.without(&["fault", "fault_law", "fault_options", "maintenance"])
 }
 
-fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Injection) -> Option<Rebuild> {
-    let edits = plant_edits(injection, cfg);
-    (!edits.is_empty()).then(|| Rebuild {
+fn rebuild_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    injection: &crate::inject::Injection,
+    load: Option<Vec<(String, Vec<f64>)>>,
+) -> Option<Rebuild> {
+    let changes = load.is_some();
+    let edits = plant_edits(injection, cfg, load.unwrap_or_default());
+    (changes || !edits.is_empty()).then(|| Rebuild {
         build: entry.build,
         cfg: cfg.clone(),
         last: edits,
@@ -694,9 +735,13 @@ fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Inj
 
 /// The config values the plant has with the faults as they are set (`Injection::applied`, in steps of 0.05 so that a ramp
 /// rebuilds the machine at most 20 times): the payload's mass times 1 + severity × the law's share, the ambient temperature
-/// plus severity × the law's rise. Where the config has no such value, the fault has none to change.
-fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(String, Vec<f64>)> {
-    let mut edits: Vec<(String, Vec<f64>)> = Vec::new();
+/// plus severity × the law's rise. Where the config has no such value, the fault has none to change. All of it on top of
+/// `edits`, what hangs on the tool changer.
+fn plant_edits(
+    injection: &crate::inject::Injection,
+    cfg: &Config,
+    mut edits: Vec<(String, Vec<f64>)>,
+) -> Vec<(String, Vec<f64>)> {
     for (fault, &severity) in injection.faults.iter().zip(&injection.applied) {
         let stepped = (severity * 20.0).round() / 20.0;
         let share = fault.full * stepped;
@@ -830,6 +875,23 @@ fn taken_over(machine: &mut dyn Machine, memory: &[f64], old: &dyn Machine, stat
     machine.adopt_state(old, state)
 }
 
+/// `[tool_changer]`, once the machine can be built with everything that may hang on it: `sync_plant` would leave the plant
+/// as it was without a word.
+fn changer_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    machine: &dyn Machine,
+) -> Result<Option<crate::tool_changer::Changer>, ConfigError> {
+    let Some(changer) = crate::tool_changer::Changer::from_config(cfg)? else { return Ok(None) };
+    for load in changer.whole_loads() {
+        let built = (entry.build)(&edited(cfg, &changer.edits(load))?)?;
+        if built.state_len() != machine.state_len() {
+            return Err(ConfigError::Part("tool-changer-not-with", entry.id.into()));
+        }
+    }
+    Ok(Some(changer))
+}
+
 fn injection_of(
     entry: &MachineEntry,
     cfg: &Config,
@@ -849,7 +911,7 @@ fn injection_of(
     // The plant the faults make at their full severity has to be one: `sync_plant` would leave the healthy one without a word.
     let mut grown = injection.clone();
     grown.applied = grown.faults.iter().map(|f| f.severity).collect();
-    if let Some(grown) = rebuild_of(entry, cfg, &grown) {
+    if let Some(grown) = rebuild_of(entry, cfg, &grown, None) {
         let plant = edited(cfg, &grown.last).and_then(|cfg| (entry.build)(&cfg));
         let keys: Vec<&str> = grown.last.iter().map(|(key, _)| key.as_str()).collect();
         // (And with another ratio the same motor angles have to be another pose: an arm takes one joint's ratio from its list, not from
@@ -906,15 +968,18 @@ impl Sim {
         let (resolved, mut machine) = crate::catalog::build_resolved(entry, cfg)?;
         let cfg = &resolved;
         let (injection, mut model) = injection_of(entry, cfg, machine.as_ref())?;
-        let rebuild = rebuild_of(entry, cfg, &injection);
+        let changer = changer_of(entry, cfg, machine.as_ref())?;
+        let rebuild = rebuild_of(entry, cfg, &injection, changer.as_ref().map(|_| Vec::new()));
         let (dt, substeps, step_tolerance) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
         let min_clearance = cfg.non_negative("profile.min_clearance_m")?;
+        let min_own_clearance = crate::collision::own_limit(cfg)?;
         let mut state = Vec::new();
         let mut torque = vec![0.0; machine.motors().len()];
         machine.equilibrium(&start, &mut state, &mut torque);
         let build = || (entry.build)(cfg);
-        let own_parts = crate::collision::PlanCheck::at_start(min_clearance, machine.as_ref(), &state, &start, build)?;
+        let own_parts =
+            crate::collision::PlanCheck::at_start(min_own_clearance, machine.as_ref(), &state, &start, build)?;
         let mut control = Controller::new(cfg, machine.as_ref(), &state)?;
         let budgets = control.cycle_budgets(cfg, model.as_deref_mut().unwrap_or(machine.as_mut()), carry)?;
         control.set_cycle_budgets(budgets);
@@ -927,7 +992,8 @@ impl Sim {
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
         let grasp = crate::grasp::Grasp::from_config(cfg, machine.axes(), control.gripper_closed())?;
         let grips = cfg.get("effects.gripper_dynamics").is_ok();
-        let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, dt / f64::from(substeps))?;
+        let path_force = crate::process::PathForce::of(cfg, machine.axes())?;
+        let coupling = crate::coupling::Network::new(cfg, machine.as_ref(), &state, &torque, dt / f64::from(substeps))?;
         let mut sim = Self {
             guide_law: crate::analysis::guide_life_law(cfg),
             strength,
@@ -938,6 +1004,8 @@ impl Sim {
             rk: Rk4::new(state.len()),
             rk_joint: Rk4::new(state.len() + WINDING_STATES * motors + STEP_ENTRIES + coupling.len()),
             coupling,
+            coupled_relaxing: Vec::new(),
+            watched: Watched::default(),
             joint: Vec::new(),
             motor_buffers: std::array::from_fn(|_| vec![0.0; motors]),
             windings: Default::default(),
@@ -962,6 +1030,8 @@ impl Sim {
             injection,
             fault_energy: 0.0,
             rebuild,
+            changer,
+            load: None,
             sound: sound(cfg),
             sections: crate::carried::Sections::new(cfg)?,
             paths: vec![],
@@ -979,7 +1049,10 @@ impl Sim {
             obstacles: crate::collision::obstacles(cfg)?,
             crash: cfg.bool("effects.crash")?,
             min_clearance,
+            min_own_clearance,
             path: path_run(cfg)?,
+            path_force,
+            fed: Default::default(),
             cycle_limits: cycle_limits(cfg)?,
             clearance: f64::INFINITY,
             least_clearance: f64::INFINITY,
@@ -1106,13 +1179,14 @@ impl Sim {
             cfg.bool("effects.crash")?,
             cfg.non_negative("profile.min_clearance_m")?,
         );
+        let min_own_clearance = crate::collision::own_limit(cfg)?;
         // On a machine of their own: this one's state is adopted below, not taken at the start pose.
         let mut spare = (entry.build)(cfg)?;
         let (mut at, mut torque) = (Vec::new(), vec![0.0; spare.motors().len()]);
         spare.equilibrium(&start, &mut at, &mut torque);
         let build = || (entry.build)(cfg);
         let strength = strength_of(cfg, spare.as_ref(), &at)?;
-        let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, dt / f64::from(substeps))?;
+        let network = crate::coupling::Network::new(cfg, spare.as_ref(), &at, &torque, dt / f64::from(substeps))?;
         // Never reinterpret stored elastic energy as another attachment.
         // Routes bind to the signal layout and part order at construction.
         if self.sound.get("field_path").ok() != cfg.get("field_path").ok()
@@ -1123,7 +1197,8 @@ impl Sim {
         if !network.compatible(&self.coupling) {
             return Err(ConfigError::Invalid("coupling".into()));
         }
-        let mut own_parts = crate::collision::PlanCheck::at_start(min_clearance, spare.as_ref(), &at, &start, build)?;
+        let mut own_parts =
+            crate::collision::PlanCheck::at_start(min_own_clearance, spare.as_ref(), &at, &start, build)?;
         // A time-optimal cycle is timed anew, by a controller of its own.
         // The same one where the config differs in its faults alone: the controller plans on the machine without them.
         let sound = sound(cfg);
@@ -1141,12 +1216,19 @@ impl Sim {
         let now = self.time();
         let mut grown = injection.clone();
         grown.applied = (0..grown.faults.len()).map(|i| injection.severity_at(i, now)).collect();
-        let (mut rebuild, mut plant) = (rebuild_of(entry, cfg, &grown), None);
+        let changer = changer_of(entry, cfg, machine.as_ref())?;
+        let load = self.load.filter(|_| changer.is_some());
+        let hangs = || changer.as_ref().map(|c| load.map_or_else(Vec::new, |l| c.edits(l)));
+        let carried = match (&changer, load) {
+            (Some(changer), Some(load)) => changer.carried(load),
+            _ => (self.payload_attached, self.payload_share),
+        };
+        let (mut rebuild, mut plant) = (rebuild_of(entry, cfg, &grown, hangs()), None);
         if let Some(r) = &mut rebuild {
             match edited(cfg, &r.last).and_then(|cfg| (entry.build)(&cfg)) {
                 Ok(built) if built.state_len() == machine.state_len() => plant = Some(built),
                 // Not one that can be built on the way there: the config's, until `sync_plant` has one.
-                _ => *r = rebuild_of(entry, cfg, &injection).expect("the same faults"),
+                _ => *r = rebuild_of(entry, cfg, &injection, hangs()).expect("the same faults"),
             }
         }
         let fitted = |r: &Option<Rebuild>| r.as_ref().filter(|r| r.regeared()).map(|r| ratios(&r.last));
@@ -1154,7 +1236,7 @@ impl Sim {
         // The same machine but for its faults goes on with what it keeps between steps (friction's anchors, teeth skipped).
         let same = sound == self.sound && !geared;
         let taking = plant.as_mut().unwrap_or(&mut machine).as_mut();
-        hand_payload(taking, self.payload_attached, self.payload_share);
+        hand_payload(taking, carried.0, carried.1);
         hand_slipped(taking, &slipped(self.machine.as_ref()));
         let (motors, memory) = (taking.motors().len(), self.machine.memory());
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
@@ -1190,7 +1272,7 @@ impl Sim {
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
         let mut machine = plant.unwrap_or(machine);
-        hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
+        hand_payload(machine.as_mut(), carried.0, carried.1);
         let mut model = model;
         if let Some(model) = &mut model {
             hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
@@ -1207,6 +1289,7 @@ impl Sim {
             self.control.motors_shifted(&after);
         }
         self.rk = Rk4::new(self.state.len());
+        self.watched = Watched::default();
         // The sizes the states have had stay (`Rk4::error`): a reload that changes nothing is to change no step.
         let fresh = Rk4::new(self.state.len() + WINDING_STATES * motors + STEP_ENTRIES + self.coupling.len());
         let old = std::mem::replace(&mut self.rk_joint, fresh);
@@ -1224,6 +1307,7 @@ impl Sim {
         self.thermal_feedback = thermal_feedback;
         (self.warm_start, self.path) = (warm_start, path);
         (self.space, self.obstacles, self.crash, self.min_clearance) = (space, obstacles, crash, min_clearance);
+        self.min_own_clearance = min_own_clearance;
         self.strength = strength;
         self.workpiece = workpiece;
         let letting_go = crate::letting_go::LettingGo::from_config(cfg, machine.as_ref(), &injection)?;
@@ -1250,6 +1334,7 @@ impl Sim {
         let old = std::mem::replace(&mut self.injection, injection);
         self.model = model;
         self.rebuild = rebuild;
+        (self.changer, self.load) = (changer, load);
         self.apply_faults_after(false, Some(&old));
         self.machine.set_breakage(&breakage);
         // What the new config has just broken off is not among the pieces kept (a break's event only adds what is missing).
@@ -1274,6 +1359,10 @@ impl Sim {
 
     /// The payload as the plant has it (attached, share): as the controller holds it, unless a fault dropped it or keeps it.
     fn plant_payload(&self) -> (bool, f64) {
+        // With a tool changer the plant's payload is all that hangs on it, whole.
+        if let (Some(changer), Some(load)) = (&self.changer, self.load) {
+            return changer.carried(load);
+        }
         match &self.letting_go {
             _ if self.injection.dropped() => (false, 0.0),
             Some(l) => l.carried(self.payload_attached, self.payload_share),
@@ -1290,6 +1379,30 @@ impl Sim {
     fn hand_plant_payload(&mut self) {
         let (attached, share) = self.plant_payload();
         hand_payload(self.machine.as_mut(), attached, share);
+    }
+
+    /// `[tool_changer]` and what is on it now.
+    pub fn on_changer(&self) -> Option<(&crate::tool_changer::Changer, Option<crate::tool_changer::Load>)> {
+        self.changer.as_ref().map(|c| (c, self.load))
+    }
+
+    /// Puts on the plant what the controller has on the tool changer: a rebuild with another payload (`sync_plant`), whose
+    /// change of energy is the payload's.
+    fn sync_load(&mut self) {
+        if self.changer.is_none() {
+            return;
+        }
+        let twentieths = |share: f64| (20.0 * share).round() as i64;
+        let (tool, on) = self.control.tool_on();
+        let coupled = if tool == 0 { 0 } else { twentieths(on) };
+        let load = Some([tool as i64, coupled, twentieths(self.payload_share)]);
+        if load != self.load {
+            self.load = load;
+            let before = self.machine.energy(&self.state);
+            self.sync_plant(false);
+            self.hand_plant_payload();
+            self.payload_energy += self.machine.energy(&self.state) - before;
+        }
     }
 
     /// The part in a faulty gripper over the step that has ended (`letting_go`); what the machine loses with it is the fault's.
@@ -1315,6 +1428,7 @@ impl Sim {
             step: self.step,
             payload_attached: self.payload_attached,
             payload_share: Some(self.payload_share),
+            load: self.load,
             payload_energy: self.payload_energy,
             crash_energy: self.crash_energy,
             obstacle_energy: self.obstacle_energy,
@@ -1358,14 +1472,12 @@ impl Sim {
         {
             return Err(ConfigError::Invalid("snapshot".into()));
         }
-        self.coupling.memory.clone_from(&s.coupling);
-        if !self.coupling.empty() {
-            if !self.coupling.valid() {
-                self.pick_refused = Some("error-coupled-domain");
-            } else if self.pick_refused == Some("error-coupled-domain") {
-                self.pick_refused = None;
-            }
+        if self.outside().is_some_and(|o| self.pick_refused == Some(o.key())) {
+            self.pick_refused = None;
         }
+        self.watched = Watched::default();
+        self.coupling.memory.clone_from(&s.coupling);
+        self.pick_refused = self.outside().map(|o| o.key()).or(self.pick_refused);
         self.control = s.control.clone();
         self.state.clone_from(&s.state);
         self.torque.clone_from(&s.torque);
@@ -1381,6 +1493,7 @@ impl Sim {
                 *now = *was;
             }
         }
+        self.load = s.load.filter(|_| self.changer.is_some());
         // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
         self.sync_plant(false);
         // (The state and the controller are the snapshot's plant's already: nothing to carry over from the machine before.)
@@ -1418,26 +1531,111 @@ impl Sim {
         self.machine.set_memory(&s.memory);
         self.hand_plant_payload();
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
+        let fed = self.feed_force();
+        self.machine.set_feed_force(fed.as_deref());
         self.machine.set_brake_engaged(self.plant_brake());
         self.feed_temperatures_back();
         if let Some(model) = &mut self.model {
             model.set_memory(&s.memory);
             hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_feed_force(fed.as_deref());
             model.set_brake_engaged(self.control.brake_engaged());
         }
         Ok(())
     }
 
+    /// The command that runs the poses `points` of `plan_path` or `plan_program`: with the times of its feed moves where
+    /// they are those of the last plan. `command` does the same to a `Command::Trajectory`; another simulation has to be
+    /// given this one.
+    pub fn planned_command(&self, points: Vec<(f64, Vec<f64>)>) -> Command {
+        let fed = self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*fed {
+            Some((end, length, feeds)) if *length == points.len() && points.last() == Some(end) => {
+                Command::FedTrajectory(points, feeds.clone())
+            }
+            _ => Command::Trajectory(points),
+        }
+    }
+
     pub fn command(&mut self, command: Command) -> Result<(), CommandError> {
-        if let (Some(l), Command::Trajectory(_)) = (&mut self.learned, &command) {
+        let command = match command {
+            Command::Trajectory(points) => self.planned_command(points),
+            other => other,
+        };
+        if let (Some(l), Command::Trajectory(_) | Command::FedTrajectory(..)) = (&mut self.learned, &command) {
             l.origin = Some(self.step);
         }
-        if matches!(command, Command::StartCycle) && self.coupling.valid() {
+        if matches!(command, Command::StartCycle) && self.outside().is_none() {
             self.pick_refused = None;
         }
         let planner = self.model.as_deref().unwrap_or(self.machine.as_ref());
-        self.control.command(command, planner)
+        // (A cycle's pass begins as the controller counts it, in `step`.)
+        let path =
+            matches!(command, Command::Trajectory(_) | Command::FedTrajectory(..) | Command::RatedTrajectory(..));
+        let stops = matches!(command, Command::Stop | Command::Disable | Command::Halt(_));
+        self.control.command(command, planner)?;
+        if path {
+            self.coupling.pass_begins(self.time(), false);
+        } else if stops {
+            self.coupling.pass_stops();
+        }
+        Ok(())
+    }
+
+    /// Puts the attachments' nodes at `rises` (`Network::rises`).
+    pub(crate) fn warm_attachments(&mut self, rises: &[f64]) {
+        let [angle, speed, ..] = &mut self.motor_buffers;
+        self.machine.motor_state(&self.state, angle, speed);
+        self.coupling.warm(rises, angle, speed);
+    }
+
+    /// What left the range its model holds in, the machine's state or an attachment's; from then on the run has no
+    /// result.
+    pub fn outside(&self) -> Option<crate::coupling::Outside> {
+        // (A runaway attachment takes the machine with it: it is the one to name.)
+        self.coupling.outside().or(self.watched.outside)
+    }
+
+    /// Refuses a run whose state has left the range its model holds in (`outside`). Asked by every study that steps a
+    /// simulation, before it says anything about the run.
+    pub fn check(&self) -> Result<(), ConfigError> {
+        self.outside().map_or(Ok(()), |o| Err(o.error()))
+    }
+
+    /// The error a command or an analysis of this run ended with, with what left its range where that is why.
+    pub fn told(&self, e: CommandError) -> ConfigError {
+        self.check().err().filter(|own| own.key() == e.key).unwrap_or(ConfigError::Part(e.key, String::new()))
+    }
+
+    /// The machine's state after a step: numbers, and no more energy than it was given since the last look, every
+    /// `WATCH_S`. A model integrated in steps too long for it makes energy from nowhere, and ever more of it.
+    fn watch(&mut self) {
+        if self.watched.outside.is_some() {
+            return;
+        }
+        if let Some(x) = self.state.iter().find(|x| !x.is_finite()) {
+            self.watched.outside = Some(Outside::new(What::Number, None, *x, [f64::NAN; 2]));
+            return;
+        }
+        for power in self.control.drives.iter().map(|d| d.shaft_power * self.dt) {
+            self.watched.work[0] += power;
+            self.watched.work[1] += power.abs();
+        }
+        self.watched.steps += 1;
+        if (self.watched.steps as f64) * self.dt < WATCH_S {
+            return;
+        }
+        let given = self.payload_energy + self.fault_energy - self.crash_energy - self.coupling.work();
+        let has = self.machine.energy(&self.state) - given;
+        let [net, gross] = std::mem::take(&mut self.watched.work);
+        self.watched.steps = 0;
+        if let Some(had) = self.watched.had.replace(has) {
+            let (made, most) = (has - had - net, WATCH_SHARE * gross + WATCH_FLOOR_J);
+            if !(made <= most) {
+                self.watched.outside = Some(Outside::new(What::Energy, None, made, [f64::NAN, most]));
+            }
+        }
     }
 
     /// Puts motor `k`'s drive in `mode`: torque or speed setpoints from an outside controller (`Controller::set_drive_mode`).
@@ -1453,6 +1651,17 @@ impl Sim {
             PathRunError::Read(e) => CommandError { key: e.key },
             PathRunError::Plan(e) => e,
         }))
+    }
+
+    /// The process force in the path's directions while a path moves at a feed, per axis (`process::PathForce`), with a
+    /// force spike's values where one is injected.
+    fn feed_force(&self) -> Option<Vec<f64>> {
+        let (force, speed) = (self.path_force?, self.control.feeding()?);
+        let edits = self.rebuild.as_ref().map_or(&[][..], |r| &r.last);
+        let now = |key: &str, own: f64| edits.iter().find(|e| e.0 == key).map_or(own, |e| e.1[0]);
+        let [t, n, a] = crate::process::KEYS;
+        let force = [now(t, force.tangential), now(n, force.normal), now(a, force.axial)];
+        Some(crate::process::PathForce::from_values(force).on(self.machine.axes(), speed))
     }
 
     /// How long the config's path takes without the limits over the cycle, where they slowed it to `points`, s.
@@ -1489,6 +1698,7 @@ impl Sim {
         let plan = |budgets: &_| self.control.plan_path(self.planner(), pieces, time_optimal, budgets);
         let points = self.within_cycle_limits(time_optimal, plan)?;
         self.refuse_near(&points, time_optimal)?;
+        *self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         Ok(points)
     }
 
@@ -1499,11 +1709,20 @@ impl Sim {
         runs: &[crate::program::Run],
         time_optimal: bool,
     ) -> Result<Vec<(f64, Vec<f64>)>, CommandError> {
-        let plan = |budgets: &_| self.control.plan_program(self.planner(), runs, time_optimal, budgets);
+        // The limits over the cycle may take another plan than the last one tried.
+        let mut tried: Vec<Fed> = Vec::new();
+        let plan = |budgets: &_| {
+            let mut feeds = Vec::new();
+            let points = self.control.plan_program(self.planner(), runs, time_optimal, budgets, &mut feeds)?;
+            tried.extend(points.last().filter(|_| !feeds.is_empty()).map(|end| (end.clone(), points.len(), feeds)));
+            Ok(points)
+        };
         // With a feed of its own on every move no budget changes the plan.
         let timed = runs.iter().any(|run| run.feed.is_none() && !run.pieces.is_empty());
         let points = self.within_cycle_limits(time_optimal && timed, plan)?;
         self.refuse_near(&points, time_optimal)?;
+        *self.fed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            tried.into_iter().find(|(end, length, _)| *length == points.len() && points.last() == Some(end));
         Ok(points)
     }
 
@@ -1520,7 +1739,7 @@ impl Sim {
     }
 
     /// `plan_path`'s refusal of a time-optimal plan that comes nearer than `profile.min_clearance_m` to an obstacle or
-    /// brings two of the machine's own parts that near, or touches; nothing to look at without obstacles or own parts.
+    /// brings two of the machine's own parts nearer than `collision::own_limit`, or touches; nothing to look at without obstacles or own parts.
     fn refuse_near(&self, points: &[(f64, Vec<f64>)], time_optimal: bool) -> Result<(), CommandError> {
         if !time_optimal || (self.obstacles.is_empty() && !self.own_parts.has_pairs()) {
             return Ok(());
@@ -1529,7 +1748,7 @@ impl Sim {
         if check.clearance < self.min_clearance || check.contact.is_some() {
             return Err(CommandError { key: "error-path-collision" });
         }
-        if check.own_fails(self.min_clearance) {
+        if check.own_fails(self.min_own_clearance) {
             return Err(CommandError { key: "error-path-self-collision" });
         }
         Ok(())
@@ -1608,6 +1827,13 @@ impl Sim {
             }
         }
         self.unmirror_model();
+        if !self.coupling.empty() {
+            if self.control.cycle_passes() != before {
+                self.coupling.pass_begins(self.time(), true);
+            } else if !self.control.busy() {
+                self.coupling.pass_ends(self.time(), self.control.fault.is_some());
+            }
+        }
         // (A setpoint is part of the machine's memory: after what the model gives back.)
         let c = &self.control;
         // With what is added to it (a step response, a learned correction), as the motors' loops have it.
@@ -1646,7 +1872,10 @@ impl Sim {
                 hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             }
         }
+        self.sync_load();
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
+        let fed = self.feed_force();
+        self.machine.set_feed_force(fed.as_deref());
         self.control.step_brake(self.dt);
         self.machine.set_brake_engaged(self.plant_brake());
         for (k, &command) in self.control.valves.iter().enumerate() {
@@ -1654,6 +1883,7 @@ impl Sim {
         }
         if let Some(model) = &mut self.model {
             model.set_dwelling(self.control.dwell_progress().is_some());
+            model.set_feed_force(fed.as_deref());
             model.set_brake_engaged(self.control.brake_engaged());
             for (k, &command) in self.control.valves.iter().enumerate() {
                 model.set_valve(k, command);
@@ -1664,8 +1894,16 @@ impl Sim {
         }
         self.pushes();
         let disturbed = !self.loads.is_empty();
+        let coupled = if self.coupling.empty() {
+            1
+        } else {
+            let times = [self.time(), self.dt, self.dt / f64::from(self.substeps)];
+            let relaxing = &mut self.coupled_relaxing;
+            self.coupling.begin(self.machine.as_ref(), &self.state, &self.torque, times, relaxing)
+        };
         self.cuts = (self.machine.substeps_wanted(&self.state, &self.torque, self.dt, self.substeps))
             .max(self.least_cuts)
+            .max(coupled)
             .clamp(1, sim_core::MOST_CUTS);
         self.step_losses.clear();
         if self.control.enabled() {
@@ -1703,10 +1941,10 @@ impl Sim {
         }
         if !self.coupling.empty() {
             let at = self.state.len() + WINDING_STATES * self.torque.len();
-            self.coupling.accept(&self.joint[at..]);
-            if !self.coupling.valid() {
-                self.pick_refused = Some("error-coupled-domain");
-            }
+            let [angle, speed, ..] = &mut self.motor_buffers;
+            self.machine.motor_state(&self.state, angle, speed);
+            let end = (self.step + 1) as f64 * self.dt;
+            self.coupling.accept(&self.joint[at..], angle, speed, end);
         }
         self.refined_steps += u64::from(self.cuts > 1);
         self.machine.after_step(&mut self.state, self.dt);
@@ -1756,6 +1994,8 @@ impl Sim {
                 part.rise += (1.0 - (-self.dt / part.time_constant).exp()) * (settled - part.rise);
             }
         }
+        self.watch();
+        self.pick_refused = self.outside().map(|o| o.key()).or(self.pick_refused);
         self.step += 1;
         crate::analysis::stepped(self.dt);
     }
@@ -1767,8 +2007,7 @@ impl Sim {
         if self.own_at.is_some_and(|at| now - at < OWN_PARTS_EVERY_S) {
             return;
         }
-        let boxes = self.machine.collision_bodies(&self.state);
-        self.own_parts.look_at_own(self.machine.as_ref(), &self.state, &boxes, &self.control.set_pos);
+        self.own_parts.look_at_own(self.machine.as_ref(), &self.state, &self.control.set_pos);
         self.own_at = Some(now);
     }
 
@@ -1893,10 +2132,9 @@ impl Sim {
         // The liquid's and the grip's force on the tool's axes by its virtual work on these coordinates.
         if let Some(force) = swung {
             let place = |at: &[f64]| -> Vec<f64> {
-                let (mut tool, mut state, mut rate) = (vec![0.0; axes], Vec::new(), vec![0.0; axes]);
+                let mut tool = vec![0.0; axes];
                 if tool_route {
-                    machine.contact_placed(&self.state, at, &mut state);
-                    machine.tool_state(&state, &mut tool, &mut rate);
+                    machine.contact_tool(&self.state, at, &mut tool);
                 } else {
                     machine.forward(at, &mut tool);
                 }
@@ -2155,6 +2393,7 @@ impl Sim {
         let time = self.time();
         let Self {
             coupling,
+            coupled_relaxing: relaxing,
             machine,
             rk_joint,
             joint,
@@ -2179,6 +2418,7 @@ impl Sim {
         let at = WINDING_STATES * torque.len();
         joint.resize(n + at, 0.0);
         coupling.append(joint);
+        relaxing.iter_mut().for_each(|r| r.entry += n + at);
         joint.extend([0.; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
             PUSH_SUBSTEPS * machine.push_substeps().max(1)
@@ -2189,7 +2429,7 @@ impl Sim {
         let h = *dt / substeps as f64;
         let [pos, vel, force] = tool_buffers;
         for _ in 0..substeps {
-            rk_joint.step(
+            rk_joint.step_relaxing(
                 |y, dy| {
                     let (mech, (dmech, rest)) = (&y[..n], dy.split_at_mut(n));
                     machine.motor_state(mech, angle, speed);
@@ -2219,6 +2459,7 @@ impl Sim {
                 },
                 joint,
                 h,
+                relaxing,
             );
             if *cuts > 1 {
                 add_losses(machine.as_ref(), &joint[..n], stage, h / *dt, step_losses);
@@ -2233,17 +2474,24 @@ impl Sim {
         self.injection.brake_override().unwrap_or_else(|| self.control.brake_engaged())
     }
 
+    /// A number of the config as the faults have changed it in the plant (`plant_edits`); `None` where none has.
+    pub(crate) fn plant_value(&self, key: &str) -> Option<f64> {
+        self.rebuild.as_ref()?.last.iter().find(|edit| edit.0 == key)?.1.first().copied()
+    }
+
     /// With a fault of a config value, the plant as the faults give it now (`plant_edits`): rebuilt from the config with them,
     /// the state carried over (`adopt_state`), and the machine
     /// told again what it was told since the start (payload, brake, dwell, its memory, its faults). The elastic energy a heavier
     /// payload puts into the belt's stretch is not there at the instant: it comes as the belt gives, with the work of gravity.
     fn sync_plant(&mut self, book: bool) {
         let Some(r) = &mut self.rebuild else { return };
-        let moved = steps(&self.injection);
+        let mut moved = steps(&self.injection);
+        moved.extend(self.load.iter().flatten());
         if moved == r.steps_of {
             return;
         }
-        let edits = plant_edits(&self.injection, &r.cfg);
+        let load = self.changer.as_ref().zip(self.load).map_or_else(Vec::new, |(c, load)| c.edits(load));
+        let edits = plant_edits(&self.injection, &r.cfg, load);
         if edits == r.last {
             r.steps_of = moved;
             return;
@@ -2264,6 +2512,7 @@ impl Sim {
         let (attached, share) = self.plant_payload();
         hand_payload(machine.as_mut(), attached, share);
         machine.set_dwelling(self.control.dwell_progress().is_some());
+        machine.set_feed_force(self.feed_force().as_deref());
         machine.set_brake_engaged(self.plant_brake());
         self.machine = machine;
         if geared {
@@ -2501,6 +2750,7 @@ impl Sim {
         let time = self.time();
         let Self {
             coupling,
+            coupled_relaxing,
             machine,
             control,
             state,
@@ -2539,6 +2789,8 @@ impl Sim {
             relaxing.extend(own.map(|r| Relaxing { entry: at + r.entry, ..r }));
         }
         // The work the load torque of a fault takes out of the machine over the step, and the obstacles' pushes (`pushed`).
+        let coupled = joint.len();
+        relaxing.extend(coupled_relaxing.iter().map(|r| Relaxing { entry: coupled + r.entry, ..*r }));
         coupling.append(joint);
         joint.extend([0.0; STEP_ENTRIES]);
         let finer = if *tool_push && pushes.iter().any(|p| !p.held) {
@@ -2883,7 +3135,10 @@ impl Sim {
             }
         }
         if let Ok(pitch) = self.sound.f64("belt.tooth_pitch_m") {
-            out.parts.iter_mut().filter(|p| p.id == "belt" && p.pitch == 0.0).for_each(|p| p.pitch = pitch as f32);
+            out.parts
+                .iter_mut()
+                .filter(|p| matches!(p.id, "belt" | "belt-tooth") && p.pitch == 0.0)
+                .for_each(|p| p.pitch = pitch as f32);
         }
         self.conveyor_scene(out);
         out.paths.clear();

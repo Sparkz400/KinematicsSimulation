@@ -576,7 +576,7 @@ line,0.2,0.0,-0.9",
             // it gets its transition curve towards the line at its other end (`blend`): no step in position, direction
             // or curvature at any junction, every planned pose within the reported deviation of the path as given, the
             // reported deviation within the tolerance, the axis limits kept, the via points still passed, and faster.
-            let (eased, reported) = geometry(&axes, &start, &pieces, 1e-4, &axis_speed(&axes), ARC_SLACK).unwrap();
+            let (eased, reported) = geometry(&axes, &start, &pieces, 1e-4, &axis_limits(&axes), ARC_SLACK).unwrap();
             assert!(
                 reported <= 1e-4 + 1e-12 && (reported > 0.0) == (eased.len() > geo.len()),
                 "{text}: {reported} m reported, {} pieces from {}",

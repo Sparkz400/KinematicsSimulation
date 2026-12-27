@@ -3,9 +3,9 @@ use sim_components::analysis::{analyse_cycle_with, verdicts};
 use sim_components::{Command, Sim, StopCategory};
 use sim_core::{Rk4, advance};
 
-/// The shipped config with edits.
+/// The config of the hand calculations with edits.
 fn config(edits: &[&str]) -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for edit in edits {
         cfg.set_text(edit).unwrap();
     }

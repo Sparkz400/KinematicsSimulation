@@ -952,6 +952,19 @@ impl Mechanism for Tripod {
         out
     }
 
+    /// The base, the platform with what it carries, and of each leg its cylinder with the motor and its rod.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..3).flat_map(|i| [(0, 3 + 2 * i), (3 + 2 * i, 4 + 2 * i), (1, 4 + 2 * i)]));
+        Some((joints, |part, k| match part.id {
+            "base" => Some(0),
+            "platform" => Some(1),
+            "tool" | "payload" => Some(2),
+            "cylinder" | "motor" => Some(3 + 2 * k),
+            "rod" => Some(4 + 2 * k),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["tool", "payload"]
     }
@@ -986,7 +999,7 @@ impl Mechanism for Tripod {
             let foot = |f: f64, z: f64| [f * b[0], f * b[1], b[2] + z];
             draw::motor_cable(
                 &mut out.parts,
-                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.05), foot(2.0, -0.05)],
+                &[plug[0], plug[1], foot(1.6, 0.02), foot(1.75, -0.017), foot(2.0, -0.017)],
             );
             out.labels.push(Label {
                 pos: add(b, [0.0, 0.0, -0.1]),
@@ -1011,9 +1024,10 @@ impl Mechanism for Tripod {
         if self.payload_share > 0.0 && (b.mass - self.empty.mass) > 0.0 {
             let own = sub(b.moment, self.empty.moment);
             let centre = add(p, mul(&place.r, scale(own, 1.0 / (b.mass - self.empty.mass))));
-            draw::gripper(&mut out.parts, p, centre, 0.06);
             let load = Shape::Box { size: [0.2, 0.2, 0.12] };
-            out.parts.push(Part::new("payload", load, centre, [0.2, 0.7, 0.3]).facing(place.r));
+            let load = Part::new("payload", load, centre, [0.2, 0.7, 0.3]).facing(place.r);
+            draw::gripper(&mut out.parts, p, &load, 0.06);
+            out.parts.push(load);
         }
         out.labels.push(Label {
             pos: add(p, [0.0, 0.0, 0.25]),

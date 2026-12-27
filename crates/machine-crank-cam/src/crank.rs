@@ -324,6 +324,18 @@ impl Mechanism for SliderCrank {
         .collect()
     }
 
+    /// The frame with the motor, the crank, the rod, the slider in its guide and what it carries.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let joints = vec![(0, 1), (1, 2), (2, 3), (3, 0), (3, 4)];
+        Some((joints, |part, _| match part.id {
+            "frame" | "guide" | "motor" | "gearbox" => Some(0),
+            "crank" | "crank-arm" | "crank-shaft" => Some(1),
+            "rod" => Some(2),
+            "slider" => Some(3),
+            "payload" => Some(4),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["slider", "payload"]
     }

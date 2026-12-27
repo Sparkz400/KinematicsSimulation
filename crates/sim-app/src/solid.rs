@@ -23,6 +23,8 @@ pub enum Skin {
     Bolt,
     /// What is there half the time, over a turn: teeth and threads too fast to follow (`motion`).
     Haze,
+    /// The tape, strap or print round a load, in one colour on every load, so that what a machine handles is known at once.
+    Strap,
 }
 
 /// The pieces of one part, each with what it is made of.
@@ -722,6 +724,284 @@ pub fn round_motor(radius: f32, length: f32, up: f32) -> Pieces {
     pieces.map(|(skin, solid)| (skin, solid.moved(Transform::from_rotation(turn)))).to_vec()
 }
 
+/// The section of a casting `1` wide: a square with well rounded corners, counter-clockwise in x and z as `extruded` has it, and
+/// the way its skin looks there.
+fn cast_section() -> Vec<(Vec2, Vec2)> {
+    const CORNER: f32 = 0.34;
+    (0..4)
+        .flat_map(|side| {
+            let turn = Vec2::from_angle(TAU * side as f32 / 4.0);
+            (0..=6).map(move |k| {
+                let out = Vec2::from_angle(PI / 2.0 * k as f32 / 6.0);
+                (turn.rotate(Vec2::splat(0.5 - CORNER) + out * CORNER), turn.rotate(out))
+            })
+        })
+        .collect()
+}
+
+/// A robot's link along y, cast as a hollow beam as wide as `size.x` in its middle: it widens by a quarter towards the joints
+/// at its ends, has a raised cover on two sides, screwed on, and goes round the joint at those of its ends that are `round`. Of
+/// a link drawn in pieces, the one from the share `piece[0]` to `piece[1]` of it.
+pub fn casting(size: Vec3, piece: [f32; 2], round: [bool; 2]) -> Pieces {
+    let (w, [from, to]) = (size.x, piece);
+    let whole = size.y / (to - from).max(1e-3);
+    // How wide it is at the share `u`, and how fast that changes along it.
+    let reach = (0.9 * w).min(0.32 * whole) / whole;
+    let wide = |u: f32| {
+        let near = (1.0 - u.min(1.0 - u) / reach).clamp(0.0, 1.0);
+        w * (1.0 + 0.25 * near * near * (3.0 - 2.0 * near))
+    };
+    let mut cuts: Vec<f32> = (0..=8).flat_map(|k| [reach * k as f32 / 8.0, 1.0 - reach * k as f32 / 8.0]).collect();
+    cuts.extend([from, to]);
+    cuts.retain(|u| (from..=to).contains(u));
+    cuts.sort_by(f32::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-5);
+    let ring = cast_section();
+    // Each cut's height, how wide it is there and how fast that grows with the height.
+    let mut cuts: Vec<[f32; 3]> = cuts
+        .into_iter()
+        .map(|u| [(u - 0.5 * (from + to)) * whole, wide(u), (wide(u + 1e-3) - wide(u - 1e-3)) / (2e-3 * whole)])
+        .collect();
+    // The dome round a joint, half as far beyond its axis as the link is wide.
+    let dome = |s: f32, [y, wide, _]: [f32; 3]| {
+        (1..=6).map(move |k| {
+            let (sin, cos) = (1.4 * k as f32 / 6.0).sin_cos();
+            [y + s * 0.5 * w * sin, wide * (0.4 + 0.6 * cos), -s * 0.6 * wide * sin / (0.5 * w * cos)]
+        })
+    };
+    if round[1] && to == 1.0 {
+        cuts.extend(dome(1.0, cuts[cuts.len() - 1]));
+    }
+    if round[0] && from == 0.0 {
+        cuts.splice(0..0, dome(-1.0, cuts[0]).collect::<Vec<_>>().into_iter().rev());
+    }
+    let mut body = Solid::new(Vec3::Y);
+    let point = |[y, wide, grows]: [f32; 3], k: usize| {
+        let (p, n) = ring[k % ring.len()];
+        let (slope, p) = (grows * p.dot(n), p * wide);
+        (Vec3::new(p.x, y, -p.y), Vec3::new(n.x, -slope, -n.y).normalize())
+    };
+    for pair in cuts.windows(2) {
+        for k in 0..ring.len() {
+            let corners = [point(pair[0], k), point(pair[0], k + 1), point(pair[1], k + 1), point(pair[1], k)];
+            body.quad(corners.map(|c| c.0), corners.map(|c| c.1));
+        }
+    }
+    for (cut, s) in [(cuts[0], -1.0f32), (cuts[cuts.len() - 1], 1.0)] {
+        for k in 0..ring.len() {
+            let [a, b] = [k, k + 1].map(|k| point(cut, k).0);
+            let (a, b) = if s > 0.0 { (a, b) } else { (b, a) };
+            body.triangle([a, b, Vec3::Y * cut[0]], [Vec3::Y * s; 3]);
+        }
+    }
+    let mut pieces = vec![(Skin::Body, body)];
+    let long = (1.0 - 2.0 * reach) * whole - 0.2 * w;
+    if from == 0.0 && to == 1.0 && long > 0.6 * w {
+        let (thick, thread) = (0.03 * w, (0.05 * w).clamp(0.002, 0.006));
+        let cover = bevelled(Vec3::new(0.6 * w, long, 2.0 * thick), 0.4 * thick);
+        let mut heads = Solid::new(Vec3::Y);
+        for s in [1.0, -1.0] {
+            let face = Vec3::Z * s * w / 2.0;
+            pieces[0].1.add(&cover, Transform::from_translation(face));
+            let edge = corners(Vec3::X * (0.3 * w - 1.6 * thread), Vec3::Y * (0.5 * long - 1.6 * thread));
+            heads.add(&bolts(thread, Vec3::Z * s, edge.map(|p| p + face + Vec3::Z * s * thick)), Transform::IDENTITY);
+        }
+        pieces.push((Skin::Bolt, heads));
+    }
+    pieces
+}
+
+/// A robot's tool flange in the box of `size`, its tool side up along y: a neck out of the wrist and the round plate with the
+/// bolt circle and the pilot of ISO 9409-1, whose size 50 is 63 mm across with four M6 on 50 mm.
+pub fn flange(size: Vec3) -> Pieces {
+    let (r, h) = (0.5 * size.x.min(size.z), 0.5 * size.y);
+    let plate = 0.3 * h;
+    let body = turned(&[
+        [0.0, -h],
+        [0.86 * r, -h],
+        [0.8 * r, -0.2 * h],
+        [0.72 * r, h - 2.2 * plate],
+        [0.72 * r, h - plate],
+        [0.0, h - plate],
+    ]);
+    let steel = turned(&[
+        [0.0, h - plate],
+        [r, h - plate],
+        [r, h - 0.1 * plate],
+        [0.96 * r, h],
+        [0.5 * r, h],
+        [0.5 * r, h - 0.3 * plate],
+        [0.0, h - 0.3 * plate],
+    ]);
+    let ring = (0..4).map(|i| Quat::from_rotation_y(TAU * (i as f32 + 0.5) / 4.0) * Vec3::X * 0.79 * r + Vec3::Y * h);
+    vec![(Skin::Body, body), (Skin::Steel, steel), (Skin::Bolt, bolts((0.19 * r).min(0.012), Vec3::Y, ring))]
+}
+
+/// What a load is, by its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Load {
+    /// Small and stout: a machined block of metal with a bore in each of its two largest faces.
+    Block,
+    /// Small and flat: a pouch, sealed at its edges.
+    Pouch,
+    /// Up to 0.9 m: a carton, taped.
+    Carton,
+    /// Larger: a crate of boards.
+    Crate,
+}
+
+impl Load {
+    pub fn of(size: Vec3) -> Self {
+        let mut s = size.to_array();
+        s.sort_by(f32::total_cmp);
+        match s {
+            [_, _, long] if long > 0.9 => Self::Crate,
+            [thin, ..] if thin >= 0.1 => Self::Carton,
+            [thin, middle, _] if thin < 0.4 * middle && middle > 0.05 => Self::Pouch,
+            _ => Self::Block,
+        }
+    }
+}
+
+/// A strap round a box of `size` in the plane its `across` axis stands on, `wide` and a hair proud of its faces.
+fn strap(size: Vec3, across: usize, wide: f32) -> Solid {
+    let proud = (0.006 * size.min_element()).clamp(0.0004, 0.002);
+    let mut all = Solid::new(Vec3::Y);
+    let (u, v) = ((across + 1) % 3, (across + 2) % 3);
+    for (thin, long) in [(u, v), (v, u)] {
+        for s in [0.5, -0.5] {
+            let (mut own, mut at) = (Vec3::ZERO, Vec3::ZERO);
+            (own[across], own[thin], own[long]) = (wide, 2.0 * proud, size[long] + 2.0 * proud);
+            at[thin] = s * size[thin];
+            all.add(&bevelled(own, 0.3 * proud), Transform::from_translation(at));
+        }
+    }
+    all
+}
+
+/// The load `kind` in the box of `size`, y up.
+pub fn load(kind: Load, size: Vec3) -> Pieces {
+    let size = size.abs();
+    let across = if size.x >= size.z { 0 } else { 2 };
+    match kind {
+        Load::Block => {
+            let thin = (0..3).fold(0, |best, i| if size[i] < size[best] { i } else { best });
+            let (n, r) = (Vec3::AXES[thin], 0.24 * size[(thin + 1) % 3].min(size[(thin + 2) % 3]));
+            let deep = 0.2 * r;
+            // A turned recess with a dark bore in it, lying on the face.
+            let ring = turned(&[
+                [1.25 * r, 0.0],
+                [1.2 * r, deep * 0.3],
+                [r, deep * 0.3],
+                [0.96 * r, 0.0002],
+                [0.7 * r, 0.0002],
+            ]);
+            let bore = turned(&[[0.7 * r, 0.0002], [0.0, 0.0002]]);
+            let (mut steel, mut dark) = (Solid::new(n), Solid::new(n));
+            for s in [1.0, -1.0] {
+                let on = Transform::from_translation(n * s * size[thin] / 2.0)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, n * s));
+                steel.add(&ring, on);
+                dark.add(&bore, on);
+            }
+            let long = longest(size);
+            let mut mark = strap(size, long, 0.12 * size[long]);
+            // Beside the bore, not over it.
+            mark = mark.moved(Transform::from_translation(Vec3::AXES[long] * 0.38 * size[long]));
+            vec![
+                (Skin::Body, bevelled(size, 0.05 * size.min_element())),
+                (Skin::Steel, steel),
+                (Skin::Black, dark),
+                (Skin::Strap, mark),
+            ]
+        }
+        Load::Pouch => {
+            let thin = (0..3).fold(0, |best, i| if size[i] < size[best] { i } else { best });
+            let turn = upright(Vec3::AXES[thin]);
+            let own = (turn.inverse() * size).abs();
+            let (body, print) = (pouch(own, 1.0, 1.0), pouch(own, 1.012, 0.16));
+            let turn = Transform::from_rotation(turn);
+            vec![(Skin::Body, body.moved(turn)), (Skin::Strap, print.moved(turn))]
+        }
+        Load::Carton => {
+            let mut body = bevelled(size, 0.0015);
+            // The two flaps of its top meet along it, under the tape.
+            let (mut seam, wide) = (size, 0.12 * size[2 - across].min(0.4));
+            (seam.y, seam[2 - across]) = (0.0008, 0.004);
+            body.add(&bevelled(seam, 0.0002), Transform::from_translation(Vec3::Y * size.y / 2.0));
+            vec![(Skin::Body, body), (Skin::Strap, strap(size, 2 - across, wide))]
+        }
+        Load::Crate => {
+            let board = (0.03 * size.min_element()).clamp(0.008, 0.03);
+            let inner = size - Vec3::splat(2.0 * board);
+            let mut body = Solid::new(Vec3::X);
+            let rows = (size.y / 0.14).round().clamp(2.0, 12.0);
+            let step = size.y / rows;
+            for (thin, long) in [(0, 2), (2, 0)] {
+                for s in [0.5, -0.5] {
+                    let side = |row: f32, at: f32, high: f32, long_: f32| {
+                        let (mut own, mut place) = (Vec3::ZERO, Vec3::ZERO);
+                        (own[thin], own[long], own.y) = (board, long_, high);
+                        (place[thin], place[long], place.y) = (s * (size[thin] - board), at, row);
+                        (own, place)
+                    };
+                    let boards = (0..rows as usize)
+                        .map(|k| side((k as f32 + 0.5) * step - size.y / 2.0, 0.0, 0.94 * step, size[long]));
+                    for (own, place) in boards {
+                        body.add(&bevelled(own, 0.1 * board), Transform::from_translation(place));
+                    }
+                }
+            }
+            let across_top = (size.x / 0.14).round().clamp(2.0, 12.0);
+            let step = size.x / across_top;
+            for s in [0.5, -0.5] {
+                for k in 0..across_top as usize {
+                    let own = Vec3::new(0.94 * step, board, size.z);
+                    let at = Vec3::new((k as f32 + 0.5) * step - size.x / 2.0, s * (size.y - board), 0.0);
+                    body.add(&bevelled(own, 0.1 * board), Transform::from_translation(at));
+                }
+            }
+            let dark = bevelled(inner, 0.001);
+            vec![(Skin::Body, body), (Skin::Black, dark), (Skin::Strap, strap(size, across, 0.05 * size[across]))]
+        }
+    }
+}
+
+/// A filled pouch lying in the box of `size`, y up, sealed flat round its edge; `out` as far as it is thick there and only the
+/// middle `share` of its length.
+fn pouch(size: Vec3, out: f32, share: f32) -> Solid {
+    const N: usize = 14;
+    let half = size / 2.0;
+    // From -1 to 1 along either edge, close together at the seam.
+    let at = |i: usize| (PI * (i as f32 / N as f32 - 0.5)).sin();
+    let high = |u: f32, v: f32| {
+        let full = (1.0 - u.powi(6)).max(0.0) * (1.0 - v.powi(6)).max(0.0);
+        half.y * out * (0.02 + 0.98 / out * full.powf(0.6)).min(1.0)
+    };
+    let mut all = Solid::new(Vec3::X);
+    let along_x = size.x >= size.z;
+    for s in [1.0f32, -1.0] {
+        let point = |i: usize, j: usize| {
+            let (u, v) = (at(i), at(j));
+            let (u, v) = if along_x { (u * share, v) } else { (u, v * share) };
+            let e = 1e-3;
+            let slope = |a: f32, b: f32, c: f32, d: f32, h: f32| (high(a, b) - high(c, d)) / (2.0 * e * h);
+            let n = Vec3::new(-slope(u + e, v, u - e, v, half.x), 1.0, -slope(u, v + e, u, v - e, half.z));
+            (Vec3::new(u * half.x, s * high(u, v), v * half.z), (n * Vec3::new(1.0, s, 1.0)).normalize())
+        };
+        for i in 0..N {
+            for j in 0..N {
+                let mut c = [point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j)];
+                if s < 0.0 {
+                    c.reverse();
+                }
+                all.quad(c.map(|c| c.0), c.map(|c| c.1));
+            }
+        }
+    }
+    all
+}
+
 /// A planetary gearbox in a cylinder about y: a stepped housing with a ring gear's groove, bolted at both ends.
 pub fn gearbox(radius: f32, length: f32) -> Pieces {
     let (r, h) = (radius, length / 2.0);
@@ -756,15 +1036,21 @@ pub fn teeth(radius: f32, pitch: f32) -> usize {
 /// Where the middle of a pulley's gap is, as a share of a tooth from the tooth's start.
 pub const GAP: f32 = 0.725;
 
-/// How far out a pulley's teeth and the ground between them stand.
-pub fn tooth(radius: f32) -> (f32, f32) {
-    (radius - 0.0006, radius - 0.0024_f32.min(0.2 * radius))
+/// How far a toothed belt's back lies outside the line it runs on, and how far the ground between its teeth and their tips lie
+/// inside it, as shares of its pitch: a T5's belt is 2.2 mm thick with teeth of 1.2 mm, 0.5 mm inside its line, a T10's 4.5,
+/// 2.5 and 1.0 mm (DIN 7721-1).
+pub const BELT: [f32; 3] = [0.1, 0.1, 0.345];
+
+/// How far out the teeth of a pulley and the ground between them stand, under a belt of this pitch that runs at `radius`: the
+/// teeth a hair under the belt's own ground, theirs a little below its teeth's tips.
+pub fn tooth(radius: f32, pitch: f32) -> (f32, f32) {
+    (radius - ((BELT[1] + 0.01) * pitch).min(0.1 * radius), radius - ((BELT[2] + 0.085) * pitch).min(0.3 * radius))
 }
 
 /// A toothed pulley about y: `radius` to where the belt runs, with a flange either side that holds the belt.
 pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
     let teeth = teeth(radius, pitch);
-    let (outer, inner) = tooth(radius);
+    let (outer, inner) = tooth(radius, pitch);
     let gear: Vec<Vec2> = (0..teeth)
         .flat_map(|i| {
             [(0.0, outer), (0.45, outer), (0.55, inner), (0.9, inner)]
@@ -772,6 +1058,77 @@ pub fn pulley(radius: f32, length: f32, pitch: f32) -> Pieces {
         })
         .collect();
     vec![(Skin::Body, wheel(radius, length, extruded(&gear, 0.88 * length)))]
+}
+
+/// The angle at which a gear's flanks push, 20 degrees (ISO 53), and how far its teeth stand out of the pitch circle and the
+/// ground between them lies inside it, in modules.
+const PUSH: f32 = 20.0 * PI / 180.0;
+const HEAD: f32 = 1.0;
+const FOOT: f32 = 1.25;
+
+/// A pinion about y whose pitch circle has `radius`, its teeth `pitch` apart on it, with involute flanks; the middle of a gap
+/// lies at the angle 0. A hub on either face.
+pub fn pinion(radius: f32, length: f32, pitch: f32) -> Pieces {
+    let n = teeth(radius, pitch);
+    let m = 2.0 * radius / n as f32;
+    let (tip, ground, base) = (radius + HEAD * m, (radius - FOOT * m).max(0.3 * radius), radius * PUSH.cos());
+    let involute = |a: f32| a.tan() - a;
+    // Half the angle a tooth takes at `r`: a quarter of the pitch at the pitch circle, less a hair of play.
+    let half = |r: f32| {
+        let at = 0.98 * PI / (2.0 * n as f32) + involute(PUSH) - involute((base / r).min(1.0).acos());
+        at.max(0.05 / n as f32)
+    };
+    const STEPS: usize = 5;
+    let first = base.max(ground);
+    let flank = |k: usize| first + (tip - first) * k as f32 / STEPS as f32;
+    let outline: Vec<Vec2> = (0..n)
+        .flat_map(|i| {
+            let middle = TAU * (i as f32 + 0.5) / n as f32;
+            let up = (0..=STEPS).map(move |k| (flank(k), middle - half(flank(k))));
+            let down = (0..=STEPS).rev().map(move |k| (flank(k), middle + half(flank(k))));
+            let foot = half(first);
+            [(ground, middle - foot)].into_iter().chain(up).chain(down).chain([(ground, middle + foot)])
+        })
+        .map(|(r, a)| Vec2::from_angle(a) * r)
+        .collect();
+    let (hub, thread) = (0.62 * ground, 0.12 * ground);
+    let mut heads = Solid::new(Vec3::Y);
+    for s in [1.0, -1.0] {
+        let ring = (0..4).map(|i| Quat::from_rotation_y(TAU * i as f32 / 4.0) * Vec3::X * 0.62 * hub);
+        heads.add(&bolts(thread, Vec3::Y * s, ring.map(|p| p + Vec3::Y * s * 0.54 * length)), Transform::IDENTITY);
+    }
+    let steel = round_bar(hub, 1.08 * length, 0.02 * length);
+    vec![(Skin::Body, extruded(&outline, length)), (Skin::Steel, steel), (Skin::Bolt, heads)]
+}
+
+/// A rack in the box of `size` with its teeth on the face `up` (along one of the axes), whose plane is its pitch line: they stand
+/// a module out of the box and their ground lies 1.25 of it inside. One stands at the box's middle, the others `pitch` apart
+/// along its longest edge.
+pub fn rack(size: Vec3, pitch: f32, up: Vec3) -> Solid {
+    let along = Vec3::AXES[longest(size)];
+    let across = along.cross(up);
+    let [long, high, wide] = [along, up, across].map(|a| (a.abs() * size).element_sum());
+    let m = pitch / PI;
+    let (top, ground) = (high / 2.0 + HEAD * m, high / 2.0 - FOOT * m);
+    let half = |by: f32| 0.98 * pitch / 4.0 - by * m * PUSH.tan();
+    let (tip, foot) = (half(HEAD), half(-FOOT));
+    let body = Vec3::new(long, high - FOOT * m, wide);
+    let mut own = bevelled(body, bevel_of(body)).moved(Transform::from_translation(Vec3::NEG_Y * 0.5 * FOOT * m));
+    let count = ((long / 2.0 - foot) / pitch).floor() as i32;
+    let (dy, dx) = (top - ground, foot - tip);
+    for k in -count..=count {
+        let x = k as f32 * pitch;
+        let at = |x_: f32, y: f32, z: f32| Vec3::new(x + x_, y, z * wide / 2.0);
+        own.quad([at(-tip, top, 1.0), at(tip, top, 1.0), at(tip, top, -1.0), at(-tip, top, -1.0)], [Vec3::Y; 4]);
+        for s in [1.0, -1.0] {
+            let n = Vec3::new(s * dy, dx, 0.0).normalize();
+            let flank = [at(s * foot, ground, s), at(s * foot, ground, -s), at(s * tip, top, -s), at(s * tip, top, s)];
+            own.quad(flank, [n; 4]);
+            let end = [at(-s * foot, ground, s), at(s * foot, ground, s), at(s * tip, top, s), at(-s * tip, top, s)];
+            own.quad(end, [Vec3::Z * s; 4]);
+        }
+    }
+    own.moved(Transform::from_rotation(Quat::from_mat3(&Mat3::from_cols(along, up, across))))
 }
 
 /// `body` between a pulley's two flanges.
@@ -966,6 +1323,48 @@ pub fn bent_arrow(radius: f32, r: f32, sweep: f32) -> Solid {
 mod tests {
     use super::*;
 
+    /// A pinion of module 2 mm with 20 teeth, by hand: tips at r + m = 22 mm, ground at r - 1.25 m = 17.5 mm, and on the
+    /// pitch circle of 20 mm a tooth 0.98 of half the pitch pi m wide: 3.079 mm, so its flanks 8.82 degrees apart, about
+    /// 9 degrees from a gap's middle at 0. The rack's teeth are as wide on its face, the pitch line, so that the two fit.
+    #[test]
+    fn a_pinions_teeth_fit_the_racks() {
+        let pitch = 0.002 * PI;
+        let gear = &pinion(0.02, 0.02, pitch)[0].1;
+        let far = |s: &Solid| s.position.iter().map(|p| Vec3::from(*p).xz().length()).fold(0.0, f32::max);
+        assert!((far(gear) - 0.022).abs() < 1e-5, "{}", far(gear));
+        // Where the outline of the first tooth crosses the pitch circle, from the points of its face to either side of it.
+        let mut flank: Vec<(f32, f32)> = gear
+            .position
+            .iter()
+            .map(|p| (Vec2::new(p[0], -p[2]).length(), (-p[2]).atan2(p[0]).to_degrees()))
+            .filter(|(r, a)| (0.0..9.0).contains(a) && *r > 0.0188)
+            .collect();
+        flank.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let above = flank.iter().find(|p| p.0 >= 0.02).unwrap();
+        let below = flank.iter().rev().find(|p| p.0 < 0.02).unwrap();
+        let at = below.1 + (above.1 - below.1) * (0.02 - below.0) / (above.0 - below.0);
+        assert!((at - (9.0 - 4.41)).abs() < 0.05, "the flank crosses the pitch circle at {at} degrees");
+        let bar = rack(Vec3::new(0.2, 0.02, 0.02), pitch, Vec3::Y);
+        let high = bar.position.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!((high - 0.012).abs() < 1e-6, "a module over the pitch line at 10 mm: {high}");
+        // The middle tooth: 3.079 / 2 -+ tan 20 of its height from its middle, at its tip and at its ground.
+        let tip = bar.position.iter().filter(|p| (p[1] - high).abs() < 1e-6 && p[0].abs() < 0.003);
+        let half = tip.map(|p| p[0].abs()).fold(0.0, f32::max);
+        assert!((half - (0.0015394 - 0.002 * PUSH.tan())).abs() < 1e-6, "{half}");
+    }
+
+    /// What a machine handles is known by its size: a hand's width of metal, a flat pouch, a carton, and over 0.9 m a crate.
+    #[test]
+    fn a_load_looks_like_what_is_made_in_its_size() {
+        let of = |x, y, z| Load::of(Vec3::new(x, y, z));
+        assert_eq!([of(0.06, 0.04, 0.06), of(0.2, 0.03, 0.15)], [Load::Block, Load::Pouch]);
+        assert_eq!([of(0.3, 0.12, 0.3), of(1.2, 0.8, 0.8)], [Load::Carton, Load::Crate]);
+        for size in [Vec3::new(0.06, 0.04, 0.06), Vec3::new(0.2, 0.03, 0.15), Vec3::splat(0.3), Vec3::ONE] {
+            let pieces = load(Load::of(size), size);
+            assert!(pieces.iter().any(|p| p.0 == Skin::Strap), "{size}: no strap to know it by");
+        }
+    }
+
     /// A line of 10 mm that goes 0.11 m along x and turns up.
     fn swept() -> Solid {
         let mut line = Solid::new(Vec3::Y);
@@ -996,6 +1395,24 @@ mod tests {
             ("round motor", round_motor(0.05, 0.1, -1.0), Vec3::splat(0.1), 0.003),
             ("gearbox", gearbox(0.05, 0.1), Vec3::splat(0.1), 0.004),
             ("pulley", pulley(0.03, 0.03, 0.005), Vec3::new(0.06, 0.03, 0.06), 0.004),
+            // A module of 2 mm stands out of the pitch circle and the pitch line; the hub's screws a little out of the faces.
+            ("pinion", pinion(0.02, 0.025, 0.002 * PI), Vec3::new(0.04, 0.025, 0.04), 0.0024),
+            (
+                "rack",
+                vec![(Skin::Body, rack(Vec3::new(0.5, 0.02, 0.03), 0.002 * PI, Vec3::NEG_Z))],
+                Vec3::new(0.5, 0.02, 0.03),
+                0.00201,
+            ),
+            // A quarter wider at its joints, an eighth on each side.
+            ("casting", casting(Vec3::new(0.1, 0.6, 0.1), [0.0, 1.0], [false; 2]), Vec3::new(0.1, 0.6, 0.1), 0.0126),
+            ("piece", casting(Vec3::new(0.1, 0.1, 0.1), [0.0, 0.125], [false; 2]), Vec3::new(0.1, 0.1, 0.1), 0.0126),
+            // Round a joint it goes on for half its width.
+            ("joint", casting(Vec3::new(0.1, 0.6, 0.1), [0.0, 1.0], [true; 2]), Vec3::new(0.1, 0.6, 0.1), 0.05),
+            ("flange", flange(Vec3::splat(0.06)), Vec3::splat(0.06), 0.004),
+            ("block", load(Load::Block, size), size, 0.0013),
+            ("pouch", load(Load::Pouch, size), size, 0.001),
+            ("carton", load(Load::Carton, 3.0 * size), 3.0 * size, 0.0021),
+            ("crate", load(Load::Crate, 9.0 * size), 9.0 * size, 0.0021),
             ("rail", rail(Vec3::new(0.02, 0.8, 0.015)), Vec3::new(0.02, 0.8, 0.015), 0.001),
             ("rod", jointed_rod(0.006, 0.4), Vec3::new(0.012, 0.4, 0.012), 0.011),
             ("bar", vec![(Skin::Body, round_bar(0.02, 0.1, 0.002))], Vec3::new(0.04, 0.1, 0.04), 0.0),

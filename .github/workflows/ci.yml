@@ -38,19 +38,20 @@ env:
   FULL: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
 
 # The jobs that need the test binaries wait for "build" and run even when it failed for the other platform
-# (`!cancelled()`); where their own platform's archive is missing, they fail at its download. No job skips the steps
-# after a failed one: each check is a job of its own, so one red check hides none of the others.
+# (`!cancelled()`); a platform whose archive is missing has none of them (job "archives"), and ci-ok is not green. No job
+# skips the steps after a failed one: each check is a job of its own, so one red check hides none of the others.
 jobs:
-  # Which platforms this run is for: `oses` with every check, `builds` with the test binaries and the fast tests, `plc`
+  # Which platforms this run is for: `oses` with every check, `others` beside Linux with the test binaries and the fast tests, `plc`
   # with the tests against the wall clock (not macOS: its virtual runners are too slow for their times); and the
-  # partitions of the tests: [{os, profile, k, n}].
+  # partitions of the tests, `linux` and `tests` on the others: [{os, profile, k, n}].
   plan:
     if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     outputs:
       oses: ${{ steps.p.outputs.oses }}
-      builds: ${{ steps.p.outputs.builds }}
+      others: ${{ steps.p.outputs.others }}
       plc: ${{ steps.p.outputs.plc }}
+      linux: ${{ steps.p.outputs.linux }}
       tests: ${{ steps.p.outputs.tests }}
     steps:
       # On a pull request the commit is its merge into the target branch: against the first parent it is the change.
@@ -74,17 +75,18 @@ jobs:
           then windows=true; fi
           part() { for k in $(seq "$3"); do echo "{\"os\":\"$1\",\"profile\":\"$2\",\"k\":$k,\"n\":$3}"; done; }
           list() { printf '"%s"\n' "$@" | paste -sd, - | sed 's/.*/[&]/'; }
-          oses=(ubuntu-latest) builds=(ubuntu-latest)
-          if [ "$FULL" = true ]; then tests=$(part ubuntu-latest ci-full 12); else tests=$(part ubuntu-latest ci 2); fi
+          oses=(ubuntu-latest) others=() tests=''
+          if [ "$FULL" = true ]; then linux=$(part ubuntu-latest ci-full 12); else linux=$(part ubuntu-latest ci 2); fi
           if [ "$whole" = true ]; then oses+=(windows-latest); fi
-          if [ "$windows" = true ]; then builds+=(windows-latest); tests+=$'\n'$(part windows-latest ci 3); fi
-          plc=("${builds[@]}")
-          if [ "$macos" = true ]; then builds+=(macos-latest); tests+=$'\n'$(part macos-latest ci 2); fi
+          if [ "$windows" = true ]; then others+=(windows-latest); tests+=$(part windows-latest ci 3)$'\n'; fi
+          plc=(ubuntu-latest "${others[@]}")
+          if [ "$macos" = true ]; then others+=(macos-latest); tests+=$(part macos-latest ci 2)$'\n'; fi
           {
             echo "oses=$(list "${oses[@]}")"
-            echo "builds=$(list "${builds[@]}")"
+            if [ ${#others[@]} = 0 ]; then echo "others=[]"; else echo "others=$(list "${others[@]}")"; fi
             echo "plc=$(list "${plc[@]}")"
-            echo "tests=[$(paste -sd, - <<< "$tests")]"
+            echo "linux=[$(paste -sd, - <<< "$linux")]"
+            echo "tests=[$(printf %s "$tests" | paste -sd, -)]"
           } | tee -a "$GITHUB_OUTPUT"
 
   # Formatting and clippy, without waiting for any test. Every warning fails; the lints allowed on purpose are in the
@@ -146,16 +148,16 @@ jobs:
 
   # Builds every test binary once per platform and packs them with nextest (`cargo nextest archive`); the jobs "test",
   # "plc" and "sweeps" run them from the archive without building again.
+  # Linux is a job of its own, so that its tests and sweeps start without waiting for the others: in the full run of
+  # 27 December 2026 they stood 15 minutes for Windows and macOS.
   build:
     needs: plan
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.plan.outputs.builds) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     # 20 minutes on Linux in the fast run; Windows and macOS take twice as long when the cache is cold.
     timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || 45 }}
-    steps:
+    env:
+      ARCHIVE: ubuntu-latest
+    steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -185,10 +187,50 @@ jobs:
         run: cargo nextest archive --workspace --release --locked --exclude sim-py --archive-file tests.tar.zst
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: tests-${{ matrix.os }}
+          name: tests-${{ env.ARCHIVE }}
           path: tests.tar.zst
           retention-days: 3
           compression-level: 0
+
+  build-others:
+    needs: plan
+    if: ${{ needs.plan.outputs.others != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.others) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 60 || 45 }}
+    env:
+      ARCHIVE: ${{ matrix.os }}
+    steps: *build
+
+  # What the platforms with an archive of the test binaries can run: `tests` and `plc` of the job "plan" without the
+  # others. A macOS build no runner took leaves no archive, and its tests failed at the download, red without a test run.
+  # ci-ok holds `tests` against the plan's.
+  archives:
+    needs: [plan, build, build-others]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      tests: ${{ steps.a.outputs.tests }}
+      plc: ${{ steps.a.outputs.plc }}
+    steps:
+      - id: a
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTS: ${{ needs.plan.outputs.tests }}
+          PLC: ${{ needs.plan.outputs.plc }}
+        run: |
+          names=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')
+          there=$(sed -n 's/^tests-//p' <<< "$names" | jq -Rnc '[inputs]')
+          {
+            echo "tests=$(jq -c --argjson there "$there" 'map(select(.os as $os | $there | index($os)))' <<< "$TESTS")"
+            echo "plc=$(jq -c --argjson there "$there" 'map(select(. as $os | $there | index($os)))' <<< "$PLC")"
+          } | tee -a "$GITHUB_OUTPUT"
 
   # The tests in partitions (settings in .config/nextest.toml), each on a runner of its own: nextest deals the tests of
   # each binary out in turn (`--partition count`). A stuck test is stopped after 5 minutes (profile ci) or 90 (ci-full).
@@ -196,17 +238,16 @@ jobs:
   # run in the job "plc".
   test:
     needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(needs.plan.outputs.tests) }}
+        part: ${{ fromJSON(needs.plan.outputs.linux) }}
     name: test (${{ matrix.part.os }}, ${{ matrix.part.k }})
     runs-on: ${{ matrix.part.os }}
     # The fast run's partitions take 5 to 8 minutes. The full run's 42 thread-hours over twelve take about an hour each, but
     # one test alone may take 150 minutes (.config/nextest.toml).
     timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || matrix.part.os != 'ubuntu-latest' && 20 || 15 }}
-    steps:
+    steps: &test
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -244,15 +285,26 @@ jobs:
           path: target/nextest/ci-full/junit.xml
           retention-days: 30
           if-no-files-found: ignore
-
-  # The OPC UA server against a client, one test at a time, so that the runner is not too busy for their times.
-  plc:
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+  test-others:
+    needs: [plan, archives]
+    if: ${{ !cancelled() && needs.archives.result == 'success' && needs.archives.outputs.tests != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.plc) }}
+        part: ${{ fromJSON(needs.archives.outputs.tests) }}
+    name: test (${{ matrix.part.os }}, ${{ matrix.part.k }})
+    runs-on: ${{ matrix.part.os }}
+    timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 300 || matrix.part.os != 'ubuntu-latest' && 20 || 15 }}
+    steps: *test
+
+  # The OPC UA server against a client, one test at a time, so that the runner is not too busy for their times.
+  plc:
+    needs: [plan, build, archives]
+    if: ${{ !cancelled() && needs.archives.result == 'success' && needs.archives.outputs.plc != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.archives.outputs.plc) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-tests')) && 45 || 20 }}
     steps:
@@ -282,7 +334,7 @@ jobs:
   # not left out. Linux alone: the figures are the same on Windows.
   sweeps:
     needs: [plan, build]
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     strategy:
       fail-fast: false
       matrix:
@@ -315,10 +367,14 @@ jobs:
             filter: test(/^across_the_bounds::wafer_handler::/)
           - name: cable-planar
             filter: test(/^across_the_bounds::cable_planar::/)
+          - name: dual-scara-and-delta-linear
+            filter: test(/^across_the_bounds::dual_scara::/) | test(/^across_the_bounds::delta_linear::/)
+          - name: arms-mover-and-stacker
+            filter: test(/^across_the_bounds::(arm5_tool|arm7_tool|mover_track|stacker_crane)::/)
           - name: the-rest
             filter: >-
               (package(sim-machines) & binary(control) & test(/^across_the_bounds::/))
-              & not test(/^across_the_bounds::(delta_d4|urdf_arm|delta_d3|scara|hexapod_rotary|cable_spatial|hexapod|delta_h4|arm_on_track|tripod|cable_planar|palletiser|parallel_scara|wafer_handler)::/)
+              & not test(/^across_the_bounds::(delta_d4|urdf_arm|delta_d3|scara|hexapod_rotary|cable_spatial|hexapod|delta_h4|arm_on_track|tripod|cable_planar|palletiser|parallel_scara|wafer_handler|dual_scara|delta_linear|arm5_tool|arm7_tool|mover_track|stacker_crane)::/)
     name: sweeps (${{ matrix.group.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 355
@@ -549,24 +605,40 @@ jobs:
 
   # The one check main's branch protection requires: green when every job above is green or was left out on purpose
   # (a pull request without Windows runs no Windows job, whose check would otherwise never report). Not "skipped":
-  # always() keeps it running when a job it needs failed.
+  # always() keeps it running when a job it needs failed. Where nothing failed but a job got no runner, it ends at the
+  # step "NOT TESTED: no runner": not green, as nobody has tested that part, and told apart from a red test.
   ci-ok:
     if: ${{ always() }}
-    needs: [plan, lint, build, test, plc, sweeps, doctests, work, deny, wasm, python, catalogue]
+    needs: [plan, lint, build, build-others, archives, test, test-others, plc, sweeps, doctests, work, deny, wasm, python, catalogue]
     runs-on: ubuntu-latest
     permissions:
       # To say of a job that is not green whether it failed or never ran.
       actions: read
     steps:
       - name: Jobs no runner took
-        if: ${{ !cancelled() && (contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'failure')) }}
+        id: lost
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ needs.plan.outputs.tests }}
+          RUN: ${{ needs.archives.outputs.tests }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
-            .jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)
-            | "::error::NOT TESTED, neither passed nor failed: no runner took \(.name). rerun.yml starts it again within the hour"' ||
-            echo "::warning::the jobs of this run could not be read"
+          jobs() { gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq ".jobs[] | $1"; }
+          lost='(.conclusion == "cancelled" and (.steps | length) == 0)'
+          waiting=$(jobs "select($lost) | .name")
+          failed=$(jobs "select(.conclusion != null and .conclusion != \"success\" and .conclusion != \"skipped\" and ($lost | not)) | .name")
+          # The partitions of a platform that has no archive: planned, and not run.
+          left=$(jq -nr --argjson planned "${PLANNED:-[]}" --argjson run "${RUN:-[]}" '$planned - $run | map(.os) | unique | join(", ")')
+          if [ -n "$waiting" ]; then
+            while read -r name; do
+              echo "::error::NOT TESTED, neither passed nor failed: no runner took $name. rerun.yml starts it again within the hour"
+            done <<< "$waiting"
+          fi
+          if [ -n "$left" ]; then echo "::error::NOT TESTED: the tests on $left were left out, as nothing was built for them"; fi
+          if [ -n "$waiting$left" ] && [ -z "$failed" ]; then echo "untested=true" >> "$GITHUB_OUTPUT"; fi
+      - name: "NOT TESTED: no runner (no check failed)"
+        if: ${{ steps.lost.outputs.untested == 'true' }}
+        run: exit 1
       - name: Every job passed or was left out
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

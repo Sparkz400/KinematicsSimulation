@@ -11,8 +11,12 @@ fn close(a: f64, b: f64, tolerance: f64) -> bool {
     (a - b).abs() <= tolerance * b.abs()
 }
 
+/// Festo's EXCT-30 with its motor's bare rotor: the hand calculations here are of the motors without their holding brakes.
 fn exct_30() -> Config {
-    Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap()
+    let mut cfg = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    cfg.set_text("parts.motor_brake = false").unwrap();
+    cfg.set_text("motor.rotor_inertia_kgm2 = 5.1e-4").unwrap();
+    cfg
 }
 
 fn csv(file: &str) -> Vec<std::collections::HashMap<String, String>> {
@@ -60,13 +64,13 @@ fn an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30() {
         assert!(close(got, want, tolerance), "{path}: {got} against {want} by hand");
     }
     // The carriage, fitted again from the same formula and machine at the middle of the strokes (x = 0.5 m, z = 0.125 m):
-    // 6.900 kg, and the belt's runs that move with it beyond the pulleys' lumps (the T-gantry's `belt_mass`, its X-Z term
-    // nil at x = 0.5 m), 8 x 0.09786 kg/m x (0.177 + 0.25 - 0.125) m = 0.2364 kg, which Festo's constant holds too: 7.136
-    // kg. The file's 7.16 kg (no belt runs then) was fitted by hand, to the 2 % within which
+    // 7.066 kg, and the belt's runs that move with it beyond the pulleys' lumps (the T-gantry's `belt_mass`, its X-Z term
+    // nil at x = 0.5 m), 8 x 0.09786 kg/m x (0.177 + 0.25 - 0.125) m = 0.2364 kg, which Festo's constant holds too: 7.302
+    // kg. The file's 7.30 kg (no belt runs then) was fitted by hand, to the 2 % within which
     // `exct_30_config_agrees_with_the_catalogue` holds the torque.
     let runs = 8.0 * resolved.f64("belt.mass_kg_m").unwrap() * (0.177 + 0.25 - 0.125);
     let carriage = resolved.f64("mass.carriage_kg").unwrap();
-    assert!((carriage - 6.900).abs() < 1e-3 && (runs - 0.2364).abs() < 1e-4, "{carriage} kg, runs {runs} kg");
+    assert!((carriage - 7.066).abs() < 1e-3 && (runs - 0.2364).abs() < 1e-4, "{carriage} kg, runs {runs} kg");
     assert!(close(carriage + runs, by_hand.f64("mass.carriage_kg").unwrap(), 5e-3), "{carriage} + {runs} kg");
     assert!(close(resolved.f64("belt.mass_kg_m").unwrap(), (80.0 + 25.0 * 5.0 / 7.0) * 1e-3, 1e-9));
     assert_eq!(
@@ -510,11 +514,11 @@ fn a_drive_by_name_brings_its_published_dc_link_data() {
         assert_eq!(values(&cfg), [1500.0, 100_000.0, 820.0, 770.0], "{module}");
     }
     // A capacitance measured on a real drive (dc_link_measured.csv): 139 uF for the 6SL5310-1BE10-8DF0. A converter
-    // without a measurement or a published value keeps the config's, as the EXCT-30's 6SL3210-5HE11-5UF0 its 66 uF.
+    // without a measurement or a published value keeps the config's, as the EXCT-30's 6SL3210-5HE11-5UF0 its 278 uF.
     let mut cfg = exct_30();
     apply_drive(&mut cfg, "6SL5310-1BE10-8DF0", "400v").unwrap();
     assert_eq!(rating(&cfg, "dc_link_capacitance_uf"), 139.0);
-    assert_eq!(rating(&exct, "dc_link_capacitance_uf"), 66.0);
+    assert_eq!(rating(&exct, "dc_link_capacitance_uf"), 278.0);
 }
 
 /// An S120 line-up brakes through one Braking Module (1.5 kW continuous, 100 kW peak) for all its axes, so their
@@ -524,8 +528,8 @@ fn a_drive_by_name_brings_its_published_dc_link_data() {
 /// moment: the running account of the link (`regeneration_events`) has it empty after the 100 J drawn, so each braking
 /// fills it and the resistor takes 916.5715 - 16.5715 = 900 J per axis: by hand 900 + 900 = 1800 W mean against 1500 W
 /// and 60 + 60 = 120 kW peak against 100 kW, both FAIL, where each axis alone (900 W, 60 kW) passed before. An S210 has a
-/// resistor of its own: the same load on the EXCT-30's 6SL3210-5HE11-5UF0 (66 uF, room 9.9429 J) is judged per axis,
-/// 916.5715 - 9.9429 = 906.6286 W against 100 W and 60 kW against 5.7 kW. And a run: the peak of the summed signal lies
+/// resistor of its own: the same load on the EXCT-30's 6SL3210-5HE11-5UF0 (278 uF, room 41.8807 J) is judged per axis,
+/// 916.5715 - 41.8807 = 874.6908 W against 100 W and 60 kW against 5.7 kW. And a run: the peak of the summed signal lies
 /// between the highest axis' peak and the sum of the peaks.
 #[test]
 fn an_s120_line_up_is_judged_against_its_one_braking_module() {
@@ -551,6 +555,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         belt_tooth_jumps: None,
         belt_span_detuning: None,
         held_alone: Vec::new(),
+        worn: Vec::new(),
         impacts: Vec::new(),
         held: Vec::new(),
         radial_load_peak: None,
@@ -560,6 +565,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
         press_margin: None,
         liquid_wave: None,
         grip: None,
+        tool_coupling: None,
         guide_load: None,
         guide_speed: None,
         guides: Vec::new(),
@@ -611,7 +617,7 @@ fn an_s120_line_up_is_judged_against_its_one_braking_module() {
     let per_axis: Vec<_> = (0..2)
         .flat_map(|k| {
             [
-                ("braking-resistor-continuous", Some(k), 906.6286, 100.0, false),
+                ("braking-resistor-continuous", Some(k), 874.6908, 100.0, false),
                 ("braking-resistor-peak", Some(k), 60e3, 5700.0, false),
             ]
         })
@@ -807,6 +813,7 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
             belt_tooth_jumps: None,
             belt_span_detuning: None,
             held_alone: Vec::new(),
+            worn: Vec::new(),
             impacts: Vec::new(),
             held: Vec::new(),
             radial_load_peak: None,
@@ -816,6 +823,7 @@ fn the_s1_check_judges_the_rms_torque_at_the_mean_speed_by_hand() {
             press_margin: None,
             liquid_wave: None,
             grip: None,
+            tool_coupling: None,
             guide_load: None,
             guide_speed: None,
             guides: Vec::new(),
@@ -867,11 +875,11 @@ fn the_search_ranks_three_passing_motors_by_their_hand_calculated_weight() {
         ]
     );
     assert!(found.iter().all(Candidate::passes));
-    // A gearbox's mass counts: the single axis with the 1FK2104-5AK (2.85 kg) and the NRK070-04-5 (1.4 kg).
+    // A gearbox's mass counts: the single axis with the 1FK2104-5AK (3.7 kg with its brake) and the NRK070-04-5 (1.4 kg).
     let single = &machine_single_axis::ENTRY;
     let found = search_motors(single, &single.config(), "400v", &|a| a == "1FK2104-5AK", Some("NRK070"));
     let with = found.iter().find(|c| c.gearbox == "NRK070-04-5").unwrap();
-    assert!(close(with.mass, 4.25, 1e-12) && close(with.cost, 4.25, 1e-12), "{} {}", with.mass, with.cost);
+    assert!(close(with.mass, 5.1, 1e-12) && close(with.cost, 5.1, 1e-12), "{} {}", with.mass, with.cost);
     // The S120 family: the 1FK7060-2AF7 runs on the EXCT-30 with its Motor Module.
     let found = search_motors(&machine_t_gantry::ENTRY, &exct_30(), "s120", &|a| a == "1FK7060-2AF7", None);
     assert!(
@@ -981,6 +989,7 @@ fn the_parts_list_counts_and_weighs_what_the_config_names() {
             .collect::<Vec<_>>()
     };
     let named = [
+        "parts.motor_brake = false",
         "parts.motor = \"1FK2104-5AK\"",
         "parts.gearbox = \"NRK070-04-5\"",
         "parts.drive = \"6SL3210-5HB10-8UF0\"",
@@ -999,6 +1008,16 @@ fn the_parts_list_counts_and_weighs_what_the_config_names() {
     ];
     let with = |first| std::iter::once(first).chain(rest.iter().cloned()).collect::<Vec<_>>();
     assert_eq!(list(&named), with(motor(5.7)));
+    // A motor whose maker prints no inertia with the brake keeps its bare rotor, and is told so.
+    let mut unknown = entry.config();
+    ["parts.motor_brake = true", "parts.motor = \"1FK7040-2AK7\"", "parts.motor_supply = \"s120\""]
+        .iter()
+        .for_each(|line| unknown.set_text(line).unwrap());
+    let resolved = resolve(entry, &unknown).unwrap();
+    let parts = parts_list(entry, &unknown, &resolved).unwrap();
+    let row = csv("siemens/motors_s120.csv").into_iter().find(|r| r["part_number"] == "1FK7040-2AK7").unwrap();
+    assert_eq!(resolved.f64("motor.rotor_inertia_kgm2").unwrap(), row["rotor_inertia_kgm2"].parse::<f64>().unwrap());
+    assert!(parts[0].name == "1FK7040-2AK7" && parts[0].estimated.contains(&"motor-brake"), "{:?}", parts[0].estimated);
     let brake: Vec<&str> = named.iter().copied().chain(["parts.motor_brake = true"]).collect();
     assert_eq!(list(&brake), with(motor(7.4)));
     assert!(list(&[]).is_empty());

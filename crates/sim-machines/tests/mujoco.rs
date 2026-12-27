@@ -28,6 +28,10 @@ struct Case {
     free: &'static str,
 }
 
+/// The references were computed on the configs of before 26 December 2026: this gearbox's inertia on the cable robots, and
+/// the spatial one's platform inertia in its case.
+const GEARBOX_INERTIA: &str = "gearbox.inertia_at_input_kgm2 = 3.0e-5";
+
 const CASES: [Case; 5] = [
     Case {
         machine: "hexapod",
@@ -49,13 +53,18 @@ const CASES: [Case; 5] = [
     },
     Case {
         machine: "cable-planar",
-        settings: &["effects.cable_stretch = false", "cable.mass_per_m_kg = 0.0"],
+        settings: &["effects.cable_stretch = false", "cable.mass_per_m_kg = 0.0", GEARBOX_INERTIA],
         cycle: include_str!("../reference/cable-planar.csv"),
         free: include_str!("../reference/cable-planar-free.csv"),
     },
     Case {
         machine: "cable-spatial",
-        settings: &["effects.cable_stretch = false", "cable.mass_per_m_kg = 0.0"],
+        settings: &[
+            "effects.cable_stretch = false",
+            "cable.mass_per_m_kg = 0.0",
+            GEARBOX_INERTIA,
+            "platform.inertia_kgm2 = [0.03, 0.03, 0.05]",
+        ],
         cycle: include_str!("../reference/cable-spatial.csv"),
         free: include_str!("../reference/cable-spatial-free.csv"),
     },
@@ -80,6 +89,14 @@ fn build(case: &Case, changes: &[&str]) -> Box<dyn Machine> {
     ];
     let entry = find(case.machine).unwrap();
     let mut cfg: Config = entry.config();
+    // The reference was made with the rotors without their holding brakes.
+    let small = ["motor.3.rotor_inertia_kgm2 = 9.3e-6", "motor.4.rotor_inertia_kgm2 = 9.3e-6"];
+    let (rotor, small) = match case.machine {
+        "tripod" => ("motor.rotor_inertia_kgm2 = 3.5e-5", &small[..0]),
+        "parallel-scara" => ("motor.rotor_inertia_kgm2 = 1.7e-4", &small[..]),
+        _ => ("motor.rotor_inertia_kgm2 = 1.7e-4", &small[..0]),
+    };
+    std::iter::once(&rotor).chain(small).for_each(|line| cfg.set_text(line).unwrap());
     for effect in LOSSES.iter().filter(|e| cfg.get(&format!("effects.{e}")).is_ok()).collect::<Vec<_>>() {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

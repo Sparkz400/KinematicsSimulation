@@ -183,7 +183,10 @@ fn finish(@builtin(global_invocation_id) id: vec3<u32>) {
     // The floor fades into the background, as `floor.wesl` has it.
     let here = spot(p);
     if room.floor.z > 0.0 && abs(here.y - room.floor.x) < 0.002 + 0.0005 * distance(here, view.world_position) {
-        out = mix(out, room.backdrop.rgb, smoothstep(room.pool.z, room.pool.w, distance(here.xz, room.pool.xy)));
+        // As `floor.wesl` has it.
+        let away = max(distance(here.xz, room.pool.xy), room.pool.z);
+        let gone = (1.0 - room.pool.z / away) / (1.0 - room.pool.z / room.pool.w);
+        out = mix(out, room.backdrop.rgb, smoothstep(0.0, 1.0, gone));
     }
     textureStore(to_light, p, vec4(out, 1.0));
 }

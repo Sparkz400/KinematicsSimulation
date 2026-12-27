@@ -182,6 +182,10 @@ impl Mechanism for FlyingSaw {
         self.rack.rating_checks("1", 0)
     }
 
+    /// The carriage runs on its rails; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-guide")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["carriage", "payload"]
     }

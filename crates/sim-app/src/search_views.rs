@@ -149,7 +149,7 @@ fn duty_mix(entry: &MachineEntry, config: &Config, text: &str) -> Result<Vec<(Co
             .ok()
             .filter(|w: &f64| *w > 0.0 && w.is_finite())
             .ok_or_else(|| ("ui-search-bad-duty", part.to_string()))?;
-        let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+        let bytes = sim_core::files::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
         let text = upgrade::read(upgrade::Kind::Config, sim_components::import::decode(&bytes), file);
         let cfg = sim_components::load_config(entry, &text).map_err(refused)?;
         out.push((catalog::resolve(entry, &cfg).map_err(refused)?, weight));
@@ -318,7 +318,7 @@ fn ranking(s: &SearchInputs) -> Result<Vec<(search::Criterion, f64)>, Message> {
 pub fn compare(entry: &'static MachineEntry, config: &Config, inputs: &Inputs) -> Result<Vec<KinematicsRow>, Message> {
     let s = &inputs.search;
     let file = s.task_file.trim();
-    let bytes = std::fs::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
+    let bytes = sim_core::files::read(file).map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))?;
     let text = upgrade::read(upgrade::Kind::Task, sim_components::import::decode(&bytes), file);
     let task = Task::parse(&text).map_err(|e| ("ui-file-line", format!("{file}: {e}")))?;
     let ids: Vec<&str> = s.machines.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
@@ -559,6 +559,7 @@ pub enum ViewJob {
     Networks,
     Accuracy,
     Performance,
+    Contact,
     Measure,
     Calibrate,
     CoupledMargins,
@@ -686,6 +687,7 @@ impl Views {
             | ViewJob::Networks
             | ViewJob::Accuracy
             | ViewJob::Performance
+            | ViewJob::Contact
             | ViewJob::Measure
             | ViewJob::Calibrate
             | ViewJob::CoupledMargins
@@ -843,6 +845,7 @@ mod tests {
             ViewJob::Networks => "`networks`",
             ViewJob::Accuracy => "`accuracy`",
             ViewJob::Performance => "`performance`",
+            ViewJob::Contact => "`contact`",
             ViewJob::Measure => "`measure`",
             ViewJob::Calibrate => "`calibrate`",
             ViewJob::CoupledMargins => "`coupled-margins`",
@@ -874,6 +877,7 @@ mod tests {
             ViewJob::Networks,
             ViewJob::Accuracy,
             ViewJob::Performance,
+            ViewJob::Contact,
             ViewJob::Measure,
             ViewJob::Calibrate,
             ViewJob::CoupledMargins,

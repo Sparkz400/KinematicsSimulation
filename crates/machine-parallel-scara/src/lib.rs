@@ -41,7 +41,7 @@
 
 use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
-use sim_components::mech::{GearTorque, HardStop, ShaftFriction, ThermalFeedback};
+use sim_components::mech::{GearTorque, Gearbox, HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::transmission::BallScrew;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, MotorInfo, Part,
@@ -82,7 +82,11 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 10] = [
+pub const HAND_VALUES: [&str; 13] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 1.7e-4",
+    "motor.3.rotor_inertia_kgm2 = 9.3e-6",
+    "motor.4.rotor_inertia_kgm2 = 9.3e-6",
     "mass.upper_arm_inertia_kgm2 = 0.064",
     "mass.upper_arm_kg = 1.2",
     "mass.upper_arm_cg_m = 0.2",
@@ -360,7 +364,9 @@ impl ParallelScara {
             if self.payload_share > 0.0 && self.m_payload > 0.0 {
                 let load = Shape::Box { size: [0.12, 0.12, 0.1] };
                 let part = Part::new("payload", load, [p[0], p[1], flange - 0.07], [0.2, 0.7, 0.3]);
-                parts.push(part.facing(self.tool_attitude(tool)));
+                let part = part.facing(self.tool_attitude(tool));
+                sim_core::draw::gripper(&mut parts, [p[0], p[1], flange - 0.02], &part, 0.04);
+                parts.push(part);
             }
             parts
         }
@@ -1328,6 +1334,15 @@ impl Machine for ParallelScara {
         self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox.loose).collect()
     }
 
+    fn memory(&self) -> Vec<f64> {
+        let extras = self.extras.iter().map(|x| &x.joint);
+        Gearbox::anchors(self.joints.iter().chain(extras).map(|j| &j.gearbox))
+    }
+    fn set_memory(&mut self, memory: &[f64]) {
+        let extras = self.extras.iter_mut().map(|x| &mut x.joint);
+        Gearbox::set_anchors(self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox), memory)
+    }
+
     /// The arms' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
         if self.elastic {
@@ -1690,6 +1705,20 @@ impl Machine for ParallelScara {
         Some([tool_pose[0], tool_pose[1], self.flange_z(tool_pose) - FLANGE])
     }
 
+    /// The base with the arms' drives, the two arms with their forearms, the plate with the tool's drives, and the tool.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 5), (5, 6)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" => Some(0),
+            "motor" | "gearbox" => Some(if k < 2 { 0 } else { 5 }),
+            "arm" => Some(1 + k),
+            "forearm" => Some(3 + k / 2),
+            "platform" => Some(5),
+            "quill" | "tool" | "payload" => Some(6),
+            _ => None,
+        })
+    }
     /// The plate, the quill, the tool's flange and the payload under it, where `scene` draws them. The forearms are left
     /// out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

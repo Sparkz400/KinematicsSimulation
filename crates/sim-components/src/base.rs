@@ -1209,6 +1209,9 @@ impl Machine for Based {
     fn frame_momentum(&self, state: &[f64]) -> Option<FrameMomentum> {
         self.inner.frame_momentum(&state[..self.n()])
     }
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        self.inner.rigid_model()
+    }
     fn base_shift(&self, tool_pose: &[f64], pivot: [f64; 3], shift: &[f64; 6], out: &mut [f64]) {
         self.inner.base_shift(tool_pose, pivot, shift, out)
     }
@@ -1411,6 +1414,9 @@ impl Machine for Based {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.inner.set_dwelling(dwelling)
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.inner.set_feed_force(force)
     }
     fn set_tool_force(&mut self, force: &[f64]) -> bool {
         self.push.clear();
@@ -1685,6 +1691,9 @@ impl Machine for Based {
         out.extend_from_slice(&state[n..n + self.springs.len()]);
         out.extend(self.stand.as_ref().map(|f| f.highest_stress(&self.full(state, false))));
     }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(&state[..self.n()], torque, out);
+    }
     /// The machine's, with effects.base_reaction the base's energy in its `energy.*` and its damping loss last.
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let start = out.len();
@@ -1806,6 +1815,13 @@ impl Machine for Based {
     }
     fn connected_bodies(&self, state: &[f64], boxes: usize, capsules: usize) -> Option<Vec<(usize, usize)>> {
         self.inner.connected_bodies(&state[..self.n()], boxes, capsules)
+    }
+    /// All of them stand on the base: where it goes and how it tilts changes nothing between them.
+    fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
+        self.inner.own_parts(&state[..self.n()])
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
     }
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.inner.friction_contacts()

@@ -1,7 +1,7 @@
 name: Publish Python
 
-# The Python module (crates/sim-py) for PyPI as `kinematics-sim`: one abi3 wheel per platform (Windows x64, Linux x64
-# manylinux, macOS arm64) and an sdist. On a version tag (v1.0.0) they are uploaded by trusted publishing (OIDC: no
+# The Python module (crates/sim-py) for PyPI as `kinematics-sim`: one abi3 wheel per platform (Windows x64, Linux
+# manylinux x64 and arm64, macOS arm64 and x64) and an sdist. On a version tag (v1.0.0) they are uploaded by trusted publishing (OIDC: no
 # token in the repository; the PyPI project names this workflow and the environment "pypi"). Run by hand, it builds
 # and keeps them as artifacts without uploading.
 on:
@@ -46,8 +46,15 @@ jobs:
             # `latest` on 2026-12-13: the build image cannot change under a release. Move it by hand on purpose. The
             # same digest is tagged 2026.12.11-1 on quay.io.
             container: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62fe5a878c2ac82a1b6dd025b930ff665db6204298eff11f5d13cd0c35
-          # Not built anywhere else yet: a failure here leaves macOS out of the release instead of holding it up.
+          # The same of the pinned action for arm64, by digest of the tag 2026.12.11-1, the release of the one above.
+          - os: ubuntu-24.04-arm
+            manylinux: auto
+            container: quay.io/pypa/manylinux2014_aarch64@sha256:3f24d3bca8d61e80cd0fe38806b5f437115066c743d535629ab5c8fa81c4092c
+            optional: true
+          # Not built anywhere else yet: a failure of an optional one leaves it out of the release instead of holding it up.
           - os: macos-latest
+            optional: true
+          - os: macos-15-intel
             optional: true
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional || false }}

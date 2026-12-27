@@ -104,7 +104,7 @@ fn below(root: &Path, tr: &Translations) -> Result<Vec<(String, Vec<u8>)>, Failu
                 }
             } else if kind.is_file() {
                 let name = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                out.push((name, std::fs::read(&path)?));
+                out.push((name, sim_core::files::read(&path)?));
             } else {
                 return Ok(Some(path));
             }
@@ -135,7 +135,7 @@ fn table_in(path: &Path, name: &str) -> Result<Option<toml::Table>, Failure> {
     if !["toml", "json"].contains(&ends.as_str()) {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(path).map_err(|e| wrong(format!("{name}: {e}")))?;
+    let text = sim_core::files::read_to_string(path).map_err(|e| wrong(format!("{name}: {e}")))?;
     let text = if ends == "json" { sim_machines::json_to_toml(&text) } else { Ok(text) };
     let table = text.and_then(|text| text.parse().map_err(|e: toml::de::Error| ConfigError::Parse(e.to_string())));
     table.map(Some).map_err(|e| wrong(format!("{name}: {}", e.detail())))
@@ -326,7 +326,9 @@ fn apart(old: &[u8], new: &[u8]) -> (usize, f64) {
 fn leaves(word: &str) -> bool {
     let own = word.strip_prefix(RESULTS).is_some_and(|name| !climbs(name));
     let value = word.split_once('=').map_or("", |(_, value)| value.trim());
-    !own && (climbs(word) || climbs(value) || assigned_files(word).iter().any(|(_, name)| climbs(name)))
+    // A word may be a list (`compare a,b`), each piece of it a name.
+    let piece = word.split(',').any(|piece| climbs(piece.trim()));
+    !own && (piece || climbs(word) || climbs(value) || assigned_files(word).iter().any(|(_, name)| climbs(name)))
 }
 
 /// `rerun BUNDLE`: runs the command of a bundle again with the files in it, which opens nothing outside them, and says of each result whether it is the
@@ -337,7 +339,7 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
     let files = if Path::new(path).is_dir() {
         below(Path::new(path), tr)?
     } else {
-        let bytes = std::fs::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
+        let bytes = sim_core::files::read(path).map_err(|e| Failure("cli-error-io", format!("{path}: {e}")))?;
         sim_fmi::unzip(&bytes).ok_or_else(|| wrong(tr.tr_arg("cli-rerun-not-zip", path)))?
     };
     let place = Workplace::new()?;
@@ -416,7 +418,7 @@ pub(super) fn rerun(args: &Args, tr: &Translations) -> Result<(), Failure> {
         let new = new.as_slice();
         // Reports, and the file beside a result, carry the day they were made on.
         let dated = epoch.is_none()
-            && [".html", ".pdf", ".source.toml"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
+            && [".html", ".htm", ".pdf", ".source.toml"].iter().any(|end| name.to_ascii_lowercase().ends_with(end));
         let (count, largest) = if new == old.as_slice() {
             (0, 0.0)
         } else if std::str::from_utf8(old).is_err() || std::str::from_utf8(new).is_err() {
@@ -477,12 +479,16 @@ mod tests {
             "a.b_file\t=\t'../x'",
             "a.b_file=[\n'../x']",
             "a.b_file=['../x']",
+            r"x,\\host.invalid\share",
+            "x, ../y",
         ] {
             assert!(leaves(word), "{word}");
         }
         assert!(climbs("../x.csv") && climbs("/x") && climbs("a/../../x"));
         assert!(!climbs("a/x.csv") && !climbs("1FK2104-5AK"));
-        for word in ["verdicts", "--set", "payload.mass_kg=2.5", "../results/a.csv", "configs/a.toml", "x=[1, 2]"] {
+        for word in
+            ["verdicts", "--set", "payload.mass_kg=2.5", "../results/a.csv", "configs/a.toml", "x=[1, 2]", "a,b"]
+        {
             assert!(!leaves(word), "{word}");
         }
     }

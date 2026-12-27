@@ -86,6 +86,23 @@ pub fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 }
 
 impl Mechanism for Table {
+    /// Only the inertia about the axis is known, and nothing else moves the table. As a flat disc's: half of it about
+    /// the other two, on the mass such a disc has.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Joint, Model};
+        let disc = |inertia: f64| {
+            let half = 0.5 * inertia;
+            let mass = 2.0 * inertia / (self.radius * self.radius);
+            Body::payload(0, mass, [0.0; 3], [[half, 0.0, 0.0], [0.0, half, 0.0], [0.0, 0.0, inertia]])
+        };
+        let joint = Joint::Axis(AxisJoint { axis: [0.0, 0.0, 1.0], ..Default::default() });
+        let mut bodies = vec![Body { name: "table".into(), parent: None, joint, payload: false, ..disc(self.inertia) }];
+        let payload = self.payload_share * self.payload;
+        if payload > 0.0 {
+            bodies.push(disc(payload));
+        }
+        Ok(Model { bodies, ..Default::default() })
+    }
     /// The table, fixture and workpiece turning about z, and the motor's rotor about its own axis (`rotor_axis`).
     fn frame_momentum(&self, _q: &[f64], qd: &[f64], rotor_spin: &[f64]) -> Option<sim_core::FrameMomentum> {
         let turning = self.inertia + self.payload_share * self.payload;
@@ -123,6 +140,10 @@ impl Mechanism for Table {
             .collect()
     }
 
+    /// The table turns with all that is on it; nothing else moves.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-one-turn")
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["fixture", "payload"]
     }
@@ -174,7 +195,7 @@ impl Mechanism for Table {
         draw::motor(&mut out.parts, motor, &rot, at);
         let plug = motor.plug(&rot, at);
         let edge = 0.5 * side + 0.08;
-        let floor = [draw::add(plug[1], [0.1 * r, 0.0, -0.02]), [edge, 0.0, 0.04], [edge + 0.06, 0.02, 0.005]];
+        let floor = [draw::add(plug[1], [0.1 * r, 0.0, -0.02]), [edge, 0.0, 0.04], [edge + 0.06, 0.02, 0.01]];
         draw::motor_cable(&mut out.parts, &[&plug[..], &floor[..]].concat());
         out.labels.push(Label {
             pos: [edge + 0.05, 0.0, 0.1],

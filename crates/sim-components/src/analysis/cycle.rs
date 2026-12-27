@@ -48,18 +48,22 @@ impl WarmStart {
 }
 
 /// The rises that act back on the run: per winding with effects.winding_heating (its resistance), per heated part
-/// with effects.thermal_feedback (friction and losses).
+/// with effects.thermal_feedback (friction and losses), and per shaft attachment its nodes' (stiffness and resistance).
 fn fed_back_rises(sim: &Sim) -> Vec<f64> {
     let windings = if sim.control.drive_params().heating { &sim.control.drives[..] } else { &[] };
     let parts = if sim.thermal_feedback { &sim.heated[..] } else { &[] };
-    windings.iter().map(|d| d.temperature_rise).chain(parts.iter().map(|h| h.rise)).collect()
+    let own = windings.iter().map(|d| d.temperature_rise).chain(parts.iter().map(|h| h.rise));
+    own.chain(sim.coupling.rises()).collect()
 }
 
-/// The same rises where the cycle of `load` settles them (`MotorLoad::winding_rise`, `CycleLoad::part_rises`).
-fn settled_rises(sim: &Sim, load: &CycleLoad) -> Vec<f64> {
+/// The same rises where the cycle of `load`, which has ended now, settles them (`MotorLoad::winding_rise`,
+/// `CycleLoad::part_rises`, `Network::settled`); it began at `started_at`.
+fn settled_rises(sim: &Sim, load: &CycleLoad, started_at: &[f64]) -> Vec<f64> {
     let windings = if sim.control.drive_params().heating { &load.motors[..] } else { &[] };
     let parts = if sim.thermal_feedback { &load.part_rises[..] } else { &[] };
-    windings.iter().map(|m| m.winding_rise).chain(parts.iter().map(|(_, rise)| *rise)).collect()
+    let own = windings.iter().map(|m| m.winding_rise).chain(parts.iter().map(|(_, rise)| *rise));
+    let attached = &started_at[windings.len() + parts.len()..];
+    own.chain(sim.coupling.settled(attached, load.duration)).collect()
 }
 
 /// The housing's rise where the winding stands at `rise` and the iron loss is that of `settled`'s cycle: `settled`'s housing
@@ -86,10 +90,11 @@ fn set_rises(sim: &mut Sim, rises: &[f64], load: &CycleLoad) {
         }
     }
     if sim.thermal_feedback {
-        for (part, rise) in sim.heated.iter_mut().zip(rises) {
+        for (part, rise) in sim.heated.iter_mut().zip(&mut rises) {
             part.rise = *rise;
         }
     }
+    sim.warm_attachments(rises.as_slice());
     sim.feed_temperatures_back();
 }
 
@@ -122,7 +127,7 @@ fn warm_pass(
     history: &mut Vec<Vec<f64>>,
     mut repeat: Option<&mut Option<(Vec<f64>, WarmStart, Option<f64>)>>,
 ) -> Option<WarmStart> {
-    let settled = settled_rises(sim, load);
+    let settled = settled_rises(sim, load, started_at);
     if let Some((first, done, between)) = repeat.as_mut().and_then(|r| r.take()) {
         // This span started where the one before did: how far apart the two settle.
         let apart = furthest(&settled, &first);
@@ -457,8 +462,11 @@ fn analyse_and_record(
     // Static corners and the impact calculation evaluate other poses.
     // Restore the starting inverse before the first controller step.
     let kept = sim.machine.memory();
-    let held_alone = held_alone(sim);
-    let held = torque_at_rest(&*sim.machine);
+    let mut held_alone = held_alone(sim);
+    let mut held = torque_at_rest(&*sim.machine);
+    for held in [&mut held, &mut held_alone] {
+        held.iter_mut().zip(&sim.control.attached().steady).for_each(|(held, more)| *held += more);
+    }
     let impacts = impacts(sim);
     sim.machine.set_memory(&kept);
     let first = &mut |load| {
@@ -633,9 +641,11 @@ fn trajectory_load(
             }
             if let Some(record) = trace.as_mut() {
                 record.interrupted |= !sim.control.enabled() || sim.control.fault.is_some();
-                if let Some(key) = sim.pick_refused {
-                    return Err(CommandError { key });
-                }
+            }
+            // (A path that hands its payload over runs on without one it was refused, but not one whose model failed.)
+            let failed = sim.outside().map(|o| o.key());
+            if let Some(key) = failed.or(sim.pick_refused.filter(|_| trace.is_some())) {
+                return Err(CommandError { key });
             }
             tally.step(sim);
         }
@@ -714,6 +724,7 @@ fn record_pass(mut sim: Sim) -> Result<Vec<Vec<f64>>, ConfigError> {
     let (mut passes, mut last) = (0, sim.control.cycle_passes());
     loop {
         sim.step();
+        sim.check()?;
         if let Some(key) = sim.pick_refused {
             return Err(ConfigError::Part(key, String::new()));
         }
@@ -766,7 +777,11 @@ pub fn compare_configs(entry: &MachineEntry, on: &Config, off: &Config) -> Resul
 /// The cycle of `cfg` with `effects.<effect>` on and with it off, whatever the config has it at.
 pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Result<Comparison, ConfigError> {
     let path = format!("effects.{effect}");
-    cfg.bool(&path)?;
+    if cfg.bool(&path).is_err() {
+        let all = cfg.get("effects")?.as_table().into_iter().flatten();
+        let names: Vec<&str> = all.filter(|(_, v)| v.is_bool()).map(|(name, _)| name.as_str()).collect();
+        return Err(ConfigError::Part("error-effect-unknown", format!("{effect} ({})", names.join(", "))));
+    }
     let (mut on, mut off) = (cfg.clone(), cfg.clone());
     on.set_text(&format!("{path} = true"))?;
     off.set_text(&format!("{path} = false"))?;

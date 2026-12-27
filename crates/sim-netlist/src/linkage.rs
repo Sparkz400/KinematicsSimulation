@@ -579,13 +579,10 @@ impl LinkageMachine {
             [0.55, 0.55, 0.6],
         )];
         if self.payload_share > 0.0 && self.m_payload > 0.0 {
-            parts.push(Part::new(
-                "payload",
-                Shape::Box { size: [0.12, 0.12, 0.1] },
-                [p[0], 0.0, p[1] - 0.07],
-                [0.2, 0.7, 0.3],
-            ));
-            sim_core::draw::gripper(&mut parts, [p[0], 0.0, p[1]], [p[0], 0.0, p[1] - 0.07], 0.04);
+            let load = Shape::Box { size: [0.12, 0.12, 0.1] };
+            let load = Part::new("payload", load, [p[0], 0.0, p[1] - 0.07], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut parts, [p[0], 0.0, p[1] - 0.015], &load, 0.04);
+            parts.push(load);
         }
         parts
     }
@@ -1493,6 +1490,20 @@ impl Machine for LinkageMachine {
         Some([tool_pose[0], 0.0, tool_pose[1]])
     }
 
+    /// The base with the drives, the two arms with their forearms, the plate and the payload.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 5), (5, 6)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" | "motor" | "gearbox" => Some(0),
+            "arm" => Some(1 + k),
+            "forearm" => Some(3 + k / 2),
+            // (Drawn twice.)
+            "platform" => Some(5),
+            "payload" => Some(6),
+            _ => None,
+        })
+    }
     /// The plate and the payload under it, where `scene` draws them. The forearms are left out.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         let (t, _) = self.arms(s);

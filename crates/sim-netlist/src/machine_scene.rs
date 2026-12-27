@@ -499,7 +499,6 @@ impl ConfigMachine {
     }
 
     pub(super) fn draw(&self, s: &[f64], out: &mut Scene) {
-        use std::f64::consts::TAU;
         let (n, m) = (self.n(), self.m());
         let bent = self.bent(s, out.exaggeration);
         let q = &bent[..];
@@ -507,6 +506,72 @@ impl ConfigMachine {
         self.motor_state(s, &mut rotor, &mut rotor_speed);
         out.parts.clear();
         out.labels.clear();
+        let (edge, housings) = self.solids(s, q, &rotor, &rotor_speed, out);
+        // Once every motor stands: they go round them all.
+        self.cables(&housings, q, edge, &mut out.parts);
+        for (i, d) in self.idlers.iter().enumerate() {
+            let w = Waypoint::Idler(i);
+            let mut parts = Vec::new();
+            idler(&mut parts, [0.0, 0.0], 0.0, d.radius, self.seen_turning(w) * dot(&d.speed, q) / d.radius);
+            let (faces, at) = (Self::faces(self.wheel_plane(w)), self.idler_scene_at(d, q));
+            out.parts.extend(parts.into_iter().map(|p| p.carried(&faces, at)));
+        }
+        if let Some(at) = self.far_idler() {
+            let (w, mut parts) = (Waypoint::Pulley(0), Vec::new());
+            // It runs with the motor's pulley, on an axle in the beam's end.
+            let pulley = if self.elastic { s[n] } else { rotor[0] / self.ratio[0] };
+            idler(&mut parts, [0.0, 0.0], 0.0, self.r[0], self.seen_turning(w) * pulley);
+            let faces = Self::faces(self.wheel_plane(w));
+            out.parts.extend(parts.into_iter().map(|p| p.carried(&faces, at)));
+            let put = |along: f64, deep: f64| add(add(at, scale(self.dirs[0], along)), [0.0, deep, 0.0]);
+            let holder = Shape::Box { size: [0.12, 0.012, 0.08] };
+            let holder = Part::new("bracket", holder, put(-0.03, 0.046), [0.45, 0.47, 0.5]);
+            out.parts.push(holder.facing(running(self.dirs[0])).seen());
+        }
+        let tensions = self.tensions(s);
+        let pretension = self.belt.pretension.max(1.0);
+        let shade = |t: f64| ((t - self.belt.pretension) / pretension).clamp(-1.0, 1.0) as f32;
+        for belt in self.belts(q) {
+            let mut run = 0.0;
+            for (section, points) in belt {
+                let mut along = vec![run];
+                for p in points.windows(2) {
+                    run += sim_core::draw::norm(sub(p[1], p[0]));
+                    along.push(run);
+                }
+                let faces = Self::faces(self.plane(section));
+                belt_through(&mut out.parts, &points, &along, &faces, 0.02, 0.04, |_| shade(tensions[section]));
+            }
+        }
+        self.clamps(q, out);
+        for (i, axis) in self.axes.iter().enumerate() {
+            let moves: Vec<bool> = (0..n).map(|l| l <= i).collect();
+            let at = self.scene_at(q, &moves);
+            let (value, unit_key, decimals) =
+                if axis.unit == "m" { (q[i], "unit-m", 3) } else { (q[i].to_degrees(), "unit-deg", 1) };
+            out.labels.push(Label {
+                pos: [at[0], at[1], at[2] + 0.16 + 0.06 * i as f64],
+                owner_key: axis.key,
+                value,
+                unit_key,
+                decimals,
+            });
+        }
+        self.sway_scene(s, out);
+    }
+
+    /// The solid parts, with the axes at `q` (`bent`), the rotors at `rotor` and their speeds: the tool, the guides, a
+    /// slider per body and the drives, each with its label. Gives the beam the cables end at and the motors' housings.
+    fn solids(
+        &self,
+        s: &[f64],
+        q: &[f64],
+        rotor: &[f64],
+        rotor_speed: &[f64],
+        out: &mut Scene,
+    ) -> (Option<Edge>, Vec<(usize, Part)>) {
+        use std::f64::consts::TAU;
+        let (n, m) = (self.n(), self.m());
         // The tool from where the rotaries' axes meet to its tip.
         if let Some(t) = &self.tcp {
             let from = self.scene_at(q, &vec![true; n]);
@@ -587,57 +652,52 @@ impl ConfigMachine {
                 decimals,
             });
         }
-        // Once every motor stands: they go round them all.
-        self.cables(&housings, q, edge, &mut out.parts);
-        for (i, d) in self.idlers.iter().enumerate() {
-            let w = Waypoint::Idler(i);
-            let mut parts = Vec::new();
-            idler(&mut parts, [0.0, 0.0], 0.0, d.radius, self.seen_turning(w) * dot(&d.speed, q) / d.radius);
-            let (faces, at) = (Self::faces(self.wheel_plane(w)), self.idler_scene_at(d, q));
-            out.parts.extend(parts.into_iter().map(|p| p.carried(&faces, at)));
-        }
-        if let Some(at) = self.far_idler() {
-            let (w, mut parts) = (Waypoint::Pulley(0), Vec::new());
-            // It runs with the motor's pulley, on an axle in the beam's end.
-            let pulley = if self.elastic { s[n] } else { rotor[0] / self.ratio[0] };
-            idler(&mut parts, [0.0, 0.0], 0.0, self.r[0], self.seen_turning(w) * pulley);
-            let faces = Self::faces(self.wheel_plane(w));
-            out.parts.extend(parts.into_iter().map(|p| p.carried(&faces, at)));
-            let put = |along: f64, deep: f64| add(add(at, scale(self.dirs[0], along)), [0.0, deep, 0.0]);
-            let holder = Shape::Box { size: [0.12, 0.012, 0.08] };
-            let holder = Part::new("bracket", holder, put(-0.03, 0.046), [0.45, 0.47, 0.5]);
-            out.parts.push(holder.facing(running(self.dirs[0])).seen());
-        }
-        let tensions = self.tensions(s);
-        let pretension = self.belt.pretension.max(1.0);
-        let shade = |t: f64| ((t - self.belt.pretension) / pretension).clamp(-1.0, 1.0) as f32;
-        for belt in self.belts(q) {
-            let mut run = 0.0;
-            for (section, points) in belt {
-                let mut along = vec![run];
-                for p in points.windows(2) {
-                    run += sim_core::draw::norm(sub(p[1], p[0]));
-                    along.push(run);
+        (edge, housings)
+    }
+
+    /// The solid parts for the check of them against each other: each belongs to the body of all that the same axes move, and
+    /// two bodies one axis apart touch at its guide, screw or bearing. The payload has a mass in the file but no size,
+    /// so it is none of them. (The frame's sway moves all of them alike; a gantry's yaw is a give within its bridge, not an
+    /// axis between two bodies.)
+    pub(super) fn own_solids(&self, s: &[f64]) -> sim_core::OwnParts {
+        let drawn = |q: &[f64]| {
+            let still = vec![0.0; self.m()];
+            let draw = |out: &mut Scene| {
+                self.solids(s, q, &still, &still, out);
+            };
+            Scene::solid(draw).parts
+        };
+        let mut q = self.bent(s, 1.0);
+        let parts = drawn(&q);
+        // By which axes a part goes along with: bit i for axis i. The same whatever the pose, found once.
+        let on = self.solids_on.get_or_init(|| {
+            let mut on = vec![0; parts.len()];
+            let yaw = self.gantry.as_ref().map(|g| g.coord);
+            for i in (0..self.n()).filter(|i| Some(*i) != yaw) {
+                let was = q[i];
+                q[i] += 0.01;
+                // (By more than a millimetre or a milliradian: a beam sags by micrometres under what runs on it.)
+                let far = |a: V3, b: V3| sim_core::draw::norm(sub(a, b)) > 1e-3;
+                let went = |(a, b): (&Part, &Part)| {
+                    let ends = match (&a.shape, &b.shape) {
+                        (Shape::Segment { to, .. }, Shape::Segment { to: then, .. }) => far(*to, *then),
+                        _ => false,
+                    };
+                    let turned = (0..3).any(|k| far(a.rot[k], b.rot[k])) || (a.angle - b.angle).abs() > 1e-3;
+                    ends || turned || far(a.pos, b.pos)
+                };
+                for (body, pair) in on.iter_mut().zip(parts.iter().zip(&drawn(&q))) {
+                    *body |= usize::from(went(pair)) << i;
                 }
-                let faces = Self::faces(self.plane(section));
-                belt_through(&mut out.parts, &points, &along, &faces, 0.02, 0.04, |_| shade(tensions[section]));
+                q[i] = was;
             }
-        }
-        self.clamps(q, out);
-        for (i, axis) in self.axes.iter().enumerate() {
-            let moves: Vec<bool> = (0..n).map(|l| l <= i).collect();
-            let at = self.scene_at(q, &moves);
-            let (value, unit_key, decimals) =
-                if axis.unit == "m" { (q[i], "unit-m", 3) } else { (q[i].to_degrees(), "unit-deg", 1) };
-            out.labels.push(Label {
-                pos: [at[0], at[1], at[2] + 0.16 + 0.06 * i as f64],
-                owner_key: axis.key,
-                value,
-                unit_key,
-                decimals,
-            });
-        }
-        self.sway_scene(s, out);
+            on
+        });
+        let bodies: std::collections::BTreeSet<usize> = on.iter().copied().collect();
+        let pairs = bodies.iter().flat_map(|a| bodies.iter().map(move |b| (*a, *b)));
+        let joints = pairs.filter(|(a, b)| a < b && (a ^ b).count_ones() == 1).collect();
+        let mut at = on.iter();
+        sim_core::OwnParts::drawn(&parts, joints, |_, _| at.next().copied())
     }
 
     /// The clamps that hold the belts' ends on the bodies: a block on the belt and a plate behind it up to the body.
@@ -725,7 +785,7 @@ impl ConfigMachine {
         let mut rates = vec![0.0; s.len()];
         self.derivatives(s, torque, &mut rates);
         let acc = &rates[self.vel()..self.vel() + n];
-        let rigid = if self.elastic { Vec::new() } else { self.rigid_solve(s, torque).out };
+        let rigid = if self.elastic { Vec::new() } else { self.rigid_solve(s, torque).out.to_vec() };
         for (kk, d) in self.direct.iter().enumerate() {
             let Some(d) = d.as_ref().filter(|d| !matches!(d.kind, DirectKind::Rotary(_))) else { continue };
             let push = if self.elastic {

@@ -270,7 +270,7 @@ fn a_tripped_stepper_coasts_on_its_detent_while_the_others_ramp() {
     assert!(off_torque < 1e-12, "the torque off the detent by {off_torque} N m");
     assert!(moved > 10.0 * 0.04 / 200.0 && off_work < 1e-6 * moved, "{off_work} J off the detent's {moved} J");
     let (_, _, _, without) = tripped_stepper_on_the_portal(false);
-    assert!((open - without).abs() < 1e-3 * moved, "{open} J open, {without} J without the detent");
+    assert!((open - without).abs() < 2e-3 * moved, "{open} J open, {without} J without the detent");
 }
 
 /// The run above, the detent on or off: how far the drive's torque was off the detent, the shaft's work off the

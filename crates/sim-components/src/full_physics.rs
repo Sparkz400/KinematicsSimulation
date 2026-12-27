@@ -247,6 +247,11 @@ pub fn left_out(entry: &MachineEntry, cfg: &Config) -> Result<Vec<LeftOut>, Conf
     };
     out.sort_by(|a, b| share(b).total_cmp(&share(a)));
     out.extend(refused.map(|(name, _)| LeftOut { effect: name, size: None }));
+    // A choice, not physics; but a cutting force somebody has set and the switch leaves out is said first.
+    let set = crate::process::KEYS.iter().any(|key| of(cfg, key) != 0.0);
+    if set && !cfg.bool("effects.process_force").unwrap_or(false) {
+        out.insert(0, LeftOut { effect: "process_force", size: None });
+    }
     Ok(out)
 }
 
@@ -254,7 +259,7 @@ type Judged = (CycleLoad, Vec<Verdict>);
 
 fn run(entry: &MachineEntry, cfg: &Config) -> Result<Judged, ConfigError> {
     let mut sim = Sim::new(entry, cfg)?;
-    let load = analyse_cycle_with(&mut sim, false).map_err(|e| ConfigError::Invalid(e.key.into()))?;
+    let load = analyse_cycle_with(&mut sim, false).map_err(|e| sim.told(e))?;
     let judged = verdicts(cfg, &load)?;
     Ok((load, judged))
 }

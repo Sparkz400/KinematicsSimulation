@@ -271,7 +271,7 @@ fn open(heard: Arc<Mutex<Heard>>) -> Result<cpal::Stream, String> {
     let (channels, mut synth) = (config.channels() as usize, Synth::new(config.sample_rate() as f32));
     // Every system's shared output takes these; what else a device speaks, the system changes them to.
     let stream = device.build_output_stream(
-        &config.into(),
+        config.into(),
         move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
             let mut heard = heard.lock().unwrap_or_else(|e| e.into_inner());
             synth.fill(&mut heard, out, channels);

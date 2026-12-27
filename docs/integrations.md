@@ -147,10 +147,10 @@ Studio can hold all roles.
 sim-cli report t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --out report.pdf
 ```
 
-`--out` ending in `.pdf` writes a PDF (A4), anything else self-contained HTML (plots as inline SVG; print it from a
-browser if needed). `--lang de` writes it in German, `--bands` adds the error bands, and every option of the other
+`--out` ending in `.pdf` writes a PDF (A4), in `.html` or `.htm` self-contained HTML (plots as inline SVG; print it from
+a browser if needed); any other ending is refused. `--lang de` writes it in German, `--bands` adds the error bands, and every option of the other
 commands (`--motor`, `--set`, …) works as there. The result (all checks pass or how many fail) goes to the error
-stream; the exit code is 0 either way. In the app: "Sizing report…" beside the config file buttons writes the report
+stream; the exit code is 1 if a check fails, as with `verdicts`. In the app: "Sizing report…" beside the config file buttons writes the report
 of the config as it is now, with the error bands when they are ticked in the analysis panel.
 
 Contents:
@@ -198,7 +198,9 @@ is in here.
 | `stand` | "Stand and beam" | `stand`, `profile_choices` | `stand_and_profiles` |
 | `capability` | "Tool can" | `capability` | `tool_capability` |
 | `cad` | "CAD file…" | `cad` | `export_cad` |
+| `export` | "For other programs…" | `export` | `export_for` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
+| `cell` | — no screen yet; the cell file is written by hand | `cell` | `cell_of_robots` |
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — batch export of individual inputs | — use the CLI for the full input inventory | — no bulk inventory tool |
 | `component` | — evaluates a study file | — invoke the CLI with the study file | — no study file input |
@@ -240,6 +242,7 @@ is in here.
 | `electrics` | "Work out cables and cabinet" | `electrics` | `cables_and_cabinet` |
 | `networks` | "Work out the supply networks" | `supply_networks` | `supply_networks` |
 | `performance` | "Work out the performance level" | `performance_level` | `performance_level` |
+| `contact` | "Work out the contact speeds" | `contact_limits` | `contact_limits` |
 | `calibrate` | "Find the geometry" | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | "Match and check" | `measure`, `measuring_runs` | `measure_machine` |
 | `upgrade` | "Open…" | `upgrade_text` | `create_session` |
@@ -254,7 +257,7 @@ What is no command of its own:
 | What a result was made with | "Sizing report…" | `build` | `made_with` | — stands in the head of every report |
 | A simulation step by step, with a controller of one's own | — its drives have the built-in controller; the FMU takes one from outside | `Sim` | — a step is some microseconds, a call some milliseconds | — the FMU of `fmu` takes one |
 | A long computation counted and cancelled | "Cancel" | `Job` | — the client cancels a call, and progress comes by itself | — Ctrl+C |
-| Maps of torque and following error over short moves | "Torque and following error maps" | — a picture to look at; each node is one `run` with `move_to` | — as for Python, with `signals_of_run` | — as for Python, with `run --move-to` |
+| Maps of torque and following error over short moves | "Torque and following error maps" | — a picture to look at; each node is one `run` with `move_to` | — as for Python, with `signals_of_run` | — as for Python, with `run --move` |
 | A way round the obstacles, on its own | "Find a way round" | — `optimise` finds one first where a move needs it | — as for Python, with `optimise_cycle` | — as for Python |
 | New machine by dialog, machines drawn, lessons, the simple mode, films and pictures | "New machine…", "Schematic…" | — only makes sense in a window; a machine file is text | — as for Python | — as for Python |
 

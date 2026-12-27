@@ -889,9 +889,10 @@ impl RotaryPlatform {
         out.parts.push(Part::new("tool", plate, middle, [0.2, 0.22, 0.26]).facing(r));
         if self.payload_share > 0.0 && self.payload.mass > 0.0 {
             let at = scale(self.payload.moment, 1.0 / self.payload.mass);
-            draw::gripper(&mut out.parts, middle, add(p, mul(&r, at)), 0.08);
             let load = Shape::Box { size: [0.3, 0.3, 0.3] };
-            out.parts.push(Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r));
+            let load = Part::new("payload", load, add(p, mul(&r, at)), [0.2, 0.7, 0.3]).facing(r);
+            draw::gripper(&mut out.parts, middle, &load, 0.08);
+            out.parts.push(load);
         }
         out.labels.push(Label {
             pos: add(p, [0.0, 0.0, 0.5]),
@@ -1215,6 +1216,23 @@ impl Mechanism for RotaryPlatform {
             .collect()
     }
 
+    /// The platform with what it carries, and of each leg its crank, its rod and its drive. Not the base: the config knows
+    /// where the drives' shafts are, not how the frame runs between them, and the cranks swing past it.
+    fn own_bodies(&self) -> Option<sim_core::OwnBodies> {
+        let mut joints = vec![(1, 2)];
+        joints.extend((0..6).flat_map(|i| {
+            let (crank, rod, drive) = (3 + 3 * i, 4 + 3 * i, 5 + 3 * i);
+            [(drive, crank), (crank, rod), (rod, 1)]
+        }));
+        Some((joints, |part, k| match part.id {
+            "platform" => Some(1),
+            "tool" | "payload" => Some(2),
+            "crank" => Some(3 + 3 * k),
+            "rod" => Some(4 + 3 * k),
+            "motor" | "gearbox" => Some(5 + 3 * k),
+            _ => None,
+        }))
+    }
     fn collision_parts(&self) -> &'static [&'static str] {
         &["tool", "payload"]
     }

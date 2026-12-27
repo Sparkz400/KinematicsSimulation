@@ -48,7 +48,7 @@ files are `[estimate]`. The ones that matter most:
 
 | What | Value | From |
 | --- | --- | --- |
-| Made-up motor in the single axis, the T-gantry default and conveyor configs and 14 machine files | 0.45 N m/A | No maker's motor; marked in the config comment. |
+| Motors of the planar motor and the mover track, `stepper-axis` (a NEMA 23) and `induction-lift` | as in the files | No catalogue row fits; marked in the config comment. The other machines name catalogue motors since 26 December 2026. |
 | Spatial cable robot's settling tolerance for turns | 2 mrad (0.28 mm at the platform's corners) | A requirement, not physics. The backlash floor is about 0.25 to 0.6 mrad; the default rule's 0.2 mrad cannot be held with this gearbox. |
 | Cable mass per metre | 3 g/m (planar), 10 g/m (spatial) | Rope diameters 2 mm and 4 mm. |
 | Stacker crane: masses, mast section, hoist belts, wheel adhesion 0.3 | `stacker-crane.toml` | Sized to the speeds of makers' miniload cranes; no maker's article. |
@@ -118,6 +118,7 @@ worked out (`sim-cli analyze`, `verdicts`; since 24 December 2026). Sizes here a
 | Waves along a belt conveyor's belt, its tracking and flexing beyond C | belt conveyor | Not sized; the shipped belt is short (8 m). |
 | Force ripple over the tiles' seams, single coils' currents, the drives' voltage over the height, several movers | planar motor | Not sized; no maker publishes the coils. |
 | Bending across the aisle, the mast's second shape, the belts' pull on the mast's top, the top guide's play | stacker crane | Not sized. |
+| The time-optimal search slows a cycle whose gearing's life binds by lowering the whole torque, not only its peaks, which cost the life most | stacker crane, gearing of the travel | 12.46 s against 11.78 s within the axis limits (27 December 2026). A peak torque per gearbox as a further knob would close it. |
 | Buckling beyond single members (a frame's sway) and an imperfection measured on the part | `sim-cli strength` | Members buckle by the curves of EN 1993-1-1 and EN 1999-1-1, whose imperfection is the standard's. |
 
 Fixed since (22 November), each was a row of the table above:

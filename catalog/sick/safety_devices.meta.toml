@@ -1,0 +1,40 @@
+schema_version = 1
+class = "safety_component"
+key = ["part_number"]
+default_source = "detec4_2026"
+notes = '''
+Read by: parts.safety_device (sim-components catalog/elements.rs); the check safety_components_are_plausible.
+deTec4: a light curtain is a sender and a receiver, so part_number is both type codes joined by "+" and the mass is both.
+  response_time_s: a single device with its factory settings (uncoded beams, no blanking, 2 samples, reduced resolution up to
+  2 beams). More samples, beam coding, blanking or a cascade take longer (tables 93 to 105), Smart Box Detection up to 80 ms.
+  pfh_per_h: single system; a cascade has 3.05e-8 (one guest) or 4.56e-8 (two guests).
+microScan3 Core I/O: response_time_s is the shortest the data sheet gives, ">= 70 ms" (range 4.0 and 5.5 m, scan cycle 30 ms) and
+  ">= 90 ms" (9.0 m, 40 ms): n scans + 10 ms with n = 2. More samples or interference protection take longer (table 40).
+  resolution: set to 30, 40, 50, 60, 70, 150 or 200 mm (60 mm only with a range of 9.0 m); the range falls with a finer one
+  (tables 41 to 43). distance_supplement_m: "Distance supplement for general device measurement errors"; next to a
+  retroreflector the manual asks for 350 mm more. Not here: the variant PS (MICS3-AAAC90AZ1P01).
+mission_time_s: 20 years of 365 days.
+'''
+
+[[sources]]
+id = "detec4_2026"
+document = 'SICK, operating instructions deTec4 safety light curtain, 8021645/1YMU, English'
+date = "2026-11-11"
+locator = 'tables 93 to 105 (response time, pages 243 ff.), safety-related parameters (page 237), table 114 (weights, pages 261 and 262), tables 116 and 117 (ordering information)'
+method = "script:tools/extract_sick_safety.py"
+url = "https://www.sick.com/media/docs/1/41/841/operating_instructions_detec4_safety_light_curtain_en_im0079841.pdf"
+retrieved = "2026-12-26"
+
+[[sources]]
+id = "microscan3_2026"
+document = 'SICK, operating instructions microScan3 Core I/O safety laser scanner, 8016346/1YYU, English'
+date = "2026-10-22"
+locator = 'tables 33 and 34 (pages 149 to 151), table 37 (weight), table 40 (response time, page 155), table 47 (ordering information, page 166)'
+method = "script:tools/extract_sick_safety.py"
+url = "https://www.sick.com/media/docs/7/57/757/operating_instructions_microscan3_core_i_o_en_im0063757.pdf"
+retrieved = "2026-12-26"
+
+[[provenance]]
+rows = ["MICS3-AAAZ40AZ1P01", "MICS3-AAAZ55AZ1P01", "MICS3-AAAZ90AZ1P01"]
+fields = ["vendor", "series", "kind", "esp_type", "category", "performance_level", "sil", "pfh_per_h", "mission_time_s", "resolution_min_m", "resolution_max_m", "protective_height_m", "range_m", "response_time_s", "distance_supplement_m", "mass_kg"]
+source = "microscan3_2026"

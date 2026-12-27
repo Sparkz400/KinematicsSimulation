@@ -199,45 +199,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1012,1.000,ok,1,estimate,
-motor-thermal,a,0.4478,100.0,ok,K,estimate,
-motor-s1,a,0.1001,1.270,ok,N m,estimate,
-motor-speed,a,201.5,420.0,ok,rad/s,estimate,
-drive-current,a,0.2224,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,479237,20000,ok,h,catalogue,
-gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
-dc-link-energy,a,1.081,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
-motor-peak,b,0.08992,1.000,ok,1,estimate,
-motor-thermal,b,0.4481,100.0,ok,K,estimate,
-motor-s1,b,0.1001,1.270,ok,N m,estimate,
-motor-speed,b,201.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2225,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,478439,20000,ok,h,catalogue,
-gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
-dc-link-energy,b,1.186,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
-settling,,0.00001540,0.0001000,ok,m,fixed,
-belt-tension,,345.2,1805,ok,N,catalogue,
-belt-least-tension,,227.7,0,ok,N,chosen,
+motor-peak,a,0.1636,1.000,ok,1,derived,
+motor-thermal,a,2.749,100.0,ok,K,catalogue,
+motor-s1,a,0.2467,1.270,ok,N m,catalogue,
+motor-speed,a,201.3,542.8,ok,rad/s,derived,
+drive-current,a,0.2314,1.200,ok,A,catalogue,
+drive-peak-current,a,0.5765,4.200,ok,A,catalogue,
+gearbox-radial-load,a,532.1,1600,ok,N,catalogue,
+gearbox-continuous,a,0.3695,110.0,ok,N m,catalogue,
+gearbox-input-speed,a,1922,7000,ok,rpm,catalogue,
+gearbox-peak,a,1.291,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33534,20000,ok,h,catalogue,
+gearbox-life,a,4633494795835,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1153,1.000,ok,1,catalogue,
+dc-link-energy,a,0.7087,11.15,ok,J,estimate,
+dc-link-overvoltage,a,557.5,820.0,ok,V,catalogue,
+motor-peak,b,0.1551,1.000,ok,1,derived,
+motor-thermal,b,2.809,100.0,ok,K,catalogue,
+motor-s1,b,0.2494,1.270,ok,N m,catalogue,
+motor-speed,b,201.3,542.8,ok,rad/s,derived,
+drive-current,b,0.2339,1.200,ok,A,catalogue,
+drive-peak-current,b,0.5465,4.200,ok,A,catalogue,
+gearbox-radial-load,b,537.4,1600,ok,N,catalogue,
+gearbox-continuous,b,0.3777,110.0,ok,N m,catalogue,
+gearbox-input-speed,b,1922,7000,ok,rpm,catalogue,
+gearbox-peak,b,1.231,176.0,ok,N m,catalogue,
+pulley-bearing-life,b,33384,20000,ok,h,catalogue,
+gearbox-life,b,4415205039262,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1137,1.000,ok,1,catalogue,
+dc-link-energy,b,0.7601,11.15,ok,J,estimate,
+dc-link-overvoltage,b,558.7,820.0,ok,V,catalogue,
+settling,,0.00002452,0.0001000,ok,m,fixed,
+belt-tension,,295.9,1805,ok,N,catalogue,
+belt-least-tension,,178.7,0,ok,N,chosen,
 guide-load,,107.9,23470,ok,N,catalogue,
-guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
+guide-life,,1380148501,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.0001716,0.1000,ok,K,fixed,
 ```
 
-Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 0.45 against its 1.27): nothing has to
+Every check passes. The motors run cooler than on the T-gantry (`motor-thermal` 2.7 K against its 3.7 K): nothing has to
 be held up against gravity. Signals follow the ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## The nodes
@@ -246,6 +246,7 @@ Every node has an `id`: letters, digits, `_` and `-`, unique in the file (not on
 cannot mean two things and an editor can keep it when the node moves. Every node may have a `pos = [x, y]`, where a
 node editor draws it; the simulation does not read it. A number field takes a number or the dotted path of a number in
 the file. The order of the motors in the file is the order of the motor signals and of `--motor N`.
+A file may have at most 12 axes, 16 motors and 16 belt sections.
 
 | list | field | | meaning |
 | ---- | ----- | - | ------- |
@@ -355,17 +356,17 @@ one motor its own values over them, key by key; it may only hold keys the shared
 ratio = 10.0
 
 [motor.mz]            # and a smaller motor
-rotor_inertia_kgm2 = 0.15e-4
-rated_current_a = 1.411
+rotor_inertia_kgm2 = 1.10e-5
+rated_current_a = 1.05
 
 [drive.mz]            # its drive retuned for it
-peak_torque_nm = 1.9
-rated_torque_nm = 0.635
+peak_torque_nm = 1.95
+rated_torque_nm = 0.59
 velocity_kp_nm_s_rad = 0.01
 
 [ratings.mz]          # and what its smaller gearbox and drive allow
-gearbox_rated_torque_nm = 18.0
-drive_rated_current_a = 1.5
+gearbox_rated_torque_nm = 38.0
+gearbox_max_torque_nm = 61.0
 
 [parts.mz]            # or a motor, gearbox and drive from the catalogue, for this motor alone
 motor = "1FK2203-2AG"
@@ -433,18 +434,18 @@ and shaft), and a rack's motor turns i x / r.
   pinion and rack apart, F tan(alpha_n) / cos(beta) (alpha_n = 20 degrees, beta the helix angle), at right angles to it,
   |F| sqrt(1 + (tan(alpha_n) / cos(beta))²) together: `rack.<motor>.radial_load`, judged as `gearbox-radial-load`
   against the motor's `ratings.shaft_max_radial_load_n` where that is set. The helical pinion's axial force and the
-  tilt it puts on the shaft are left out. The rack gantry's X: 208.0 N of 1500.
+  tilt it puts on the shaft are left out. The rack gantry's X: 202.0 N of 1600.
 - `effects.belt_stretch` switches the elastic model of the whole machine: with it the screws', racks' and rotaries'
   gearboxes twist too (the converter's stiffness in series), and the belt's mode at a pose includes them, with the
   rotors held.
 
 `machines/screw-portal.toml` is the XYZ portal with its Z belt replaced by a ball screw 16 x 10 behind a bellows coupling,
-the Z motor's brake holding the slide (0.055 N m of its 0.5); its X and Y belts (and those of the C portal and both
+the Z motor's brake holding the slide (0.055 N m of the 0.8 allowed); its X and Y belts (and those of the C portal and both
 five-axis files built on it) are loops round a far idler each, `far_x` on the frame and `far_y` on the bridge, 0.1 m +
-stroke + 0.1 m from the pulley (X's mode at its far end 39.69 Hz, 74.48 when they shared their lengths out;
+stroke + 0.1 m from the pulley (X's mode at its far end 37.50 Hz, 74.48 when they shared their lengths out;
 `the_screw_portals_belts_ring_on_their_loops_by_hand`); `machines/rack-gantry.toml` is a two-axis gantry with a
 3 m X on a rack and pinion (module 2, 200 mm per turn) behind a gearbox of ratio 10 and Y on a belt. Both pass every
-verdict on their cycles (`screw-speed` 2402 of 9833 r/min allowed, `rack-feed-force` 180 of 2400 N). The joint kit's
+verdict on their cycles (`screw-speed` 2400 of 9586 r/min allowed, `rack-feed-force` 188.5 of 7672 N). The joint kit's
 screw, rack, linear motor and rotary table axes written as files give the kit's verdicts digit for digit.
 
 ## Linkages: the planar and the spatial delta
@@ -753,12 +754,12 @@ tolerance_m = "gantry.sync_tolerance_m"
   (setpoint coupling), so the two position loops keep the bridge square, and their torques share the load by the lever
   rule: F2 - F1 = 2 m e a / B for a carriage m at e accelerated at a. With the effect off the guides hold the bridge square and the two share equally.
   `machines/dual-gantry.toml` has a 3 m X on two racks with catalogue motors (1FK2103-4AH on S210) and a 0.8 m Y belt
-  on a 1.2 m bridge. It passes every verdict on its cycle: `gantry-sync` 14 um of 100, and the end the carriage starts
-  near carries more (`rack-feed-force` 111 against 96 N). Its yaw rings at sqrt((k + 2 k_end (B / 2)²) / J) / 2 pi with
-  the carriage in the middle: 425.4 Hz as shipped (J = 2.657 kg m²), above the Y belt (82.2 Hz) and X on its racks
-  (262.3 Hz); the carriage at an end couples X and the yaw (255.6 and 394.8 Hz). `sim-cli modes --machine-file
-  machines/dual-gantry.toml --axis-index 1` lists all three with their damping ratios (the yaw 0.144, X 0.088, the belt
-  0.039 in the middle); with J raised to 20 kg m² the yaw is 155.0 Hz in the middle, 151.7 Hz with the carriage at an end
+  on a 1.2 m bridge. It passes every verdict on its cycle: `gantry-sync` 25 um of 100, and the end the carriage starts
+  near carries more (`rack-feed-force` 123 against 97 N). Its yaw rings at sqrt((k + 2 k_end (B / 2)²) / J) / 2 pi with
+  the carriage in the middle: 413.5 Hz as shipped (J = 2.657 kg m²), above the Y belt (78.1 Hz) and X on its racks
+  (255.2 Hz); the carriage at an end couples X and the yaw (248.6 and 383.8 Hz). `sim-cli modes --machine-file
+  machines/dual-gantry.toml --axis-index 1` lists all three with their damping ratios (the yaw 0.186, X 0.115, the belt
+  0.041 in the middle); with J raised to 20 kg m² the yaw is 150.7 Hz in the middle, 147.4 Hz with the carriage at an end
   (`the_dual_gantry_reports_its_yaw_among_its_modes_by_hand`).
 - **Synchronising the two drives** (`gantry.sync`, `gantry.sync_gain_1_s`, read where a gantry has two drives; the
   first is the master). `"master_slave"`: the slave's position loop follows the master's actual position, its
@@ -773,14 +774,14 @@ tolerance_m = "gantry.sync_tolerance_m"
   `the_cross_coupled_gain_halves_the_yaw_of_unequal_loops` (sim-machines `machine_file_gantries.rs`).
 - **One drive.** The rack gantry's one rack drives its bridge at one end (`drives = { mx = -0.5 }`): the joints' spring
   alone holds the far end, which lags while the bridge accelerates; with the effect on the path error of its cycle
-  grows from 0.07 to 0.23 mm.
+  grows from 0.05 to 0.24 mm.
 - **H-bot and CoreXY.** Belts pull the bridge's ends. In the H-bot (`sections = { "1" = -0.3, "2" = 0.6, "3" = -0.3 }`)
   the belt's moment on the bridge is -0.3 m times its pull on the head along the bridge: it racks whenever the head is
   pushed along the bridge, wherever the head is (-4.2 N m for the 7 kg head at 2 m/s²), and a head off the centre racks
   it as the bridge accelerates (-m e a). A rigid belt lets the H-bot rack (the head can move along the bridge with the
-  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.06 to 1.09 mm.
+  motors held), so it racks in both models; with the effect on the path error of its cycle grows from 0.08 to 1.05 mm.
   In the CoreXY each belt pulls both ends: its moment is the one belt's tension sum against the other's, -0.19 N m for
-  the 8 N pull that would rack an H-bot with -2.4, and its path error stays 0.02 mm. A rigid belt holds a CoreXY's yaw:
+  the 8 N pull that would rack an H-bot with -2.4, and its path error stays 0.04 mm. A rigid belt holds a CoreXY's yaw:
   its rigid model has none. (These figures were 0.80, 0.20 and 0.06 mm in the text of 14 November; its own build gives
   1.07, 0.25 and 0.06 mm. The H-bot's 1.07 became 1.12 mm, the rack gantry's 0.224 became 0.225 mm, on 16 November
   (024b876a): the files' belt runs carry their own mass, the H-bot's mu (L + 8 (0.65 - y)) on X where the lumps had
@@ -857,7 +858,7 @@ and an idler at the far end, clamped to its carriage, Z vertical. Its Z motor is
 its drive tuned for it and its own ratings ([above](#motors-that-differ)); it holds the slide and payload,
 m g r / i = 3.5 kg * 9.81 m/s² * 0.02 m / 10 = 0.0686 N m.
 
-Both pass every verdict on their cycles with the T-gantry's placeholder values (`sim-cli verdicts --machine-file ...`);
+Both pass every verdict on their cycles with the T-gantry's motor, gearbox and drive (`sim-cli verdicts --machine-file ...`);
 neither is a real machine.
 
 ## Meshes for the 3D view
@@ -991,7 +992,8 @@ derivations):
   m_d s_d s_d^T to the axes' mass matrix (which is then full), and its bearing pulls the axes back with
   F_d tanh(s_d . v / (w r)) s_d, F_d its friction torque over its radius. They carry no weight.
 - A cable chain on an axis: its moving mass m(q) = mu (L0 + q / 2) takes m dv/dt + m' v² / 2, and it drags.
-- A process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells.
+- A process force per axis, `process.force_<axis>_n`, on the tool while the cycle dwells and along a program's feed
+  moves, there with the path's own forces ([config reference](config-reference.md#process)).
 - The frame (`machine.frame`, elastic model): it sways by u along a horizontal axis f; the bodies move at v + e_f du/dt
   over ground, and the frame takes back the forces its belt, guides, idlers, chain and stops put on them, but not the
   process force, which the workpiece on the floor takes. The tool moves with the frame.

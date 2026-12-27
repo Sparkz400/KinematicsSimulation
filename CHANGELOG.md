@@ -13,9 +13,80 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - Gearbox peak loads, trigger conditions and brake timing in stop studies. Emergency ratings are checked where known.
 - Source-clock and replay analysis for the ISW measurements, including signed bias and recording identity.
 - Zoom to original scope samples, markers at the closest operating points, X-ray tool samples and adaptive quality.
+- `sim-cli export MACHINE --out FILE`, also in the app, Python and MCP: Excel, 3MF, MuJoCo (MJCF), URDF and a ROS 2
+  package, a JointTrajectory, KUKA KRL, ABB RAPID and G-code. `cad` writes 3MF; every table can be written as `.xlsx`.
+- G-code: helix, drilling cycles G73, G81, G82, G83 with G80, G98 and G99. KRL and RAPID: waits and loops with fixed
+  counts; KRL reads declared points.
+- Process forces along, across and beside the path during feed moves: `process.force_tangential_n`,
+  `process.force_normal_n`, `process.force_axial_n`.
+- Catalogue: electric cylinders (Festo), light curtains and laser scanners (SICK), safety relays and 1FW3 torque motors
+  (Siemens), timing belt pulleys (Optibelt), worm gearboxes (WITTENSTEIN); `--pulley`, `--safety-device`,
+  `--safety-relay`. `parts` sums the CO2 of your own price list.
+- The brake's friction work per stop: `stop` prints it, and the check `brake-work` judges it with
+  `ratings.brake_max_work_j`.
+- Attachments: their modes, verdicts on wear and damage, and `carry_over` for a part held into the next pass.
+- 3D view: robot arms as castings with covers, payloads as cartons, crates and pouches, racks and belts with meshing
+  teeth, a neutral studio with a concrete floor, surfaces that vary in roughness and wear.
+- 3D view: a compared run is drawn as the real machine, with the distance at the tool, and may be a variant, a file or
+  one other value. Zoom to the pointer, saved views, touch gestures, SpaceMouse on Windows (untested), depth of field
+  for stills, recordings at 30 or 60 pictures a second.
+- Browser page: floor, shadows, materials and detailed parts; forces and torques with values; keyboard control.
+- `sim-cli contact`: how fast the tool may hit a person, by body region, and the cycle time when held to it. An estimate
+  for the layout, no replacement for the measurement on the finished machine.
+- `sim-cli cell`: several robots in one space, their least distance and their waits for shared zones.
+- Tool changer: the tools' masses, the coupling time, and the checks `tool-coupling-force` and `tool-coupling-moment`.
+- Tasks turn a part between pick and place (`pick_deg`, `place_deg`, `payload_inertia_kgm2`).
+- Every machine judges whether its own parts can meet, or says why they cannot; `profile.min_own_clearance_m`.
+- Every estimate in a shipped config has bounds with a reason; a test refuses one without.
+- Packages and a Python wheel for Linux on ARM64, a Python wheel for macOS on Intel.
+
+### Changed
+
+- The shipped machines have catalogue motors, gearboxes and strain wave gears in place of made-up ones, and a DC link
+  sized by the drive's power: their results move. Three keep a generic motor, as no catalogue row fits.
+- `verdicts` needs about a quarter less processor time over all machines.
+- A machine file has at most 12 axes, 16 motors and 16 belt sections.
+- A trajectory's or cycle's `damage` needs `specific_sliding`, and grip times count from the start of each pass:
+  existing configs with attachments may need a change.
+- `analyze` says when the drives tripped and exits with 1. A run whose figures are no longer finite exits with 2.
+- Words that a command does not take are refused with a hint. Reports are written only as `.pdf`, `.html` or `.htm`.
+  `--option=value` works.
+- Flow control in KRL and RAPID that depends on the running program is refused with its line; it was left out silently.
+- Files over 1 GiB, and text over 256 MiB, are refused.
 
 ### Fixed
 
+- Stop and safety studies count the holding brake's engagement delay in every stop category, and say so.
+- `safety.hazard_height_m = 0` counts as not given.
+- Derating by air and altitude is judged on the continuous torque and the winding's rise, not on the peak torque.
+- `capability` and the workspace map keep the drive's current, the speed limit and the transmission's loss.
+- The time-optimal plan no longer slows a path for belt pulley bearings that last longer the faster they run. Its margin
+  on a gearbox's torque applies to what the motion adds, not to the held load: a crane's hoist plans within it.
+- The crane and the cable robots report `gearbox.<id>.output_torque`.
+- A DC link shared by drives of different size has the sum of their capacitances, not the first one's for each.
+- `--bands` on the planar motor stopped with an error. Goods on a clocked belt jumped where the belt starts again.
+- Velocity gains retuned over every bound on six machines (flying saw, rotary knife, parallel SCARA, wafer handler and others).
+- The 3D view on a slow or software-rendered card: frames piled up in memory until it ran out and the picture stayed
+  black. At most two are under way now.
+- A line or an arc cut into pieces took longer than the whole one. A larger corner tolerance could take longer than a
+  smaller one.
+- Motors with a holding brake have the rotor with the brake: some 45 configs left it out (1FK2105-4AF 2.6 instead of
+  1.7 kg cm2). Peak torques rise by some 3 %, on light machines by up to a fifth; no verdict turned.
+- `fit` with a sweep took another resonance's dip where the right one lay at the edge of the range. It now says so.
+- `fit` with a sweep no longer reads a stiffness from a dip that jumps as the gearbox's backlash opens and closes.
+- A cutting force set while `effects.process_force` is off is named among what the result leaves out.
+- An error in a path file names its line; it said line 0.
+- `fit --stiffness` stated errors several times too small on axes with backlash. It takes them from ten stretches of
+  the trace and refuses more often.
+- Stiff attachments on a shaft no longer diverge.
+- Errors in configs and machine files name the file and the line. Trajectories with semicolons and decimal commas read.
+- The card's memory grew with every machine opened. The view changed its lamps while the machine moved.
+- The six-axis arm hung in a frame round its column.
+- The wafer handler and the parallel SCARA forgot their gearboxes' hysteresis in a snapshot. The schematic lost an axis's
+  bounds when it was put back.
+- `--bands` and `sensitivity` no longer vary values of effects that are off.
+- `compare --effect` and `faults --fault` list what they take. The size limit on files holds in FMI, OPC UA and Python too.
+- A short program could hang the planner or fill the memory: absurd coordinates, pecks, dwells and nested loops are refused.
 - A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
   time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.
 - Linear drives use force and linear displacement units in replay results and tolerances. Mixed machines expose

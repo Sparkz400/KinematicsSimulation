@@ -2,6 +2,8 @@
 //! tool's speed along the belt during the grip, the RMS torque of a belt pick against a stationary one, parts missed by
 //! a belt faster than the picks, the belt in the scene, and an obstacle in the pass.
 
+mod hand;
+
 use sim_components::analysis::{analyse_cycle, verdicts};
 use sim_components::{Command, Sim, load_config};
 use sim_core::Config;
@@ -104,7 +106,7 @@ fn a_belt_pick_changes_the_rms_torque_by_the_hand_estimated_share() {
              length_m = 0.6\npitch_s = 1.0\narrivals_s = [0.0]\nwindow_m = {window}\nlift = [0.0]\ngrip_s = 0.05\n\
              release_s = 0.05\nplace = [0.6]\nplace_direction = [1.0]\nplace_speed_m_s = 0.0\n\
              tracking_tolerance_m = 0.001\n",
-            entry.config().to_text().unwrap()
+            hand::config(entry).to_text().unwrap()
         );
         let mut cfg = load_config(entry, &text).unwrap();
         for s in [

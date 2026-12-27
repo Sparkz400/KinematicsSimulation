@@ -156,10 +156,10 @@ Part Studio alle Rollen enthalten kann.
 sim-cli report t-gantry --config crates/machine-t-gantry/exct-30.toml --bands --lang de --out bericht.pdf
 ```
 
-Endet `--out` auf `.pdf`, entsteht ein PDF (A4), sonst eigenständiges HTML (Diagramme als eingebettetes SVG; bei
-Bedarf aus dem Browser drucken). `--lang de` schreibt ihn deutsch, `--bands` fügt die Fehlerbänder hinzu, und jede
+Endet `--out` auf `.pdf`, entsteht ein PDF (A4), bei `.html` oder `.htm` eigenständiges HTML (Diagramme als
+eingebettetes SVG; bei Bedarf aus dem Browser drucken); jede andere Endung wird abgelehnt. `--lang de` schreibt ihn deutsch, `--bands` fügt die Fehlerbänder hinzu, und jede
 Option der anderen Befehle (`--motor`, `--set`, …) wirkt wie dort. Das Ergebnis (alle bestanden oder wie viele nicht)
-steht auf der Fehlerausgabe; der Rückgabewert ist in beiden Fällen 0. In der App schreibt „Auslegungsbericht…“ neben
+steht auf der Fehlerausgabe; der Rückgabewert ist 1, wenn eine Prüfung nicht besteht, wie bei `verdicts`. In der App schreibt „Auslegungsbericht…“ neben
 den Knöpfen der Konfigurationsdatei den Bericht der Konfiguration, wie sie gerade ist, mit Fehlerbändern, wenn sie im
 Analysebereich angehakt sind.
 
@@ -208,7 +208,9 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `stand` | „Gestell und Träger“ | `stand`, `profile_choices` | `stand_and_profiles` |
 | `capability` | „Werkzeug kann“ | `capability` | `tool_capability` |
 | `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
+| `export` | „Für andere Programme…“ | `export` | `export_for` |
 | `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
+| `cell` | — noch keine Ansicht; die Zellendatei wird von Hand geschrieben | `cell` | `cell_of_robots` |
 | `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — Dateiexport einzelner Eingaben | — vollständige Liste über die CLI | — kein Sammelabruf der Eingaben |
 | `component` | — wertet eine Studiendatei aus | — CLI mit der Studiendatei aufrufen | — keine Eingabe für Studiendateien |
@@ -250,6 +252,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
 | `networks` | „Versorgungsnetze berechnen“ | `supply_networks` | `supply_networks` |
 | `performance` | „Performance Level berechnen“ | `performance_level` | `performance_level` |
+| `contact` | „Kontaktgeschwindigkeiten berechnen“ | `contact_limits` | `contact_limits` |
 | `calibrate` | „Geometrie bestimmen“ | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | „Abgleichen und prüfen“ | `measure`, `measuring_runs` | `measure_machine` |
 | `upgrade` | „Öffnen…“ | `upgrade_text` | `create_session` |
@@ -264,7 +267,7 @@ Was kein eigener Befehl ist:
 | Womit ein Ergebnis entstand | „Auslegungsbericht…“ | `build` | `made_with` | — steht im Kopf jedes Berichts |
 | Eine Simulation Schritt für Schritt, mit eigenem Regler | — ihre Antriebe haben den eingebauten Regler; die FMU nimmt einen von außen | `Sim` | — ein Schritt dauert Mikrosekunden, ein Aufruf Millisekunden | — die FMU von `fmu` nimmt einen |
 | Eine lange Rechnung gezählt und abgebrochen | „Abbrechen“ | `Job` | — der Client bricht einen Aufruf ab, und der Fortschritt kommt von selbst | — Strg+C |
-| Karten von Moment und Schleppfehler über kurze Bewegungen | „Karten von Drehmoment und Schleppfehler“ | — ein Bild zum Ansehen; jeder Knoten ist ein `run` mit `move_to` | — wie bei Python, mit `signals_of_run` | — wie bei Python, mit `run --move-to` |
+| Karten von Moment und Schleppfehler über kurze Bewegungen | „Karten von Drehmoment und Schleppfehler“ | — ein Bild zum Ansehen; jeder Knoten ist ein `run` mit `move_to` | — wie bei Python, mit `signals_of_run` | — wie bei Python, mit `run --move` |
 | Ein Weg um die Hindernisse, für sich | „Weg drumherum suchen“ | — `optimise` sucht zuerst einen, wo eine Bewegung ihn braucht | — wie bei Python, mit `optimise_cycle` | — wie bei Python |
 | Neue Maschine per Dialog, gezeichnete Maschinen, Lektionen, der einfache Modus, Filme und Bilder | „Neue Maschine…“, „Schaltplan…“ | — nur in einem Fenster sinnvoll; eine Maschinendatei ist Text | — wie bei Python | — wie bei Python |
 

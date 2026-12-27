@@ -431,9 +431,25 @@ impl Chain {
 
     /// The tip's position in the base frame.
     pub fn tip(&self, q: &[f64]) -> (M3, V3) {
+        self.tip_by(q, |i, q| self.link(i, q))
+    }
+
+    /// `tip`, which keeps each joint's link in `links` (empty at first) while the joint stands still: the differences of a
+    /// Jacobian move one joint at a time.
+    pub fn tip_keeping(&self, q: &[f64], links: &mut Vec<(f64, (M3, V3))>) -> (M3, V3) {
+        links.resize(self.len(), (f64::NAN, (IDENTITY, [0.0; 3])));
+        self.tip_by(q, |i, q| {
+            if links[i].0.to_bits() != q.to_bits() {
+                links[i] = (q, self.link(i, q));
+            }
+            links[i].1
+        })
+    }
+
+    fn tip_by(&self, q: &[f64], mut link: impl FnMut(usize, f64) -> (M3, V3)) -> (M3, V3) {
         let (mut rot, mut pos) = (IDENTITY, [0.0; 3]);
         for i in 0..self.len() {
-            let (r, p) = self.link(i, q[i]);
+            let (r, p) = link(i, q[i]);
             pos = add(pos, mul(&rot, p));
             rot = matmul(&rot, &r);
         }

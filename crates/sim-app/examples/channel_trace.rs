@@ -17,7 +17,7 @@ fn main() {
     let rows: Vec<_> = events
         .into_iter()
         .filter_map(|event| match event {
-            Event::Sample(row) => Some(row),
+            Event::Sample(row, _) => Some(row),
             _ => None,
         })
         .collect();

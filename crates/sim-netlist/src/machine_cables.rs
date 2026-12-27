@@ -177,7 +177,7 @@ impl ConfigMachine {
         // The box's face with the connectors in it, held under the tray.
         let under = bed - 0.035;
         let wide = 0.01 * (plugs.len() as f64 - 1.0) + 0.015;
-        let face = [[-0.022, deep - wide, under - 0.007], [-0.018, deep + wide, bed - 0.004]];
+        let face = [[-0.022, deep - wide, under - 0.5 * PLUG[2]], [-0.018, deep + wide, bed - 0.004]];
         edge.block("chain-tray", face[0], face[1], out);
         // What stands off behind the beam (a table under the workpiece) stands on a bar from it, under all that rides over.
         let off = plugs

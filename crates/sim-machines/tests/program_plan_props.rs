@@ -59,9 +59,13 @@ proptest! {
 fn programs_beyond_any_plan_are_refused_in_bounded_time() {
     for (id, name, text) in [
         ("t-gantry", "p.path", "line,1e300,0"),
+        // Its length squared is no number: the planner panicked.
+        ("t-gantry", "p.path", "line,0.5,0.35\nspline,1e308,0.2\nspline,0.65,0.1"),
         ("t-gantry", "p.nc", "F1e-300\nG1 X0.1"),
         ("t-gantry", "p.nc", "F0.0001\nG1 X100"),
         ("t-gantry", "p.nc", "F0.000001\nG1 X100"),
+        // Two feeds along one line: a chain, whose runs went along its speed curve until memory was full.
+        ("t-gantry", "p.nc", "F0.0001\nG1 X200\nF0.00011\nG1 X300"),
         ("t-gantry", "p.src", "DEF d()\n$VEL.CP = 0.000000001\nLIN {X 100}\nEND"),
     ] {
         for time_optimal in [false, true] {

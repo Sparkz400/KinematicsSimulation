@@ -10,7 +10,7 @@ pub(super) fn corner(a: &Geo, b: &Geo) -> bool {
 }
 
 /// The distance from the point `p` to the straight piece from `a` to `b`.
-fn to_segment(p: &[f64], a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn to_segment(p: &[f64], a: &[f64], b: &[f64]) -> f64 {
     let ab: Vec<f64> = b.iter().zip(a).map(|(b, a)| b - a).collect();
     let ap: Vec<f64> = p.iter().zip(a).map(|(p, a)| p - a).collect();
     let along = (dot(&ap, &ab) / dot(&ab, &ab)).clamp(0.0, 1.0);
@@ -75,8 +75,9 @@ fn hermite_curve(start: [&[f64]; 3], end: [&[f64]; 3], h: f64) -> Option<Geo> {
 /// The piece with `from` cut off its start and `to` off its end (both along it), for a corner rounded beside it. Lines,
 /// arcs and spline spans; `None` for the others, and where nothing is left.
 fn trimmed(geo: &Geo, from: f64, to: f64) -> Option<Geo> {
+    // (Below a nanometre it is the rounding of two corners that take half of it each.)
     let length = geo.length() - from - to;
-    if length <= 1e-12 {
+    if length <= 1e-9 {
         return None;
     }
     Some(match geo {
@@ -159,16 +160,10 @@ fn off_corner(curve: &Geo, a: &Geo, back: f64, b: &Geo, ahead: f64) -> f64 {
 /// curvature is small against 1 / d, as between lines), so d is scaled by the tolerance over the deviation until the
 /// deviation is within 2 % below the tolerance, at most 30 times.
 fn round_corner(a: &Geo, b: &Geo, tolerance: f64, most: f64) -> Option<(f64, Geo, f64)> {
-    let curve_at = |d: f64| {
-        let ([p0, t0, k0], [p1, t1, k1]) = (a.at(a.length() - d), b.at(d));
-        let curve = hermite_curve([&p0, &t0, &k0], [&p1, &t1, &k1], 2.0 * d)?;
-        let off = off_corner(&curve, a, d, b, d);
-        Some((d, curve, off))
-    };
     let mut best: Option<(f64, Geo, f64)> = None;
     let mut d = most;
     for _ in 0..30 {
-        let Some(found) = curve_at(d) else {
+        let Some(found) = corner_at(a, b, d) else {
             d *= 0.5;
             continue;
         };
@@ -187,6 +182,70 @@ fn round_corner(a: &Geo, b: &Geo, tolerance: f64, most: f64) -> Option<(f64, Geo
     best
 }
 
+/// The curve of `round_corner` for one `d`, with d and its deviation.
+fn corner_at(a: &Geo, b: &Geo, d: f64) -> Option<(f64, Geo, f64)> {
+    let ([p0, t0, k0], [p1, t1, k1]) = (a.at(a.length() - d), b.at(d));
+    let curve = hermite_curve([&p0, &t0, &k0], [&p1, &t1, &k1], 2.0 * d)?;
+    let off = off_corner(&curve, a, d, b, d);
+    Some((d, curve, off))
+}
+
+/// The distances from a corner to try, `d` and the powers of two below it down to a thousandth of it: fixed, so that a
+/// larger d has all that a smaller one has.
+fn shorter(d: f64) -> impl Iterator<Item = f64> {
+    let first = d.log2().ceil() as i32 - 1;
+    std::iter::once(d).chain((0..10).map(move |k| 2f64.powi(first - k)))
+}
+
+/// A curve that rounds a corner: its d, the curve, how far it is off the corner, and its `corner_time`.
+pub(super) type Rounding = (f64, Geo, f64, f64);
+
+/// Those of `curves` (each with its d and its deviation) with which the corner takes less time than with a stop.
+fn quicker(curves: impl Iterator<Item = (f64, Geo, f64)>, legs: [Leg; 2], limits: &Limits) -> Vec<Rounding> {
+    let stop = corner_time(legs, 0.0, 0.0, 0.0);
+    let timed = |(d, curve, off): (f64, Geo, f64)| {
+        let time = corner_time(legs, d, curve.length(), limits(&curve, f64::INFINITY)[0]);
+        (d, curve, off, time)
+    };
+    curves.map(timed).filter(|found| found.3 < stop).collect()
+}
+
+/// The way beside a corner to the next one: its length, the limits up to three speeds of its piece at the corner, and
+/// whether the path ends at its other end.
+type Leg = (f64, [[f64; 3]; 3], bool);
+
+/// The time from the middle of one leg to the middle of the next past a corner rounded by a curve of `length` run at `v`,
+/// from `d` before the corner to `d` after it (all zero: a stop at the corner). Each leg is run under the limits
+/// that are the quickest. The speed is at its highest with no acceleration at the middle of
+/// a leg, as between two such corners, or goes to rest at the path's end; the ramps are jerk-limited (`ramp`).
+fn corner_time(legs: [Leg; 2], d: f64, length: f64, v: f64) -> f64 {
+    let room = legs.map(|(l, _, whole)| if whole { l - d } else { 0.5 * l - d }.max(0.0));
+    // No faster than the path's end lets it start or stop.
+    let v = (0..2).filter(|&i| legs[i].2).fold(v, |v, i| {
+        let [_, a, j] = legs[i].1[2];
+        largest(0.0, v, |v| ramp_distance(v, 0.0, a, j) <= room[i])
+    });
+    let leg = |i: usize, [most, a, j]: [f64; 3]| {
+        let whole = legs[i].2;
+        let (v, far) = (v.min(most), if whole { 0.0 } else { 1.0 });
+        let covered = |top: f64| ramp_distance(v, top, a, j) + ramp_distance(top, far * top, a, j);
+        if room[i] <= 0.0 {
+            return 0.0;
+        }
+        let top = largest(v, most.min(1e6), |top| covered(top) <= room[i]);
+        let took = |dv: f64| {
+            let (rise, steady) = ramp(dv, a, j);
+            2.0 * rise + steady
+        };
+        took(top - v) + took(top - far * top) + (room[i] - covered(top)).max(0.0) / top
+    };
+    // (A lower speed with no more acceleration or jerk is no quicker.)
+    let gives = |i: usize, k: usize| k == 0 || legs[i].1[k][1..] != legs[i].1[k - 1][1..];
+    let quickest =
+        |i: usize| (0..3).filter(|&k| gives(i, k)).map(|k| leg(i, legs[i].1[k])).fold(f64::INFINITY, f64::min);
+    quickest(0) + quickest(1) + if length > 0.0 { length / v } else { 0.0 }
+}
+
 /// Rounds each corner (`corner`) by a curve as far from the corner as `tolerance` allows, as a CNC rounds a corner within
 /// a tolerance (Siemens' G642) or a robot passes a point in a zone: the path no longer stops there. Between two lines the
 /// curve is `corner_curve`'s: it starts and ends `d` from the corner on the lines, d such that the curve is nowhere
@@ -196,42 +255,23 @@ fn round_corner(a: &Geo, b: &Geo, tolerance: f64, most: f64) -> Option<(f64, Geo
 /// with their directions and curvatures there (G2), d found by `round_corner`. Either way d is no more than half of either
 /// piece, so that two rounded corners never overlap. A turn of nearly half a circle (where the curve would nearly stop,
 /// `span`) and a corner on more than `WIDEST` axes stay corners.
-pub(super) fn round_corners(geo: Vec<Geo>, tolerance: f64) -> (Vec<Geo>, f64) {
+///
+/// The largest d is not the quickest: a rounding shorter than the way the speed needs to fall and rise lengthens a crawl
+/// (a half circle of 90 lines took longer at 0.05 mm than at 0.005 mm, and a square longer rounded than with stops). So
+/// each corner takes the d up to that one with the least `corner_time`, or stays a stop; `quickest_corners` times the whole. `by` is per piece how far it is
+/// off the program already (`smoothed_chords`), which its corners have less of the tolerance for. `found` are the
+/// `roundings` of the path at this tolerance or a larger one.
+pub(super) fn round_corners(geo: Vec<Geo>, tolerance: f64, by: &[f64], found: &[Vec<Rounding>]) -> (Vec<Geo>, f64) {
     let n = geo.len();
-    if tolerance <= 0.0 || n < 2 {
-        return (geo, 0.0);
-    }
     // Per piece how much of it its corners take at its start and its end, and the curve at each junction.
     let (mut cut, mut curves, mut off) = (vec![[0.0f64; 2]; n], vec![None; n + 1], 0f64);
-    let roundable = |g: &Geo| !matches!(g, Geo::Slerp { .. } | Geo::Clothoid { .. });
     for j in 1..n {
-        if !corner(&geo[j - 1], &geo[j]) || !roundable(&geo[j - 1]) || !roundable(&geo[j]) {
-            continue;
+        let before = by[j - 1].max(by[j]);
+        let within = found[j].iter().filter(|(_, _, off, _)| before + off <= tolerance * (1.0 + 1e-12));
+        if let Some((d, curve, by, _)) = within.min_by(|a, b| a.3.total_cmp(&b.3)) {
+            (cut[j - 1][1], cut[j][0], curves[j]) = (*d, *d, Some(curve.clone()));
+            off = off.max(before + by);
         }
-        let most = 0.5 * geo[j - 1].length().min(geo[j].length());
-        let (d, curve, by) = match (&geo[j - 1], &geo[j]) {
-            (Geo::Line { dir: ta, .. }, Geo::Line { from: at, dir: tb, .. }) => {
-                // The deviation for d = 1, against the corner's two lines as far as the curve reaches.
-                let Some(unit) = corner_curve(at, ta, tb, 1.0) else { continue };
-                let (before, after): (Vec<f64>, Vec<f64>) =
-                    (at.iter().zip(ta).map(|(p, t)| p - t).collect(), at.iter().zip(tb).map(|(p, t)| p + t).collect());
-                let per_d = (0..=64)
-                    .map(|k| {
-                        let p = &unit.at(unit.length() * k as f64 / 64.0)[0];
-                        to_segment(p, &before, at).min(to_segment(p, at, &after))
-                    })
-                    .fold(0.0, f64::max);
-                let d = (tolerance / per_d).min(most);
-                let Some(curve) = corner_curve(at, ta, tb, d) else { continue };
-                (d, curve, per_d * d)
-            }
-            (a, b) => {
-                let Some(found) = round_corner(a, b, tolerance, most) else { continue };
-                found
-            }
-        };
-        (cut[j - 1][1], cut[j][0], curves[j]) = (d, d, Some(curve));
-        off = off.max(by);
     }
     let mut out = Vec::new();
     for (i, piece) in geo.into_iter().enumerate() {
@@ -244,6 +284,68 @@ pub(super) fn round_corners(geo: Vec<Geo>, tolerance: f64) -> (Vec<Geo>, f64) {
         }
     }
     (out, off)
+}
+
+/// Per junction of the path `geo` the curves within `tolerance` that round it quicker than a stop (`round_corners`).
+pub(super) fn roundings(geo: &[Geo], tolerance: f64, by: &[f64], limits: &Limits) -> Vec<Vec<Rounding>> {
+    let n = geo.len();
+    let mut all = vec![Vec::new(); n];
+    let roundable = |g: &Geo| !matches!(g, Geo::Slerp { .. } | Geo::Clothoid { .. });
+    // Per piece its limits up to its top speed, up to half and up to a quarter of it, where a motor gives more torque.
+    let own: Vec<[[f64; 3]; 3]> = geo
+        .iter()
+        .map(|g| {
+            let top = limits(g, f64::INFINITY);
+            [top, limits(g, 0.5 * top[0]), limits(g, 0.25 * top[0])]
+        })
+        .collect();
+    // Per piece the way from its start to the next corner after it and from its end back to the last one before it, each
+    // with whether the path ends there: past a stop the speed rises on over every piece that follows smoothly.
+    let mut ways = [vec![(0.0, true); n], vec![(0.0, true); n]];
+    for i in 0..n {
+        for (way, k, beside) in [(0, n - 1 - i, n - i), (1, i, i.wrapping_sub(1))] {
+            let own = geo[k].length();
+            ways[way][k] = match geo.get(beside) {
+                None => (own, true),
+                Some(_) if corner(&geo[k.min(beside)], &geo[k.max(beside)]) => (own, false),
+                Some(_) => (own + ways[way][beside].0, ways[way][beside].1),
+            };
+        }
+    }
+    for j in 1..n {
+        let before = by[j - 1].max(by[j]);
+        let tolerance = tolerance - before;
+        if !corner(&geo[j - 1], &geo[j]) || !roundable(&geo[j - 1]) || !roundable(&geo[j]) || tolerance <= 0.0 {
+            continue;
+        }
+        // Each leg with how much of it is this corner's: all of it where the path ends at its other end.
+        let legs = [(1, j - 1), (0, j)].map(|(way, i)| (ways[way][i].0, own[i], ways[way][i].1));
+        let most = 0.5 * geo[j - 1].length().min(geo[j].length());
+        all[j] = match (&geo[j - 1], &geo[j]) {
+            (Geo::Line { dir: ta, .. }, Geo::Line { from: at, dir: tb, .. }) => {
+                // The deviation for d = 1, against the corner's two lines as far as the curve reaches.
+                let Some(unit) = corner_curve(at, ta, tb, 1.0) else { continue };
+                let (before, after): (Vec<f64>, Vec<f64>) =
+                    (at.iter().zip(ta).map(|(p, t)| p - t).collect(), at.iter().zip(tb).map(|(p, t)| p + t).collect());
+                let per_d = (0..=64)
+                    .map(|k| {
+                        let p = &unit.at(unit.length() * k as f64 / 64.0)[0];
+                        to_segment(p, &before, at).min(to_segment(p, at, &after))
+                    })
+                    .fold(0.0, f64::max);
+                let d = (tolerance / per_d).min(most);
+                let curves = shorter(d).filter_map(|d| Some((d, corner_curve(at, ta, tb, d)?, per_d * d)));
+                quicker(curves, legs, limits)
+            }
+            (a, b) => {
+                let Some(found) = round_corner(a, b, tolerance, most) else { continue };
+                let curves = shorter(found.0).skip(1).filter_map(|d| corner_at(a, b, d));
+                let curves = curves.filter(|(.., off)| *off <= tolerance);
+                quicker(std::iter::once(found.clone()).chain(curves), legs, limits)
+            }
+        };
+    }
+    all
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -829,6 +931,9 @@ mod tests {
         assert!((off - 1.0 / 15.0).abs() < 1e-6, "{off}");
     }
 
+    /// A feed (m/s) at which a corner's rounding is quicker than a stop at it (`corner_time`).
+    const FEED: f64 = 0.02;
+
     /// A corner between a line and an arc is rounded within the corner tolerance, no longer stopped at. The line runs
     /// along +x to (0.1, 0); the arc of radius 1 m around (-0.9, 0) leaves there along +y, counter-clockwise: a right
     /// angle. Between two lines a right angle is rounded from d = 16 tolerance / 3 before the corner to d after it, its
@@ -841,7 +946,8 @@ mod tests {
         let axes = axes();
         let pieces = parse("line,0.1,0.0\narc,0.0950041652780258,0.0998334166468282,-0.9,0.0,ccw").unwrap();
         let tolerance = Tolerance { path: 0.0, corner: 1e-4 };
-        let (geo, off) = geometry(&axes, &[0.0, 0.0], &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, off, _) =
+            geometry_fed(&axes, &[0.0, 0.0], &pieces, &[FEED; 2], tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         assert_eq!(geo.len(), 3, "line, curve, arc");
         let d = 0.1 - geo[0].length();
         assert!((d / (16e-4 / 3.0) - 1.0).abs() < 0.025, "{d} m");
@@ -851,13 +957,13 @@ mod tests {
         assert!(size(&curve.at(0.0)[2]) < 1e-6 && (size(&curve.at(curve.length())[2]) - 1.0).abs() < 1e-3);
         assert!(!corner(&geo[0], &geo[1]) && !corner(&geo[1], &geo[2]));
         // The plan passes the junctions at speed and ends on the arc's end.
-        let points = plan(&axes, &[0.0, 0.0], &pieces, 1e-3, tolerance, ARC_SLACK).unwrap();
+        let points = plan_at(&axes, &[0.0, 0.0], &pieces, 1e-3, tolerance, ARC_SLACK, FEED).unwrap();
         let at = |p: &(f64, Vec<f64>)| (p.1[0] - 0.1).abs() + p.1[1].abs();
         let near = points.windows(2).min_by(|a, b| at(&a[0]).total_cmp(&at(&b[0]))).unwrap();
         assert!(distance(&near[0].1, &near[1].1) > 1e-5, "stops at the corner");
         assert!(distance(&points[points.len() - 1].1, &[0.0950041652780258, 0.0998334166468282]) < 1e-9);
         // Without a corner tolerance it stays a corner.
-        let (stopped, _) = geometry(&axes, &[0.0, 0.0], &pieces, 0.0, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (stopped, _) = geometry(&axes, &[0.0, 0.0], &pieces, 0.0, &axis_limits(&axes), ARC_SLACK).unwrap();
         assert!(stopped.len() == 2 && corner(&stopped[0], &stopped[1]));
     }
 
@@ -894,7 +1000,7 @@ line,0.6,0.05",
             }
         };
         let curves = |tolerance: f64| -> Vec<f64> {
-            let geo = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap().0;
+            let geo = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap().0;
             geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).collect()
         };
         for (tolerance, by_hand, length, speed) in [(1e-4, 1e-4, 0.01549, 0.3957), (1e-3, 0.1067e-3, 0.016, 0.4)] {
@@ -963,7 +1069,7 @@ arc,0.35,0.35,0.35,0.4,cw
 line,0.1,0.35";
         for (text, end) in [(s_curve, [0.7, 0.35]), (same_way, [0.1, 0.35])] {
             let pieces = parse(text).unwrap();
-            let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+            let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
             assert_eq!(geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).count(), 3, "{text}");
             // The tighter arc is the one that moves in by the whole tolerance.
             assert!((reported - tolerance).abs() < 1e-12, "{reported}");
@@ -1020,7 +1126,7 @@ line,0.1,0.35";
             plane: None,
         };
         let pieces = [Piece::Line(vec![0.2, 0.2]), arc(p1, c1), arc(p2, c2), Piece::Line(end.to_vec())];
-        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         let turned: f64 = geo
             .iter()
             .map(|g| match g {
@@ -1068,7 +1174,7 @@ line,0.1,0.35";
             ("line,0.5,0.35\narc,0.6,0.25,0.5,0.25,cw\nline,0.7,0.25", [0.7, 0.25]),
         ] {
             let pieces = parse(text).unwrap();
-            let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+            let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
             let curves: Vec<f64> = geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).collect();
             assert!(curves.len() == 1 && (curves[0] / 0.01549 - 1.0).abs() < 5e-3, "{text}: curves {curves:?}");
             assert!(
@@ -1147,7 +1253,7 @@ line,0.1,0.35";
         let Geo::Spline { c, .. } = &geo[1] else { panic!("a spline span") };
         let [d, d2, _] = poly_rates(c, 0.0);
         assert!((d[0] - 1.0).abs() < 1e-12 && d[1].abs() < 1e-12 && (d2[1] - 10.0).abs() < 1e-9, "{d:?} {d2:?}");
-        let (eased, reported) = geometry(&axes, &start, &pieces, 1e-4, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (eased, reported) = geometry(&axes, &start, &pieces, 1e-4, &axis_limits(&axes), ARC_SLACK).unwrap();
         let Geo::Spline { h: l, .. } = &eased[1] else { panic!("the eased part") };
         assert!(
             eased.len() == 3 && (l - 0.024056).abs() < 1e-5 && (reported - 1e-4).abs() < 1e-12,
@@ -1200,8 +1306,8 @@ line,0.1,0.35";
     /// at most that times the angle it turns. And it turns by as much (a lost or added turn shows here).
     fn assert_blend_keeps_the_path(start: &[f64], pieces: &[Piece], tolerance: f64, what: &str) {
         let axes = axes();
-        let (given, _) = geometry(&axes, start, pieces, 0.0, &axis_speed(&axes), ARC_SLACK).unwrap();
-        let (planned, reported) = geometry(&axes, start, pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (given, _) = geometry(&axes, start, pieces, 0.0, &axis_limits(&axes), ARC_SLACK).unwrap();
+        let (planned, reported) = geometry(&axes, start, pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         let ((given_length, given_turn), (planned_length, planned_turn)) =
             (length_and_turning(&given), length_and_turning(&planned));
         let curves: f64 = planned.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).sum();
@@ -1235,9 +1341,10 @@ line,0.1,0.35";
             Piece::Line(vec![end[0] + 0.1 * a2.sin(), end[1] - 0.1 * a2.cos()]),
         ];
         let axes = axes();
-        let given =
-            length_and_turning(&geometry(&axes, &[0.45, 0.55], &pieces, 0.0, &axis_speed(&axes), ARC_SLACK).unwrap().0)
-                .0;
+        let given = length_and_turning(
+            &geometry(&axes, &[0.45, 0.55], &pieces, 0.0, &axis_limits(&axes), ARC_SLACK).unwrap().0,
+        )
+        .0;
         assert!((given - (0.05 + 0.05 * (4.0 + std::f64::consts::PI + 0.05) + 0.1)).abs() < 1e-9, "{given} m");
         assert_blend_keeps_the_path(&[0.45, 0.55], &pieces, 1e-4, "two arcs on one circle");
     }
@@ -1320,7 +1427,7 @@ line,0.1,0.35";
         end: &[f64],
         what: &str,
     ) -> Vec<(f64, Vec<f64>)> {
-        let (cycle, given) = (1e-3, geometry(axes, start, pieces, 0.0, &axis_speed(axes), ARC_SLACK).unwrap().0);
+        let (cycle, given) = (1e-3, geometry(axes, start, pieces, 0.0, &axis_limits(axes), ARC_SLACK).unwrap().0);
         let reported = deviation(axes, start, pieces, tolerance, ARC_SLACK).unwrap();
         assert!(reported > 0.0 && reported <= tolerance * (1.0 + 1e-9), "{what}: {reported} m reported");
         let (points, before) = (
@@ -1387,7 +1494,7 @@ line,0.1,0.35";
         let (axes, tolerance) = (axes3(), 1e-4);
         let (start, pieces, [c, e1, e2]) = tilted_path();
         let normal = cross3(e1, e2);
-        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         assert!((reported - 1e-4).abs() < 1e-12, "{reported} m reported, 0.1 mm by hand");
         let curves: Vec<f64> = geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).collect();
         assert!(
@@ -1429,7 +1536,7 @@ line,0.1,0.35";
             ],
         ]
         .concat();
-        let (geo, _) = geometry(&axes, &start, &more, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, _) = geometry(&axes, &start, &more, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         assert_eq!(geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).count(), 4);
         assert_no_steps(&geo, "two planes");
         assert_blend_runs_within(&axes, &start, &more, tolerance, &end, "two planes");
@@ -1453,7 +1560,7 @@ arc,0.58,0.13,0.58,0.15,cw
 line,0.3,0.13",
         )
         .unwrap();
-        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         let curves: Vec<f64> = geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).collect();
         assert_eq!(curves.len(), 4);
         println!("curves {curves:?} m");
@@ -1481,7 +1588,7 @@ line,0.3,0.13",
             ("arc,0.4,0.4,0.3,0.4,cw\narc,0.35,0.35,0.35,0.4,cw\nline,0.1,0.35", [0.1, 0.35]),
         ] {
             let pieces = parse(text).unwrap();
-            let (geo, _) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+            let (geo, _) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
             assert_eq!(geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).count(), 2, "{text}");
             let [from, dir, _] = geo[0].at(0.0);
             assert!(distance(&from, &start) < 1e-12 && distance(&dir, &[1.0, 0.0]) < 1e-12, "{text}: {from:?} {dir:?}");
@@ -1499,7 +1606,7 @@ line,0.3,0.13",
     fn an_arc_fixed_at_one_end_that_turns_three_quarters_gets_its_curve() {
         let (axes, start, tolerance) = (axes(), [0.1, 0.35], 1e-4);
         let pieces = parse("line,0.5,0.35\narc,0.4,0.25,0.5,0.25,cw").unwrap();
-        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, reported) = geometry(&axes, &start, &pieces, tolerance, &axis_limits(&axes), ARC_SLACK).unwrap();
         let curves: Vec<f64> = geo.iter().filter(|g| matches!(g, Geo::Clothoid { .. })).map(Geo::length).collect();
         assert!(curves.len() == 1 && (curves[0] / 0.010954 - 1.0).abs() < 5e-3, "{curves:?}, 10.95 mm by hand");
         assert!((reported / 1e-4 - 1.0).abs() < 1e-3 && reported <= tolerance, "{reported} m reported, 0.1 mm by hand");
@@ -1519,7 +1626,8 @@ line,0.3,0.13",
         let (axes, start, e) = (axes(), [0.1, 0.1], 1e-3);
         let pieces = parse("line,0.5,0.1\nline,0.5,0.5").unwrap();
         let rounded = Tolerance { path: 0.0, corner: e };
-        let (geo, reported) = geometry(&axes, &start, &pieces, rounded, &axis_speed(&axes), ARC_SLACK).unwrap();
+        let (geo, reported, _) =
+            geometry_fed(&axes, &start, &pieces, &[FEED; 2], rounded, &axis_limits(&axes), ARC_SLACK).unwrap();
         let (d, radius) = (16.0 * e / 3.0, 16.0 * 2f64.sqrt() * e / 9.0);
         assert!((d - 5.3333e-3).abs() < 1e-7 && (radius - 2.5142e-3).abs() < 1e-7);
         assert!((reported - e).abs() < 1e-12, "{reported} m reported");
@@ -1539,7 +1647,7 @@ line,0.3,0.13",
         let step = |points: &[(f64, Vec<f64>)]| {
             points[5..points.len() - 5].windows(2).map(|w| distance(&w[0].1, &w[1].1)).fold(f64::INFINITY, f64::min)
         };
-        let points = plan(&axes, &start, &pieces, 1e-3, rounded, ARC_SLACK).unwrap();
+        let points = plan_at(&axes, &start, &pieces, 1e-3, rounded, ARC_SLACK, FEED).unwrap();
         let furthest = points.iter().map(|(_, p)| (0.5 - p[0]).min(p[1] - 0.1).max(0.0)).fold(0.0, f64::max);
         let stopped = plan(&axes, &start, &pieces, 1e-3, 0.0, ARC_SLACK).unwrap();
         assert!(furthest <= e * (1.0 + 1e-9) && step(&points) > 1e-6 && step(&stopped) < 1e-7, "{furthest} m off");
@@ -1574,10 +1682,12 @@ line,0.3,0.13",
             .iter()
             .map(|(start, first)| {
                 let pieces = [first.clone(), second.clone()];
-                let (geo, off) = geometry(&axes, start, &pieces, tolerance, &axis_speed(&axes), ARC_SLACK).unwrap();
+                let (feed, limits) = (5.0 * FEED, axis_limits(&axes));
+                let (geo, off, _) =
+                    geometry_fed(&axes, start, &pieces, &[feed; 2], tolerance, &limits, ARC_SLACK).unwrap();
                 assert_eq!(geo.len(), 3, "arc, curve, arc");
                 assert!((0.97e-4..=1.0e-4).contains(&off), "{off} m");
-                let points = plan(&axes, start, &pieces, 1e-3, tolerance, ARC_SLACK).unwrap();
+                let points = plan_at(&axes, start, &pieces, 1e-3, tolerance, ARC_SLACK, feed).unwrap();
                 // The slowest step within 5 mm of the junction is a speed, not a stop.
                 let junction = [0.0, 0.0, -0.9];
                 let slowest = points

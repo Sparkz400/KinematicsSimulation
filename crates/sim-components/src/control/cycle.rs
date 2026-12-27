@@ -84,6 +84,9 @@ const TORQUE_TOP: f64 = 3.0;
 const CRAWL: f64 = 32.0;
 const LEAST: f64 = 1.0 / (CRAWL * CRAWL);
 
+/// How much slower the first plan is passed to see whether a belt pulley's bearing gains by it.
+const SLOWER: f64 = 1.1;
+
 /// The share of its limit that the search aims a check at, and the one from which on it counts as used up: within 2 %
 /// of the limit, and so within 1 % of the time of a move.
 const AIM: f64 = 0.99;
@@ -314,7 +317,8 @@ impl<'a> Tally<'a> {
                 x if x < 0.0 => load * efficiency,
                 _ => load,
             };
-            let shaft = inertia * alpha[m] + through + steady[m];
+            let beside = self.limits.attached.get(m).map_or(0.0, |more| more * alpha[m]);
+            let shaft = inertia * alpha[m] + through + steady[m] + beside;
             let (current, heating) = p.steady_currents(kept * (shaft + p.iron_drag(w[m])), w[m]);
             let loss = p.resistance_at(p.rated_rise) * (heating / kept).powi(2);
             // The winding takes and feeds back at its own back-EMF constant, as the run's does (`Drive::winding_stepped`).
@@ -507,6 +511,20 @@ fn search<T>(
         }
     }
     let (first_load, kept) = judged;
+    // A belt pulley's bearing that slowing only harms (its film thins) is judged with nothing kept back before the
+    // budgets slow the cycle for it: they would go down until so little is run that the hours come of standing still.
+    let bearings = |mut load: CycleLoad, by: f64| {
+        load.motors.iter_mut().filter_map(|m| m.radial_load_equivalent.as_mut()).for_each(|f| *f *= by);
+        load
+    };
+    let only_bearings = passes(&over(&bearings(first_load.clone(), 0.0))?);
+    let worst = |used: &Knobs| used.iter().map(|(_, used)| *used).fold(0.0, f64::max);
+    if only_bearings && passes(&over(&bearings(first_load.clone(), 1.0 / LIFE_KEPT))?) {
+        let slower = over(&load(&first, kept, SLOWER))?;
+        if worst(&slower) > worst(&used) {
+            return Ok((Vec::new(), first));
+        }
+    }
     // What of its top a motor uses without a budget: the parabola's RMS torque is 1 / sqrt(3) of the one it starts with.
     let start = |(kind, motor): Knob| {
         let share = |m: usize| {

@@ -581,6 +581,10 @@ impl Mechanism for Indexer {
         .collect()
     }
 
+    /// The driver runs in the table's wheel; the stations turn with the table and with each other.
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        Some("own-parts-cam")
+    }
     /// The stations' fixtures and the parts on them: what turns with the table and can hit an obstacle (the table
     /// itself is a cylinder, which no collision box stands for).
     fn collision_parts(&self) -> &'static [&'static str] {
@@ -704,7 +708,11 @@ impl Mechanism for Indexer {
         };
         let far = r.max(-centre[0]);
         // The frame: the base plate, the column's bearing, and what holds the driver.
-        parts.push(block("base", [-far - 0.15, back, -r - 0.1], [r, back + 0.03, r + 0.1], GREY));
+        // Down past a motor that hangs under its driver, whose drive is 0.2 m long.
+        let hangs = if motor_rot == d::UPRIGHT { 0.1 } else { 0.22 };
+        let low = (-r - 0.1).min(motor_at[2] - hangs);
+        parts.push(block("base", [-far - 0.15, back, low], [r, back + 0.03, r + 0.1], GREY));
+        d::wall_feet(&mut parts, [-far - 0.09, r - 0.06], [back, back + 0.03], low, [0.2, 0.2]);
         parts.push(shaft("column-bearing", [0.0, 0.0], [level + 0.05, back], 0.06, 0.0));
         let edge = [[-far - 0.1, back - 0.01, motor_at[2] - 0.1], [-far - 0.18, back + 0.02, motor_at[2] - 0.1]];
         motor(&mut parts, &motor_rot, motor_at, rotors[0], &edge);

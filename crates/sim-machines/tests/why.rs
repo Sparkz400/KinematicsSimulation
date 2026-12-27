@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod per_machine;
+mod hand;
 
 use sim_components::why::{Cause, answer, by_cause, standing, time_shares};
 use sim_machines::find;
@@ -71,7 +72,7 @@ fn a_cycle_with_no_checks_is_not_a_passing_lever() {
 #[test]
 fn where_a_check_fails_the_levers_bring_it_back() {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set_text("mass.payload_kg = 30.0").unwrap();
     let answer = answer(entry, &cfg).unwrap();
     assert!(!answer.base.passes(), "{:?}", answer.base);

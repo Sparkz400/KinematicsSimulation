@@ -42,9 +42,11 @@ fn the_runs_after_the_first_that_is_enough_are_stopped() {
     let third = std::sync::atomic::AtomicBool::new(false);
     let work = |run: usize| match run {
         0 => 0,
-        // Slower than the third, which is enough, too: 50 ms were not under load, where it had not begun yet.
+        // Slower than the third, which is enough, too: 50 ms were not under load, where it had not begun yet. Not for
+        // ever: where other processes hold the slots there is one worker, and the third waits for this run.
         1 => {
-            while !third.load(Relaxed) {
+            let begun = std::time::Instant::now();
+            while !third.load(Relaxed) && begun.elapsed().as_secs() < 5 {
                 std::thread::yield_now();
             }
             1
@@ -55,7 +57,8 @@ fn the_runs_after_the_first_that_is_enough_are_stopped() {
         }
         _ => endless(),
     };
-    assert_eq!(on_all_cores_until(4, work, |n| *n > 0), [Some(0), Some(1), Some(2), None]);
+    let runs = on_all_cores_until(4, work, |n| *n > 0);
+    assert_eq!(runs, [Some(0), Some(1), third.load(Relaxed).then_some(2), None]);
     let progress = std::sync::Arc::new(Progress::default());
     let stop = progress.clone();
     std::thread::spawn(move || stop.cancel.store(true, Relaxed));

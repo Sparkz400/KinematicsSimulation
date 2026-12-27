@@ -69,7 +69,7 @@ impl Model {
     pub fn perform(&mut self) {
         self.history = History::new(HISTORY);
         self.command(match &self.path_run {
-            Some(run) => Command::Trajectory(run.points.clone()),
+            Some(run) => run.command.clone(),
             None => Command::StartCycle,
         });
     }

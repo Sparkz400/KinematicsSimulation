@@ -2,6 +2,10 @@
 //! written to the terminal by the screenshot hook (`SIM_APP_FRAMES`).
 
 use crate::*;
+use bevy::app::{TaskPoolOptions, TaskPoolPlugin};
+use bevy::diagnostic::{Diagnostic, DiagnosticsStore};
+use bevy::render::render_resource::PollType;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -23,6 +27,11 @@ pub const PARTS: [&str; 7] = [
     "ui-frames-render",
     "ui-frames-input",
 ];
+
+/// The most frames the card may have waiting. A slow one falls behind where nothing holds the renderer to the screen's
+/// rate, and each frame's buffers are held until it is drawn: Windows' software renderer on two cores filled 37 GB with
+/// the first sixty (27 December 2026).
+const AHEAD: usize = 2;
 
 /// The shares of the frames that took no longer than the columns' values, and those columns' text keys.
 pub const SHARES: [(f64, &str); 4] =
@@ -63,88 +72,103 @@ pub fn late_frames(ms: impl Iterator<Item = f64>) -> (usize, usize) {
     (count, worst)
 }
 
-/// Ignore single stalls. There are at most two transitions until the run
-/// pauses. In particular, never resize in response to a single slow redraw.
+/// A frame of the card's that is this long is about to be late, and one this short at the next larger size has room for it.
+const BUSY_MS: f64 = 0.9 * BUDGET_MS;
+const ROOM_MS: f64 = 0.75 * BUDGET_MS;
+/// How much of the view's width and height one step takes away, and how many steps there are: down to 55 %, which at high
+/// quality is 0.83 of the screen's own pixels.
+const STEP: f32 = 0.05;
+const STEPS: usize = 9;
+/// Frames in a row that must be too long for a step down, and that must have room (one second) for a step up.
+const DOWN: usize = 8;
+const UP: usize = 60;
+
+fn share(less: usize) -> f32 {
+    1.0 - STEP * less as f32
+}
+
+/// How sharp the view is drawn while something moves, by how long the graphics card works on a frame. Nothing else follows
+/// it: lamps, shadows, the mirror and the passes stay as the quality has them, since each of them seen to go or come is a
+/// jump. And only the card's own time counts: where a frame waits for the processor fewer pixels do not help.
 #[derive(Default)]
 pub struct Adaptive {
-    running: bool,
-    consecutive: usize,
-    recent: u32,
-    hitches: u64,
-    pub reduced: bool,
-    settle: usize,
-    pub scaled: bool,
+    /// Steps taken away.
+    less: usize,
+    /// Frames in a row that were too long, or had room.
+    over: usize,
+    under: usize,
+    /// Frames until the camera counts as standing.
     quiet: usize,
 }
 
 impl Adaptive {
+    /// The share of the quality's own width and height that is drawn.
+    pub fn share(&self) -> f32 {
+        share(self.less)
+    }
+
     pub fn moving(&self) -> bool {
         self.quiet > 0
     }
 
-    // Defer the full-size reflection and supersampling until the camera
-    // settles. A busy renderer gets a bounded extra grace period.
-    fn change(&mut self, changed: bool, ready: bool) {
-        if changed {
-            self.quiet = 12;
-        } else if self.quiet > 0 {
-            self.quiet = self.quiet.saturating_sub(if ready { 2 } else { 1 });
-        }
+    fn change(&mut self, changed: bool) {
+        self.quiet = if changed { 12 } else { self.quiet.saturating_sub(1) };
     }
 
-    fn observe_view(&mut self, enabled: bool, ms: f64, rect: [f32; 4], dpi: f32) {
-        self.observe(enabled, ms);
-        // Avoid allocating a supersampled playback target larger than
-        // UHD only to discard it after a run of expensive frames. The
-        // budget refers to the 3D view in physical pixels, excluding UI.
-        if enabled && !self.reduced {
-            let [left, top, right, bottom] = rect;
-            let scale = dpi * stage::Quality::High.oversize();
-            let size = Vec2::new(right - left, bottom - top) * scale;
-            if size.x.round() * size.y.round() > 3840. * 2160. {
-                self.reduce();
-            }
-        }
-    }
-
-    fn observe(&mut self, enabled: bool, ms: f64) {
+    /// Takes in a frame: whether anything moves in it, and how long the card worked, where it tells. At rest the view goes
+    /// back to its full sharpness, a step at a time as it left it.
+    fn observe(&mut self, enabled: bool, running: bool, card: Option<f64>) {
         if !enabled {
-            *self = Self::default();
-        } else if !self.running {
-            // The interval ending at the first running frame belongs to the
-            // paused view (possibly a long export or a window resize).
-            self.running = true;
-        } else if self.settle > 0 {
-            self.settle -= 1;
-        } else if !self.scaled {
-            self.consecutive = if ms > BUDGET_MS * 1.1 { self.consecutive + 1 } else { 0 };
-            // Some views stay just below the first threshold with occasional fast
-            // frames. Count 5 % overruns in a rolling 30-frame mask as well.
-            self.recent = ((self.recent << 1) | u32::from(ms > 17.5)) & ((1 << 30) - 1);
-            // The 4K run also showed frequent groups of only one to
-            // three late frames. Count substantial misses across a second
-            // at 60 Hz. Require one in each outer quarter of the window,
-            // so that a single short burst cannot trigger a resize.
-            self.hitches = ((self.hitches << 1) | u64::from(ms > 20.)) & ((1 << 60) - 1);
-            let recurring =
-                self.hitches.count_ones() >= 6 && self.hitches >> 45 != 0 && self.hitches & ((1 << 15) - 1) != 0;
-            if self.consecutive >= 12 || self.recent.count_ones() >= 24 || recurring {
-                // First drop the reflection and supersampling. Ignore the
-                // next 30 frames (pipeline change). Only sustained overload
-                // after that warrants a smaller target (64% of the pixels).
-                self.reduce();
-            }
+            (self.less, self.over, self.under) = (0, 0, 0);
+            return;
+        }
+        // The card's time goes with the pixels, with the square of the width.
+        let room = |ms: f64| ms * f64::from(share(self.less.saturating_sub(1)) / share(self.less)).powi(2) < ROOM_MS;
+        let over = running && card.is_some_and(|ms| ms > BUSY_MS);
+        let under = self.less > 0 && (!running || card.is_some_and(room));
+        self.over = if over { self.over + 1 } else { 0 };
+        self.under = if under { self.under + 1 } else { 0 };
+        if self.over >= DOWN && self.less < STEPS {
+            (self.less, self.over) = (self.less + 1, 0);
+        } else if self.under >= if running { UP } else { DOWN } {
+            (self.less, self.under) = (self.less - 1, 0);
         }
     }
+}
 
-    fn reduce(&mut self) {
-        self.scaled = self.reduced;
-        self.reduced = true;
-        self.settle = 30;
-        self.recent = 0;
-        self.hitches = 0;
-        self.consecutive = 0;
+/// How long the card worked on the newest frame it has told of, in ms: its passes, those inside another one with that one.
+/// `None` where it tells nothing (Metal) or nothing new.
+fn card_ms(store: &DiagnosticsStore) -> Option<f64> {
+    let passes = || {
+        store.iter().filter(|d| {
+            d.path().as_str().strip_suffix("/elapsed_gpu").is_some_and(|pass| pass.matches('/').count() == 1)
+        })
+    };
+    let newest = passes().filter_map(|d| Some(d.measurement()?.time)).max()?;
+    // A pass that ran for several cameras has as many times of the same moment.
+    let of_it = |d: &Diagnostic| d.measurements().filter(|m| m.time == newest).map(|m| m.value).sum::<f64>();
+    (newest.elapsed().as_millis() < 500).then(|| passes().map(of_it).sum())
+}
+
+/// Puts the window's thread and the renderer's a step before other programs' (`threads::go_first`). Not for the pictures
+/// made on the side (`shoot`), which nobody waits for frame by frame.
+pub fn go_first(app: &mut App) {
+    sim_app::threads::go_first();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        // One that has the world to itself runs on the thread that drives the renderer.
+        render.add_systems(Render, |_: &mut World, mut done: Local<bool>| {
+            if !std::mem::replace(&mut *done, true) {
+                sim_app::threads::go_first();
+            }
+        });
     }
+}
+
+/// Bevy's workers, which every frame waits for, a step before other programs' too.
+pub fn workers() -> TaskPoolPlugin {
+    let mut options = TaskPoolOptions::default();
+    options.compute.on_thread_spawn = Some(Arc::new(sim_app::threads::go_first));
+    TaskPoolPlugin { task_pool_options: options }
 }
 
 /// Covers early returns from picking and dragging, including a missed pick.
@@ -192,7 +216,7 @@ fn begin(
     mut state: ResMut<State>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut last: Local<Option<(Orbit, [f32; 4], f32, bool)>>,
-    programs: Option<Res<stage::Programs>>,
+    passes: Option<Res<DiagnosticsStore>>,
 ) {
     let times = &mut *times;
     let now = Instant::now();
@@ -202,14 +226,15 @@ fn begin(
         let enabled = state.overlays.adaptive
             && state.overlays.quality == stage::Quality::High
             && state.posed.is_none()
+            && !(state.overlays.steady && state.overlays.can_steady())
             && !live::on(&state);
         let rect = state.view_rect;
         let dpi = windows.single().map_or(1., |window| window.scale_factor());
         let current = (state.orbit, rect, dpi, state.model.paused);
         let changed = last.replace(current) != Some(current) || state.seen != Some(state.orbit);
-        state.adaptive.change(changed, programs.is_none_or(|p| p.ready()));
-        let running = enabled && (!state.model.paused || state.adaptive.moving());
-        state.adaptive.observe_view(running, times.now[0], rect, dpi);
+        state.adaptive.change(changed);
+        let running = !state.model.paused || state.adaptive.moving();
+        state.adaptive.observe(enabled, running, passes.and_then(|p| card_ms(&p)));
         times.rows.push_back(times.now);
         let over = times.rows.len().saturating_sub(KEPT);
         times.rows.drain(..over);
@@ -249,6 +274,15 @@ pub fn add(app: &mut App) {
     if let Some(app) = app.get_sub_app_mut(RenderApp) {
         let started = Arc::new(std::sync::Mutex::new(None::<Instant>));
         let begun = started.clone();
+        let mut sent = VecDeque::new();
+        let keep_pace = move |queue: Res<RenderQueue>, card: Res<RenderDevice>| {
+            sent.push_back(queue.submit([]));
+            if sent.len() > AHEAD {
+                // A card that is lost is told by the renderer.
+                let _ = card.poll(PollType::Wait { submission_index: sent.pop_front(), timeout: None });
+            }
+        };
+        app.add_systems(Render, keep_pace.after(RenderSystems::Render).before(RenderSystems::Cleanup));
         app.add_systems(
             Render,
             (
@@ -295,114 +329,78 @@ pub fn text(times: &FrameTimes, title: &str, tr: &dyn Fn(&str) -> String) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::diagnostic::DiagnosticMeasurement;
 
     #[test]
-    fn moving_camera_keeps_the_native_target_until_settled() {
-        for (ready, frames) in [(true, 6), (false, 12)] {
-            let mut a = Adaptive::default();
-            a.change(true, ready);
-            for _ in 0..frames {
-                assert!(a.moving());
-                a.observe_view(true, 10., [0., 0., 3140., 1858.], 1.);
-                assert!(a.reduced && !a.scaled);
-                a.change(false, ready);
-            }
-            assert!(!a.moving());
-            a.observe(false, 1.);
-            assert!(!a.reduced);
-        }
-    }
-    #[test]
-    fn stalls_are_counted_in_time_order_and_quality_recovers_at_rest() {
+    fn late_frames_are_counted_in_time_order() {
         assert_eq!(late_frames([18., BUDGET_MS, 20., 22., 17., 10., 19.].into_iter()), (5, 3));
-        let mut a = Adaptive::default();
-        a.observe(true, 2000.); // A pause cannot use up one of the twelve frames.
-        for _ in 0..11 {
-            a.observe(true, 20.);
-        }
-        assert!(!a.reduced);
-        a.observe(true, 20.);
-        a.observe(true, 8.);
-        assert!(a.reduced);
-        a.observe(false, 20.);
-        assert!(!a.reduced);
     }
 
+    /// By hand: a card that needs 24 ms for the whole view needs 24 s^2 for a share s of its width. Above 15 ms (0.9 of 1/60
+    /// s) it steps down: at 0.80 it takes 15.36, at 0.75 13.5, which is where it stays, since the step back up would take
+    /// 15.36 and there is room below 12.5 only. Five steps of eight frames each.
     #[test]
-    fn sustained_small_overruns_reduce_quality_but_vsync_jitter_does_not() {
+    fn the_view_gets_as_much_smaller_as_the_card_needs() {
+        let mut a = Adaptive::default();
+        let mut frames = 0;
+        while a.less < 5 {
+            let before = a.less;
+            a.observe(true, true, Some(24.0 * f64::from(a.share()).powi(2)));
+            assert!(a.less <= before + 1, "a step at a time");
+            frames += 1;
+            assert!(frames < 100);
+        }
+        assert_eq!(frames, 5 * DOWN);
+        for _ in 0..1000 {
+            a.observe(true, true, Some(24.0 * f64::from(a.share()).powi(2)));
+            assert!((a.share() - 0.75).abs() < 1e-6);
+        }
+        // At rest it is drawn in full again, a step at a time as well.
+        (0..5 * DOWN).for_each(|_| a.observe(true, false, Some(24.0)));
+        assert_eq!(a.share(), 1.0);
+    }
+
+    /// Late frames of a processor that is busy elsewhere take no sharpness: the card worked 3 ms on each. Nor does a card
+    /// that does not tell, nor single long frames.
+    #[test]
+    fn only_the_cards_own_time_takes_sharpness() {
         let mut a = Adaptive::default();
         for i in 0..600 {
-            a.observe(true, if i % 2 == 0 { 17. } else { 18. });
+            a.observe(true, true, [Some(3.0), None, Some(40.0)][i % 3]);
+            assert_eq!(a.share(), 1.0);
         }
-        assert!(!a.reduced);
-        a.observe(false, 0.);
-        a.observe(true, 2000.);
-        for i in 0..30 {
-            a.observe(true, if i % 5 == 0 { 16. } else { 18. });
-            assert_eq!(a.reduced, i == 29);
-        }
-        a.observe(false, 20.);
-        a.observe(true, 18.);
-        assert!(!a.reduced);
+        (0..600).for_each(|_| a.observe(true, true, None));
+        assert_eq!(a.share(), 1.0);
+        // Never below the least, and in full at once where the mode is switched off.
+        (0..1000).for_each(|_| a.observe(true, true, Some(90.0)));
+        assert!((a.share() - 0.55).abs() < 1e-6);
+        a.observe(false, true, Some(90.0));
+        assert_eq!(a.share(), 1.0);
     }
 
+    /// By hand: two cameras' passes of 2 and 3 ms and one of 1 ms, all of the newest frame, make 6; the pass inside another
+    /// (its path one longer), the processor's times and the frame before do not count.
     #[test]
-    fn repeated_hitches_in_two_windows_count_but_a_single_burst_does_not() {
-        let mut a = Adaptive::default();
-        a.observe(true, 2000.);
-        for i in 0..120 {
-            a.observe(true, if i < 10 { 22. } else { 10. });
-        }
-        assert!(!a.reduced);
-        for scaled in [false, true] {
-            for i in 1..=60 {
-                a.observe(true, if i % 10 == 0 { 22. } else { 10. });
+    fn the_cards_time_is_the_sum_of_a_frames_passes() {
+        let mut store = DiagnosticsStore::default();
+        assert_eq!(card_ms(&store), None);
+        let now = Instant::now();
+        let before = now - std::time::Duration::from_millis(16);
+        for (path, ms, time) in [
+            ("render/opaque/elapsed_gpu", 7.0, before),
+            ("render/opaque/elapsed_gpu", 2.0, now),
+            ("render/opaque/elapsed_gpu", 3.0, now),
+            ("render/smaa/elapsed_gpu", 1.0, now),
+            ("render/smaa/edges/elapsed_gpu", 0.5, now),
+            ("render/smaa/elapsed_cpu", 9.0, now),
+        ] {
+            let path = bevy::diagnostic::DiagnosticPath::new(path);
+            if store.get(&path).is_none() {
+                store.add(Diagnostic::new(path.clone()));
             }
-            assert!(a.reduced);
-            assert_eq!(a.scaled, scaled);
-            for _ in 0..30 {
-                a.observe(true, 10.);
-            }
+            store.get_mut(&path).unwrap().add_measurement(DiagnosticMeasurement { time, value: ms });
         }
-        a.observe(false, 0.);
-        for i in 0..180 {
-            a.observe(true, if i % 30 == 0 { 30. } else { 10. });
-        }
-        assert!(!a.reduced);
-    }
-
-    #[test]
-    fn large_views_start_at_native_resolution_when_adaptive_playback_is_enabled() {
-        let mut a = Adaptive::default();
-        // 2560×1440 at 1.5x exactly fills the 3840×2160 pixel budget.
-        // On a 2x display even a 1570×929 panel would need 4710×2787.
-        a.observe_view(true, 10., [20., 10., 2580., 1450.], 1.);
-        assert!(!a.reduced);
-        let panel = [50., 20., 1620., 949.];
-        a.observe_view(true, 10., panel, 2.);
-        assert!(a.reduced && !a.scaled);
-        a.observe_view(false, 10., panel, 2.);
-        assert!(!a.reduced && !a.scaled);
-        a.observe_view(true, 10., panel, 2.);
-        assert!(a.reduced && !a.scaled);
-        for _ in 0..30 {
-            a.observe_view(true, 45., panel, 2.);
-        }
-        assert!(!a.scaled);
-    }
-
-    #[test]
-    fn scaling_only_after_a_second_sustained_overload() {
-        let mut a = Adaptive::default();
-        for _ in 0..(1 + 12 + 30 + 11) {
-            a.observe(true, 23.0);
-            assert!(!a.scaled);
-        }
-        assert!(a.reduced);
-        a.observe(true, 23.);
-        assert!(a.scaled);
-        a.observe(false, 23.);
-        assert!(!a.scaled && !a.reduced);
+        assert_eq!(card_ms(&store), Some(6.0));
     }
 
     /// The middle pair is 50 and 51. The 95th and 99th samples are 95 and 99.

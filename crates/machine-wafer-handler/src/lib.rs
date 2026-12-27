@@ -43,7 +43,7 @@
 use sim_components::catalog::motor_config;
 use sim_components::chain::generalized_eigen;
 use sim_components::joint::RotaryJoint;
-use sim_components::mech::{GearTorque, ThermalFeedback};
+use sim_components::mech::{GearTorque, Gearbox, ThermalFeedback};
 use sim_components::transmission::BallScrew;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, Mode, MotorInfo, Part,
@@ -80,7 +80,9 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 7] = [
+pub const HAND_VALUES: [&str; 15] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 9.3e-6",
     "screw.nominal_diameter_m = 0.016",
     "screw.root_diameter_m = 0.0135",
     "screw.nut_stiffness_n_m = 2.0e+08",
@@ -88,6 +90,13 @@ pub const HAND_VALUES: [&str; 7] = [
     "screw.dynamic_load_rating_n = 7000.0",
     "screw.static_load_rating_n = 12000.0",
     "screw.max_dn = 70000.0",
+    "gearbox.stiffness_nm_rad = 25000.0",
+    "gearbox.stiffness_k2_nm_rad = 25000.0",
+    "gearbox.stiffness_k3_nm_rad = 25000.0",
+    "gearbox.3.stiffness_nm_rad = 3000.0",
+    "gearbox.3.stiffness_k2_nm_rad = 3000.0",
+    "gearbox.3.stiffness_k3_nm_rad = 3000.0",
+    "gearbox.3.damping_nm_s_rad = 0.2",
 ];
 
 /// The shipped config with `HAND_VALUES`: the gearbox's drag and lost motion and the shaft's breaking away, on here since
@@ -1466,6 +1475,13 @@ impl Machine for WaferHandler {
         self.joints.iter_mut().chain([&mut self.lift.joint]).map(|j| &mut j.gearbox.loose).collect()
     }
 
+    fn memory(&self) -> Vec<f64> {
+        Gearbox::anchors(self.joints.iter().chain([&self.lift.joint]).map(|j| &j.gearbox))
+    }
+    fn set_memory(&mut self, memory: &[f64]) {
+        Gearbox::set_anchors(self.joints.iter_mut().chain([&mut self.lift.joint]).map(|j| &mut j.gearbox), memory)
+    }
+
     /// The joints' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).
     fn after_step(&mut self, s: &mut [f64], _dt: f64) {
         if self.elastic {
@@ -1942,6 +1958,22 @@ impl Machine for WaferHandler {
         Some([tool_pose[0] * c[0], tool_pose[0] * c[1], tool_pose[2] + 0.075])
     }
 
+    /// From the base up: the lift, the column that turns in it, the two links and the effector with the wafer.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, k| match part.id {
+            "base" | "mast" => Some(0),
+            "carriage" => Some(1),
+            // Motor 1 stands under the column, motor 2 in it, the lift's on the base.
+            "motor" | "gearbox" => Some([1, 2, 0][k.min(2)]),
+            "column" => Some(2),
+            "upper-arm" => Some(3),
+            "forearm" => Some(4),
+            "effector" | "wafer" => Some(5),
+            _ => None,
+        })
+    }
     /// The wafer and the effector, where `scene` draws them.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {
         sim_core::scene::scene_boxes(&self.bodies(s), &["wafer", "effector"])

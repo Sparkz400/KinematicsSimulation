@@ -15,7 +15,7 @@ fn crane(cfg: &Config) -> Crane {
 }
 
 fn with(edits: &[&str]) -> Config {
-    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    let mut cfg = sim_core::testkit::by_hand(hand_config());
     for e in edits {
         cfg.set_text(e).unwrap();
     }
@@ -321,7 +321,7 @@ fn the_signals_at_rest_are_the_hand_calculated_ones() {
 #[test]
 fn the_hoist_s_mesh_bristle_is_capped_by_its_drum() {
     // The crane has no switch for it (its drives are rigid): added to its [effects].
-    let text = with(&["gearbox.stiffness_nm_rad = 1.0e12"]).to_text().unwrap();
+    let text = with(&["gearbox.hoist.stiffness_nm_rad = 1.0e12"]).to_text().unwrap();
     let meshing = text.replacen("[effects]\n", "[effects]\ngearbox_mesh_friction = true\n", 1);
     assert_ne!(meshing, text);
     let m = crane(&Config::parse(&meshing).unwrap());

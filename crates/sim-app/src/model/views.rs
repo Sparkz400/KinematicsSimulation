@@ -32,10 +32,8 @@ fn workspace_of(
     let heights = (axes.get(2)?.min, axes[2].max);
     let z = z.unwrap_or((heights.0 + heights.1) / 2.0).clamp(heights.0, heights.1);
     crate::insight::slice_pose(machine, z)?;
-    // Each motor's peak torque, from its own drive (`Run::rated` takes it so too).
-    let sim = Sim::new(entry, config).ok()?;
-    let peak: Vec<f64> = (0..machine.motors().len()).map(|k| sim.control.drive_params_of(k).peak_torque).collect();
-    let slice = crate::insight::workspace_slice(machine, z, n, &peak)?;
+    let limits = sim_components::ability::limits(&Sim::new(entry, config).ok()?);
+    let slice = crate::insight::workspace_slice(machine, z, n, &limits)?;
     let nodes = slice.condition.iter().copied().zip(slice.goes.iter().copied()).collect();
     let (x, y, acceleration) = (slice.x, slice.y, slice.acceleration);
     let limit = config.f64("ratings.max_condition_number").unwrap_or(10.0);
@@ -100,7 +98,7 @@ pub struct WorkspaceSlice {
     /// The range the height can be chosen in: the third axis's.
     pub heights: (f64, f64),
     /// Per node as `nodes`, the largest tool acceleration the motors can give there in the worst direction, m/s^2
-    /// (`insight::worst_acceleration`, with each motor's peak torque); NaN out of reach.
+    /// (`insight::worst_acceleration`, with each motor's limits); NaN out of reach.
     pub acceleration: Vec<f64>,
 }
 

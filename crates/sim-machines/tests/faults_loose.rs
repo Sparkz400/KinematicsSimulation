@@ -3,6 +3,8 @@
 //! carriage's acceleration, a play its lost motion at a reversal, and the energy the friction takes is the budget's row
 //! `fault`.
 
+mod hand;
+
 use sim_components::{Command, Sim};
 use sim_core::{Config, ConfigError, MachineEntry};
 
@@ -14,7 +16,7 @@ fn find(id: &str) -> Option<&'static MachineEntry> {
 
 fn with(id: &str, texts: &[&str]) -> Config {
     let entry = find(id).unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for text in texts {
         sim_components::set_config_text(entry, &mut cfg, text).unwrap();
     }

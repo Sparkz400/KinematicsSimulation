@@ -121,6 +121,8 @@ pub struct Tally {
     /// `Sim::fault_energy` when the measurement began and after the last step counted.
     fault: (f64, f64),
     coupling: (f64, f64),
+    /// The shaft attachments' wear and damage at the start (`Network::worn`).
+    worn: Vec<crate::coupling::Worn>,
     supply: f64,
     copper: Vec<f64>,
     /// What each servo winding took beyond copper, shaft and stored energy where its back-EMF constant is not its torque
@@ -166,6 +168,7 @@ pub struct Tally {
     held: Vec<crate::gripper::Held>,
     liquid: Option<crate::liquid::Watch>,
     grip: Option<[f64; 2]>,
+    changer: crate::tool_changer::Watch,
     /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
     /// then gets those alone.
     worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
@@ -311,6 +314,7 @@ impl Tally {
             pushed: (sim.obstacle_energy, sim.obstacle_energy),
             fault: (sim.fault_energy, sim.fault_energy),
             coupling: (sim.coupling.work(), sim.coupling.work()),
+            worn: sim.coupling.worn(),
             losses,
             energies,
             supply: 0.0,
@@ -413,6 +417,7 @@ impl Tally {
             held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
             grip: None,
+            changer: crate::tool_changer::Watch::new(sim.machine.axes()),
             liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
@@ -536,6 +541,9 @@ impl Tally {
             if let Some(liquid) = &mut self.liquid {
                 liquid.sample(&tool, &rate, held, self.every as f64 * self.dt);
             }
+            if let Some((changer, load)) = sim.on_changer() {
+                self.changer.sample(changer, load, &tool, &rate, self.every as f64 * self.dt);
+            }
             if let Some(grasp) = sim.grasp.as_ref().filter(|_| held) {
                 let [slip, placed] = self.grip.unwrap_or_default();
                 self.grip = Some([slip.max(grasp.slipped()), placed.max(grasp.placed())]);
@@ -605,7 +613,7 @@ impl Tally {
             sim.machine.signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
         } else if self.gear.iter().any(Option::is_some) {
             self.machine_signals.clear();
-            sim.machine.base_signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
+            sim.machine.gear_signals(&sim.state, &sim.machine_torque(), &mut self.machine_signals);
         }
         for (places, sums) in self.parts.iter().zip(&mut self.part_sums).filter_map(|(p, s)| Some((p.as_ref()?, s))) {
             for (&i, (peak, squares)) in places.iter().zip(sums) {
@@ -718,12 +726,18 @@ impl Tally {
             load.peak_speed = load.peak_speed.max(self.speed[k].abs());
             // What the velocity loop asks for, not what the drive delivers: a drive on its torque limit
             // delivers the curve and no more, so the delivered torque would never show a cycle beyond it.
-            let (low, high) = sim.control.motor_torque_curve(k, self.speed[k]);
             let demand = drive.torque_demand;
-            let available = drive.standstill_share(own) * if demand >= 0.0 { high } else { -low };
-            let used = demand.abs() / available.max(1e-9);
-            if used > load.utilisation {
-                (load.utilisation, load.hardest) = (used, [demand.abs(), available.max(1e-9)]);
+            let available = |search: bool| {
+                let (low, high) = sim.control.motor_torque_curve(k, self.speed[k], search);
+                (drive.standstill_share(own) * if demand >= 0.0 { high } else { -low }).max(1e-9)
+            };
+            // The exact curve only where the demand may be the hardest yet: of less there would be used more.
+            if demand.abs() / available(false) > load.utilisation {
+                let available = available(true);
+                let used = demand.abs() / available;
+                if used > load.utilisation {
+                    (load.utilisation, load.hardest) = (used, [demand.abs(), available]);
+                }
             }
             if sampled {
                 self.thinning[k].push(&mut load.points, self.plot_limit, (self.speed[k], torque));
@@ -812,6 +826,11 @@ impl Tally {
             belt_tooth_jumps: (!self.jumps.is_empty())
                 .then(|| self.jumps.iter().map(|&i| self.sample[i]).sum::<f64>() - self.jumps_start),
             held_alone: Vec::new(),
+            worn: (self.worn.iter().zip(sim.coupling.worn()))
+                .map(|(&(motor, from, limits), (_, to, _))| {
+                    (motor, [0, 1].map(|q| (to[q] - from[q]) / duration * 3600.0), limits)
+                })
+                .collect(),
             held: Vec::new(),
             impacts: Vec::new(),
             belt_span_detuning: self.detuning.map(|_| self.lowest_detuning),
@@ -875,6 +894,7 @@ impl Tally {
             }),
             liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * self.dt)),
             grip: self.grip,
+            tool_coupling: self.changer.most,
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
                 None => self.held,
@@ -969,10 +989,8 @@ fn stored_electrically(sim: &Sim) -> (f64, f64) {
     let p = sim.control.drive_params();
     let drives = &sim.control.drives;
     let windings = drives.iter().enumerate().map(|(k, d)| d.magnetic_energy(sim.control.drive_params_of(k))).sum();
-    // A link of its own has its drive's capacitance (a drive named per motor brings its own); a shared one each drive's
-    // share of the shared `[drive]`'s, as `drive::shared_dc_link` steps it.
-    let capacitance =
-        |k: usize| if p.shared_dc_link { p.dc_capacitance } else { sim.control.drive_params_of(k).dc_capacitance };
+    // Each drive brings its own capacitance, to a link of its own or to the shared one (`drive::shared_dc_link`).
+    let capacitance = |k: usize| sim.control.drive_params_of(k).dc_capacitance;
     let capacitors = drives.iter().enumerate().map(|(k, d)| 0.5 * capacitance(k) * d.dc_voltage * d.dc_voltage).sum();
     (windings, if p.dc_link { capacitors } else { 0.0 })
 }

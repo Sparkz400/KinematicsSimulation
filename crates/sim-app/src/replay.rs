@@ -2,6 +2,7 @@
 //! moments of its own, so what it draws is mixed between the two scenes around its moment (`Scene::between`). Live it draws
 //! a little behind the newest scene, at a steady pace (`Pace`); the timeline replays what was recorded the same way.
 
+use crate::session::Event;
 use sim_core::{Part, Scene};
 use std::collections::VecDeque;
 
@@ -116,6 +117,90 @@ impl Pace {
     }
 }
 
+/// When a run took its commands and where its tool was: what two runs side by side, each on a thread and a clock of its
+/// own, are put in step and compared by.
+#[derive(Debug, Default, Clone)]
+pub struct Track {
+    /// When it took the last command, in its own clock.
+    taken: Option<f64>,
+    /// When it last came to the cycle's second segment (the first again, where there is one alone): from there on two runs
+    /// are at the same place of the cycle, wherever each came from to its first.
+    pass: Option<f64>,
+    segment: Option<usize>,
+    tools: VecDeque<(f64, [f64; 3])>,
+}
+
+/// Between two places of the tool further apart in time than this, s, it is not told where it was.
+const TOLD: f64 = 0.02;
+
+impl Track {
+    /// What the run tells; its tool's places are kept for `window` seconds.
+    pub fn take(&mut self, event: &Event, window: f64) {
+        match event {
+            Event::Taken(time) => (self.taken, self.pass, self.segment) = (Some(*time), None, None),
+            Event::Segment(next, time) => {
+                if *next == Some(1) || (*next == Some(0) && self.segment == Some(0)) {
+                    self.pass = Some(*time);
+                }
+                self.segment = *next;
+            }
+            // Every millisecond: scenes alone come 20 ms apart on a busy computer, where the cubic is 0.1 mm off.
+            Event::Sample(row, Some(at)) => self.tool_was(row[0], *at, window),
+            Event::Scene(scene, Some(at)) => self.tool_was(scene.time, *at, window),
+            _ => {}
+        }
+    }
+
+    fn tool_was(&mut self, time: f64, at: [f64; 3], window: f64) {
+        while self.tools.back().is_some_and(|(t, _)| *t > time - 1e-9) {
+            self.tools.pop_back();
+        }
+        self.tools.push_back((time, at));
+        let old = self.tools.partition_point(|(t, _)| *t < time - window);
+        self.tools.drain(..old);
+    }
+
+    pub fn taken(&self) -> Option<f64> {
+        self.taken
+    }
+
+    pub fn cycling(&self) -> bool {
+        self.segment.is_some()
+    }
+
+    /// How far this run's clock is ahead of the `other`'s, `about` so far, and whether that is as good as it gets: by the
+    /// same place of the cycle, else by the command both took within half a second.
+    pub fn ahead_of(&self, other: &Self, about: f64) -> Option<(f64, bool)> {
+        if let (Some(a), Some(b)) = (self.pass, other.pass) {
+            return Some((a - b, true));
+        }
+        let ahead = self.taken? - other.taken?;
+        ((ahead - about).abs() < 0.5).then_some((ahead, false))
+    }
+
+    /// Where the tool was at `time`, by the cubic through the four places told around it: a straight line between two 5 ms
+    /// apart cuts a corner of a dt^2 / 8 = 0.16 mm at 50 m/s2, as much as the effects do.
+    pub fn tool_at(&self, time: f64) -> Option<[f64; 3]> {
+        let after = self.tools.partition_point(|(t, _)| *t < time);
+        let near = |i: usize| self.tools.get(i).filter(|(t, _)| (t - time).abs() < 1e-9).map(|p| p.1);
+        if let Some(at) = near(after).or_else(|| near(after.checked_sub(1)?)) {
+            return Some(at);
+        }
+        let (before, next) = (self.tools.get(after.checked_sub(1)?)?.0, self.tools.get(after)?.0);
+        if next - before > TOLD {
+            return None;
+        }
+        let around: Vec<_> = self.tools.range(after.saturating_sub(2)..(after + 2).min(self.tools.len())).collect();
+        let mut at = [0.0; 3];
+        for (i, (t, p)) in around.iter().enumerate() {
+            let others = around.iter().enumerate().filter(|(k, _)| *k != i);
+            let share: f64 = others.map(|(_, (u, _))| (time - u) / (t - u)).product();
+            (0..3).for_each(|c| at[c] += share * p[c]);
+        }
+        Some(at)
+    }
+}
+
 /// How much of a mark on a turning part is seen when it went so many turns since the last picture: a bar looks the same
 /// after half a turn, so from a quarter on it would seem to stand or turn back, as a wheel does in a film. It fades out
 /// before.
@@ -127,6 +212,51 @@ pub fn mark_seen(turns: f64) -> f32 {
 mod tests {
     use super::*;
     use sim_core::Shape;
+
+    fn told(track: &mut Track, time: f64, at: [f64; 3]) {
+        track.take(&Event::Scene(Scene { time, ..Scene::default() }, Some(at)), 10.0);
+    }
+
+    /// x = 25 t^2 (50 m/s2), told every 5 ms: at 12.5 ms it is 25 * 0.0125^2 = 3.90625 mm, where the straight line between
+    /// 10 ms (2.5 mm) and 15 ms (5.625 mm) has 4.0625 mm, 0.156 mm too much. Across a gap of 60 ms nothing is said, nor
+    /// before the first or past the last.
+    #[test]
+    fn the_tool_is_found_between_the_places_told() {
+        let mut track = Track::default();
+        let x = |t: f64| [25.0 * t * t, 0.0, 1.0];
+        [0.0, 0.005, 0.01, 0.015, 0.02, 0.08].into_iter().for_each(|t| told(&mut track, t, x(t)));
+        let at = track.tool_at(0.0125).unwrap();
+        assert!((at[0] - 3.90625e-3).abs() < 1e-12 && (at[2] - 1.0).abs() < 1e-12, "{at:?}");
+        assert_eq!(track.tool_at(0.08), Some(x(0.08)));
+        assert_eq!([track.tool_at(0.05), track.tool_at(-0.01), track.tool_at(0.09)], [None; 3]);
+        // The same moment told again (paused) is one place.
+        told(&mut track, 0.08, [7.0, 0.0, 0.0]);
+        assert_eq!(track.tool_at(0.08), Some([7.0, 0.0, 0.0]));
+        // A sample tells it as well.
+        track.take(&Event::Sample(vec![0.081], Some([8.0, 0.0, 0.0])), 10.0);
+        assert_eq!(track.tool_at(0.081), Some([8.0, 0.0, 0.0]));
+    }
+
+    /// The machine takes the cycle at 100.000 s of its clock, the other at 3.004 s of its own: 96.996 s ahead. The machine
+    /// needs 0.3 s to the first place and is at the second segment at 100.300 s, the other 0.5 s, at 3.504 s: from there on
+    /// they do the same, 100.300 - 3.504 = 96.796 s apart.
+    #[test]
+    fn two_runs_are_matched_by_the_same_place_of_the_cycle() {
+        let run = |events: &[Event]| {
+            let mut track = Track::default();
+            events.iter().for_each(|e| track.take(e, 10.0));
+            track
+        };
+        let start = |t: f64| [Event::Taken(t), Event::Segment(Some(0), t + 0.001)];
+        let (machine, other) = (run(&start(100.0)), run(&start(3.004)));
+        let (ahead, best) = machine.ahead_of(&other, 97.0).unwrap();
+        assert!((ahead - 96.996).abs() < 1e-9 && !best);
+        // Commands taken at quite different times are not the same command.
+        assert_eq!(machine.ahead_of(&other, 90.0), None);
+        let second = |t: f64, at: f64| [&start(t)[..], &[Event::Segment(Some(1), at)]].concat();
+        let (ahead, best) = run(&second(100.0, 100.3)).ahead_of(&run(&second(3.004, 3.504)), 97.0).unwrap();
+        assert!((ahead - 96.796).abs() < 1e-9 && best);
+    }
 
     fn scene(time: f64, x: f64) -> Scene {
         let part = Part::new("a", Shape::Box { size: [0.1; 3] }, [x, 0.0, 0.0], [0.5; 3]);

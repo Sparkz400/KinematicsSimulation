@@ -30,7 +30,7 @@ foreach ($item in (Get-ChildItem Env: | Where-Object { $_.Name -like 'SIM_PICTUR
 }
 Push-Location $work
 try {
-    foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key,$null) }
+    foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key,[NullString]::Value) }
     $env:SIM_PICTURES = $out
     $env:SIM_PICTURES_WINDOW = '1440x900'
     $env:SIM_PICTURES_AT = '0'
@@ -99,7 +99,7 @@ try {
 } finally {
     Pop-Location
     foreach ($item in (Get-ChildItem Env: | Where-Object { $_.Name -like 'SIM_PICTURES*' -or $_.Name -in 'SIM_RECORD_REFERENCE','RUST_LOG' })) {
-        [Environment]::SetEnvironmentVariable($item.Name,$null)
+        [Environment]::SetEnvironmentVariable($item.Name,[NullString]::Value)
     }
     foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key,$old[$key]) }
 }

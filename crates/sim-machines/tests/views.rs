@@ -225,7 +225,7 @@ fn belt_sections_have_the_pretension_at_rest_and_carry_the_weight_in_a_static_ho
             continue;
         }
         assert!(sections.len() >= 2, "{}", entry.id);
-        let (p, ea) = (300.0, 451250.0);
+        let (p, ea) = (250.0, 451250.0);
         for section in &sections {
             assert_eq!(section.pretension, p);
             let tension = signal(&sim, &format!("{}.tension", section.id));

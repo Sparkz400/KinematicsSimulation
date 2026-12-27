@@ -152,7 +152,9 @@ fn lowered(cfg: &mut Config, dz: f64) {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 4] = [
+pub const HAND_VALUES: [&str; 5] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 2.7e-4",
     "mass.upper_arm_kg = 1.4",
     "mass.upper_arm_cg_m = 0.25",
     "mass.upper_arm_inertia_kgm2 = 0.117",
@@ -1841,8 +1843,9 @@ impl H4 {
             let load = Shape::Box { size: [0.12, 0.12, 0.08] };
             let turned = sim_core::draw::about([0.0, 0.0, 1.0], c);
             let place = [p[0], p[1], at[2] - 0.1];
-            sim_core::draw::gripper(&mut parts, at, place, 0.025);
-            parts.push(Part::new("payload", load, place, [0.2, 0.7, 0.3]).facing(turned));
+            let load = Part::new("payload", load, place, [0.2, 0.7, 0.3]).facing(turned);
+            sim_core::draw::gripper(&mut parts, at, &load, 0.025);
+            parts.push(load);
         }
         parts
     }

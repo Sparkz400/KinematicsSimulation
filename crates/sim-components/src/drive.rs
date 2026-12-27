@@ -761,8 +761,13 @@ impl DriveParams {
 
     /// `torque_range` with the winding getting `max_voltage` at most (the DC link's at the moment, `Drive::max_voltage`).
     pub fn torque_range_at(&self, speed: f64, max_voltage: f64) -> (f64, f64) {
+        self.range(speed, max_voltage, true)
+    }
+
+    /// `torque_range_at`, or without `search` one the drive reaches at least (`curve`).
+    fn range(&self, speed: f64, max_voltage: f64, search: bool) -> (f64, f64) {
         let (low, high) =
-            if self.limit { self.torque_curve_at(speed, max_voltage) } else { (f64::NEG_INFINITY, f64::INFINITY) };
+            if self.limit { self.curve(speed, max_voltage, search) } else { (f64::NEG_INFINITY, f64::INFINITY) };
         // The induction motor has no servo torque constant: its curve holds the drive's current itself
         // (`Induction::torque_curve`), as the field-weakened curve does (`field_weakened_torque`, the current circle).
         let curve_has_it = matches!(&self.motor, Motor::Induction(_)) || (self.limit && self.field_weakening.is_some());
@@ -945,7 +950,8 @@ impl DriveParams {
     /// current circle of the motor's maximum current and the voltage circle of `max_voltage`, over every d current
     /// from 0 to minus the maximum current (golden section; the torque rises to one top and falls).
     /// `imax` is the radius of the current circle, the phase current's: the motor's maximum current, or the drive's where
-    /// that is lower (`torque_curve_at`). No more than `most`, which the search stops at.
+    /// that is lower (`torque_curve_at`). No more than `most`, which the search stops at. Without `search` what is there
+    /// without a d current, which is never more.
     fn field_weakened_torque(
         &self,
         fw: &FieldWeakening,
@@ -954,6 +960,7 @@ impl DriveParams {
         motoring: bool,
         imax: f64,
         most: f64,
+        search: bool,
     ) -> f64 {
         let r = self.resistance;
         let w = fw.pole_pairs * speed;
@@ -984,6 +991,9 @@ impl DriveParams {
         let plain = torque(0.0);
         if plain >= most {
             return most;
+        }
+        if !search {
+            return plain;
         }
         let (mut lo, mut hi) = (-imax, 0.0);
         let g = 0.5 * (5f64.sqrt() - 1.0);
@@ -1079,6 +1089,12 @@ impl DriveParams {
     /// `torque_curve` with the winding getting `max_voltage` at most. Without field weakening the fade's two speeds
     /// scale with it against `max_voltage` (the back-EMF the voltage leaves room for).
     pub fn torque_curve_at(&self, speed: f64, max_voltage: f64) -> (f64, f64) {
+        self.curve(speed, max_voltage, true)
+    }
+
+    /// `torque_curve_at`, or without `search` a curve within it that costs a twentieth with field weakening: enough where a
+    /// torque lies within that one already.
+    pub fn curve(&self, speed: f64, max_voltage: f64, search: bool) -> (f64, f64) {
         // A stepper's pull-out curve, an induction motor's breakdown curve.
         match &self.motor {
             Motor::Stepper(s) => return s.torque_curve(self, speed, max_voltage / WINDING_PER_DC_LINK),
@@ -1088,8 +1104,8 @@ impl DriveParams {
         if let Some(fw) = &self.field_weakening {
             let imax = self.max_current.min(self.drive_max_current);
             let (motoring, braking) = (
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax, self.peak_torque),
-                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax, self.peak_torque),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, true, imax, self.peak_torque, search),
+                self.field_weakened_torque(fw, speed.abs(), max_voltage, false, imax, self.peak_torque, search),
             );
             return if speed >= 0.0 { (-braking, motoring) } else { (-motoring, braking) };
         }
@@ -1152,8 +1168,8 @@ impl DriveParams {
         let umax = self.dc_gain() * dc_voltage;
         let (motoring, braking) = match &self.field_weakening {
             Some(fw) => (
-                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current, f64::INFINITY),
-                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current, f64::INFINITY),
+                self.field_weakened_torque(fw, speed.abs(), umax, true, self.max_current, f64::INFINITY, true),
+                self.field_weakened_torque(fw, speed.abs(), umax, false, self.max_current, f64::INFINITY, true),
             ),
             None => (
                 self.torque_of(self.voltage_limited_current(speed.abs(), umax, true)),
@@ -1964,14 +1980,26 @@ impl Drive {
             self.notch = [self.filtered, x1, out, y1];
         }
         // The torque-speed curve at the DC link's voltage of the moment: a sagging DC link limits the torque at speed.
-        let (mut low, mut high) = p.torque_range_at(self.speed, self.max_voltage(p));
-        let scale = self.limit_scale(p);
-        (low, high) = (low * scale, high * scale);
-        // An overloaded drive gives its base load current at most.
-        // (The induction motor's converter holds it in its current setpoints, `Induction::control`.)
-        if let (true, Some(o), false) = (self.overloaded, &p.overload, matches!(p.motor, Motor::Induction(_))) {
-            let most = p.torque_of(o.base_current);
-            (low, high) = (low.max(-most), high.min(most));
+        let (max_voltage, scale) = (self.max_voltage(p), self.limit_scale(p));
+        let range = |search: bool| {
+            let (low, high) = p.range(self.speed, max_voltage, search);
+            let (low, high) = (low * scale, high * scale);
+            // An overloaded drive gives its base load current at most.
+            // (The induction motor's converter holds it in its current setpoints, `Induction::control`.)
+            match (self.overloaded, &p.overload, matches!(p.motor, Motor::Induction(_))) {
+                (true, Some(o), false) => {
+                    let most = p.torque_of(o.base_current);
+                    (low.max(-most), high.min(most))
+                }
+                _ => (low, high),
+            }
+        };
+        let (mut low, mut high) = range(false);
+        // The exact limits only where they count: a torque within what is there without a d current is held by neither.
+        let within = |torque: f64| low <= torque && torque <= high;
+        let clear = self.torque_window.is_none() && within(out) && within(out + self.torque_injection);
+        if p.field_weakening.is_some() && !clear {
+            (low, high) = range(true);
         }
         if let Some([least, most]) = self.torque_window {
             // (Where the curve leaves less than the weight needs, the curve's end.)
@@ -2325,18 +2353,18 @@ pub(crate) fn common_node(links: &[[f64; 2]], open: f64, ohm: f64, dt: f64) -> f
 
 /// One base step of the DC link that all `drives` share, after their current loops: one Line Module, one DC
 /// link, as on a SINAMICS S120. What a braking motor feeds back, a motoring one draws; only the net power
-/// charges the capacitors. The link has the capacitance of all drives together (each brings
-/// `ratings.dc_link_capacitance_uf`), one chopper with one braking resistor of the `[ratings]` powers, and one
+/// charges the capacitors. The link has the capacitance of all drives together (each brings its own
+/// `ratings.dc_link_capacitance_uf`, `own` in the order of the drives), one chopper with one braking resistor of the `[ratings]` powers, and one
 /// trip. Every drive shows the link's voltage, the powers of resistor, rectifier and line module and the trip as its own.
 ///
 /// Links that were apart until now (the switch came on a running machine) put their energies together.
-pub fn shared_dc_link(p: &DriveParams, drives: &mut [Drive]) {
+pub fn shared_dc_link(p: &DriveParams, own: &[DriveParams], drives: &mut [Drive]) {
     if drives.is_empty() {
         return;
     }
-    let stored: f64 = drives.iter().map(|d| 0.5 * p.dc_capacitance * d.dc_voltage * d.dc_voltage).sum();
+    let stored: f64 = drives.iter().zip(own).map(|(d, o)| 0.5 * o.dc_capacitance * d.dc_voltage * d.dc_voltage).sum();
     let power: f64 = drives.iter().map(|d| d.power).sum();
-    let step = dc_link_step(p, p.dc_capacitance * drives.len() as f64, stored, power);
+    let step = dc_link_step(p, own.iter().map(|o| o.dc_capacitance).sum(), stored, power);
     for drive in drives {
         drive.set_dc_link(p, step);
     }
@@ -2481,7 +2509,7 @@ pub(crate) mod tests {
             for _ in 0..(0.1 / p.current_cycle).round() as usize {
                 drives.iter_mut().for_each(|d| d.current_loop(p, 100.0));
                 if p.shared_dc_link {
-                    shared_dc_link(p, &mut drives);
+                    shared_dc_link(p, &[p.clone(), p.clone()], &mut drives);
                 }
                 for (burned, d) in burned.iter_mut().zip(&drives) {
                     *burned += d.resistor_power * p.current_cycle;
@@ -2530,12 +2558,18 @@ pub(crate) mod tests {
         // each are 12.5835 J + 8.4835 J on 940 uF, 211.72 V.
         let (mut drives, _) = run(&apart);
         drives.iter_mut().for_each(|d| d.power = 0.0);
-        shared_dc_link(&shared, &mut drives);
+        shared_dc_link(&shared, &[shared.clone(), shared.clone()], &mut drives);
         assert!(
             (drives[0].dc_voltage - 211.72).abs() < 0.01 && drives[1].dc_voltage == drives[0].dc_voltage,
             "{} V",
             drives[0].dc_voltage
         );
+        // Drives of different size, 470 uF at 231.40 V and 1410 uF at 190 V: 12.5835 J + 25.4505 J on 1880 uF, 201.15 V.
+        let big = DriveParams { dc_capacitance: 1410e-6, ..shared.clone() };
+        let (mut drives, _) = run(&apart);
+        drives.iter_mut().for_each(|d| d.power = 0.0);
+        shared_dc_link(&shared, &[shared.clone(), big], &mut drives);
+        assert!((drives[0].dc_voltage - 201.15).abs() < 0.01, "{} V", drives[0].dc_voltage);
     }
 
     /// The DC link against a hand calculation. The motor turns at 100 rad/s and brakes with 0.45 N m: 1 A
@@ -3105,6 +3139,9 @@ pub(crate) mod tests {
             let speed = 12.5 * f64::from(k);
             let (low, high) = p.voltage_limited_torque(speed, p.max_voltage / p.dc_gain());
             let (least, most) = p.torque_curve_at(speed, p.dc_gain() * (p.max_voltage / p.dc_gain()));
+            // Without the search it lies within the curve.
+            let (inner_least, inner_most) = p.curve(speed, p.dc_gain() * (p.max_voltage / p.dc_gain()), false);
+            assert!(least <= inner_least && inner_most <= most, "{speed}: {inner_least} to {inner_most} N m");
             assert_eq!((least, most), (low.max(-p.peak_torque), high.min(p.peak_torque)), "at {speed} rad/s");
             if most == p.peak_torque { at_peak += 1 } else { below += 1 }
         }

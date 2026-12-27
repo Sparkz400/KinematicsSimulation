@@ -91,7 +91,7 @@ pub const HAND_VALUES: [&str; 9] = [
 /// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
 pub fn hand_config() -> Config {
     let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
-    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    HAND_VALUES.iter().chain(&sim_core::testkit::HAND_DRIVE_TRAIN).for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }
 
@@ -202,6 +202,8 @@ pub struct TGantry {
     /// Force on the tool in [X, Z] while the cycle dwells.
     process: [f64; 2],
     dwelling: bool,
+    /// What the process adds to `process` along a path's feed move (`Machine::set_feed_force`), N.
+    feed_force: Option<[f64; 2]>,
     /// An obstacle's push on the contact coordinates (`Machine::set_tool_force`): the tool's [X, Z], or with the lean the
     /// elastic model's `coordinates`. Held until changed.
     push: Short<f64, MAX_COORDINATES>,
@@ -485,6 +487,7 @@ impl TGantry {
                 on("process_force", cfg.f64("process.force_z_n")?)?,
             ],
             dwelling: false,
+            feed_force: None,
             push: Short::zeros(2),
             axis_push: [0.0; 2],
             stops: HardStop::from_config(cfg)?,
@@ -1097,12 +1100,10 @@ impl TGantry {
             ),
         ];
         if self.payload() > 0.0 {
-            hanging.push(part(
-                "payload",
-                Shape::Box { size: [0.1, 0.1, 0.1] },
-                [cx, y, bottom - half - 0.072],
-                [0.2, 0.7, 0.3],
-            ));
+            let load = Shape::Box { size: [0.1, 0.1, 0.1] };
+            let load = part("payload", load, [cx, y, bottom - half - 0.072], [0.2, 0.7, 0.3]);
+            sim_core::draw::gripper(&mut hanging, [cx, y, load.pos[2] + 0.06], &load, 0.03);
+            hanging.push(load);
         }
         let hose =
             [[cx + 0.012, y - 0.022, top + 0.02], [cx + 0.012, y - 0.022, bottom], [cx, y - 0.02, bottom - 0.035]];
@@ -1235,7 +1236,11 @@ impl TGantry {
     }
 
     fn process_force(&self) -> [f64; 2] {
-        if self.dwelling { self.process } else { [0.0; 2] }
+        match self.feed_force {
+            Some(more) => std::array::from_fn(|i| self.process[i] + more[i]),
+            None if self.dwelling => self.process,
+            None => [0.0; 2],
+        }
     }
 
     /// Force of the end stops on an axis.
@@ -1869,6 +1874,41 @@ impl TGantry {
 }
 
 impl Machine for TGantry {
+    /// The carriage on the beam and the Z axis on it, the pulleys and idlers with the belt lumped on them at the joints;
+    /// each motor turns with both (`inverse`). The frame, the beam and the Z axis stay stiff.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model, Motor};
+        if !self.balance.is_empty() {
+            return Err("error-export-coupled");
+        }
+        let joint = |k: usize, axis: [f64; 3], guide: &Lugre| AxisJoint {
+            name: self.axes[k].id.into(),
+            axis,
+            range: Some((self.axes[k].min, self.axes[k].max)),
+            machine_axis: Some(k),
+            inertia: 2.0 * self.j_pulley / (self.r * self.r) + self.m_idlers[k],
+            viscous: if guide.on { guide.viscous } else { 0.0 },
+            coulomb: if guide.on { guide.coulomb } else { 0.0 },
+            ..Default::default()
+        };
+        let x = joint(0, [1.0, 0.0, 0.0], &self.friction_x);
+        let z = joint(1, [0.0, 0.0, 1.0], &self.friction_z);
+        let mut bodies = vec![
+            Body::sliding("carriage", None, self.m_carriage, x),
+            Body::sliding("z-axis", Some(0), self.m_z_axis, z),
+        ];
+        if self.payload() > 0.0 {
+            bodies.push(Body::payload(1, self.payload(), [0.0; 3], [[0.0; 3]; 3]));
+        }
+        let k = self.gearbox.ratio / self.r;
+        let motor = |i: usize, z: f64| Motor {
+            per: vec![(0, k), (1, z * k)],
+            inertia: self.j_rotor,
+            viscous: self.shaft[i].viscous,
+            coulomb: self.shaft[i].coulomb,
+        };
+        Ok(Model { gravity: self.g, bodies, motors: vec![motor(0, 1.0), motor(1, -1.0)], ..Default::default() })
+    }
     /// In the tool pose's frame (x along the beam, z up; the tool's tip at the height z, so the carriage and the belt's
     /// plane `z_tool_drop` up and the Z axis's centre of mass z_tool_drop - z_com_drop over the tip). Summed up from the
     /// carriage's level and moved there at the end: the carriage with the
@@ -2194,6 +2234,8 @@ impl Machine for TGantry {
             - belt_x;
         let fz =
             (self.m_z() + self.m_motors() + self.idle_z()) * acc[1] + belt_xz * acc[0] + self.z_load(pos[1]) - belt_z;
+        let [px, pz] = self.feed_force.map_or([0.0; 2], |_| self.process_force());
+        let (fx, fz) = (fx - px, fz - pz);
         let k = self.r / (2.0 * self.gearbox.ratio);
         out[0] = k * (fx + fz);
         out[1] = k * (fx - fz);
@@ -2316,6 +2358,9 @@ impl Machine for TGantry {
     }
     fn set_dwelling(&mut self, dwelling: bool) {
         self.dwelling = dwelling;
+    }
+    fn set_feed_force(&mut self, force: Option<&[f64]>) {
+        self.feed_force = force.map(|f| [f[0], f[1]]);
     }
     /// The push acts on the contact point (`contact_state`) in either model; its power is the budget's crash row, not
     /// the process's.
@@ -2823,7 +2868,8 @@ impl Machine for TGantry {
             // Its cable, along the beam's back and down the post.
             let plug = motor.plug(&UPRIGHT, [ends[k][0], y + 0.015, ends[k][1]]);
             let post = if k == 0 { span } else { end - span };
-            let way = [plug[0], plug[1], [post, 0.1, 0.03], [post, 0.085, -0.15], [post, 0.085, floor]];
+            let way =
+                [plug[0], plug[1], [post, 0.1, 0.03], [post, 0.085, -0.15], [post, 0.085, floor + 0.5 * draw::PLUG[1]]];
             draw::motor_cable(&mut out.parts, &way);
         }
         // Carriage idlers turn the belt from the beam into the Z axis; the idler at the bottom of
@@ -2950,6 +2996,19 @@ impl Machine for TGantry {
         Some([self.span_min + tool_pose[0], -0.05, tool_pose[1] - self.axes[1].max - self.span_min - 0.042])
     }
 
+    /// The frame, the carriage on its beam, the Z axis through it, what hangs from that and a counterweight.
+    fn own_parts(&self, s: &[f64]) -> sim_core::OwnParts {
+        let scene = Scene::solid(|out| self.scene(s, out));
+        let joints = vec![(0, 1), (1, 2), (2, 3), (1, 4)];
+        sim_core::OwnParts::drawn(&scene.parts, joints, |part, _| match part.id {
+            "beam" | "post" | "motor" | "gearbox" => Some(0),
+            "carriage" => Some(1),
+            "z-axis" => Some(2),
+            "flange" | "payload" => Some(3),
+            "counterweight" => Some(4),
+            _ => None,
+        })
+    }
     /// What hangs from the carriage and moves through the work area: the Z axis, the flange and the payload, where
     /// `scene` draws them (unexaggerated), without drawing the rest: the live check asks for them every base step.
     fn collision_bodies(&self, s: &[f64]) -> Vec<sim_core::Aabb> {

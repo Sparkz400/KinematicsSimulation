@@ -11,9 +11,9 @@ show = ["moved-mass", "speed-least"]
 highlight = ["motor"]
 cycle = true
 show = ["moved-mass", "speed-least"]
-claim = [{ measure = "moved-mass", against = 1, least = 0.28, most = 0.4 }]
+claim = [{ measure = "moved-mass", against = 1, least = 0.2, most = 0.28 }]
 
 [[step]]
 ability = "velocity"
 show = ["speed-least"]
-claim = [{ measure = "speed-least", against = 1, least = 7.0, most = 9.0 }]
+claim = [{ measure = "speed-least", against = 1, least = 5.0, most = 6.5 }]

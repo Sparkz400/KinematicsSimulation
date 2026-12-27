@@ -251,8 +251,8 @@ impl Plant {
     }
 
     /// Runs on from `at` with `event`, for `most` s, or until the axes stand (`until_standing`), or until a drive switches off.
-    fn run(&mut self, at: &Snapshot, event: Event, most: f64, until_standing: bool) -> Course {
-        self.sim.restore(at).expect("a snapshot of this simulation");
+    fn run(&mut self, at: &Snapshot, event: Event, most: f64, until_standing: bool) -> Result<Course, ConfigError> {
+        self.sim.restore(at)?;
         if event.share == 0.0 {
             self.sim.control.set_supply_fault("regen_failed", 1.0, 1.0);
         }
@@ -315,7 +315,8 @@ impl Plant {
                 break;
             }
         }
-        out
+        self.sim.check()?;
+        Ok(out)
     }
 }
 
@@ -359,8 +360,9 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let braked: Vec<bool> =
         own.iter().map(|c| brakes_on && c.f64("motor.brake_torque_nm").unwrap_or(0.0) > 0.0).collect();
     let has_brakes = braked.contains(&true);
-    if has_brakes && cfg.get("effects.brake_delay").is_ok() {
-        with.set("effects.brake_delay", true.into())?;
+    let (mut with, delay) = crate::stop::with_brake_delay(entry, &with)?;
+    if let Some((key, detail)) = delay {
+        found.note(key, detail);
     }
     let open = Sim::new(entry, &with)?.control.drive_params().bus_voltage;
     if cfg.get("ratings.dc_link_undervoltage_v").is_err() {
@@ -390,6 +392,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let mut moments = vec![(f64::NEG_INFINITY, 0u64); axes.len() + 2];
     while passing(&plant.sim)? {
         drawn += plant.step(1.0);
+        plant.sim.check()?;
         for (power, d) in powers.iter_mut().zip(&plant.sim.control.drives) {
             power.0 += d.power;
         }
@@ -534,6 +537,7 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
         while plant.sim.step < step {
             plant.step(1.0);
         }
+        plant.sim.check()?;
         kept.push((plant.sim.time(), plant.sim.snapshot()));
     }
     let (share, lasts) = (number(&cfg, "mains.dip_share", 0.0)?, positive(&cfg, "mains.dip_s")?);
@@ -553,12 +557,12 @@ pub fn study(entry: &MachineEntry, named: &Config, cfg: &Config) -> Result<Findi
     let (mut dips, mut rides, mut outages) = (Vec::new(), Vec::new(), Vec::new());
     crate::analysis::plan_steps(4 * kept.len());
     for (time, at) in &kept {
-        let as_ever = plant.run(at, none, lasts + AFTER_DIP_S, false);
-        let dipped = plant.run(at, dip, lasts + AFTER_DIP_S, false);
+        let as_ever = plant.run(at, none, lasts + AFTER_DIP_S, false)?;
+        let dipped = plant.run(at, dip, lasts + AFTER_DIP_S, false)?;
         let off = dipped.pose.iter().zip(&as_ever.pose).map(|(a, b)| plant.apart(a, b)).fold(0.0, f64::max);
         dips.push((*time, off, dipped));
-        rides.push(plant.run(at, ride, LONGEST_RIDE_S, false));
-        outages.push((*time, plant.run(at, outage, LONGEST_STOP_S, true)));
+        rides.push(plant.run(at, ride, LONGEST_RIDE_S, false)?);
+        outages.push((*time, plant.run(at, outage, LONGEST_STOP_S, true)?));
         (0..4).for_each(|_| crate::analysis::step_done());
     }
 
@@ -754,6 +758,7 @@ fn against_the_brake(
             most = most.max(d.torque.abs() / plant.sim.control.drive_params_of(k).peak_torque);
         }
     }
+    plant.sim.check()?;
     Ok(most)
 }
 

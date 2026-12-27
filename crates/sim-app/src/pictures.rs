@@ -11,7 +11,7 @@
 //! `SIM_PICTURES_NEAR=motor:1:4` looks at the second motor from four times as near, `SIM_PICTURES_SET=a.b=1;c.d=2` sets
 //! config values first, and `SIM_PICTURES_SHOW` switches the view's own (`show`). `SIM_PICTURES_EXPORT` makes each side's
 //! picture as the export does too (`shoot`), beside the window's: `still`, `clear` (without a background), `bare` (without
-//! marks), `traced` (by the ray tracer, `SIM_PICTURES_PATHS=256` paths a pixel) or `film` (half a second of it as PNG files),
+//! marks), `lens` (with depth of field), `traced` (by the ray tracer, `SIM_PICTURES_PATHS=256` paths a pixel) or `film` (half a second of it as PNG files),
 //! `SIM_PICTURES_SIZE=3840x2160` as large. `SIM_PICTURES_FRAMES=600` tells instead how long so many frames of the moving
 //! machine take. Set SIM_PICTURES_TIMING_ONLY=1 to skip the PNG readback for these measurements.
 //! The benchmark runs in a window of 2560 x 1440 (override with `SIM_PICTURES_WINDOW=3840x2160`). Run with `--cargo-profile
@@ -118,8 +118,14 @@ impl Studio {
         let plugins = DefaultPlugins
             .build()
             .disable::<WinitPlugin>()
-            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .set(RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                render_creation: stage::card().into(),
+                ..default()
+            })
             .set(WindowPlugin { primary_window: Some(window), close_when_requested: false, ..default() });
+        // Timed, its threads have the rank the app's have (`go_first` below).
+        let plugins = if timed { plugins.set(crate::frames::workers()) } else { plugins };
         app.add_plugins(if LOGGING.swap(true, std::sync::atomic::Ordering::Relaxed) {
             plugins.disable::<bevy::log::LogPlugin>()
         } else {
@@ -128,6 +134,7 @@ impl Studio {
         add_app(&mut app, model);
         if timed {
             app.add_plugins(RenderDiagnosticsPlugin);
+            crate::frames::go_first(&mut app);
         }
         app.finish();
         app.cleanup();
@@ -240,13 +247,13 @@ impl Studio {
         let warm: Vec<_> = (1..=60)
             .map(|index| {
                 let time = frame(&mut self.0);
-                if transition.is_none() && self.state().adaptive.reduced {
+                if transition.is_none() && self.state().adaptive.share() < 1.0 {
                     transition = Some(index);
                 }
                 time
             })
             .collect();
-        let reduced_at_start = self.state().adaptive.reduced;
+        let reduced_at_start = self.state().adaptive.share() < 1.0;
         self.report_target("start");
         // A short benchmark must not report a screenshot readback as its worst UI frame.
         // The UI's start-to-start samples end one frame earlier than the GPU waits.
@@ -272,7 +279,7 @@ impl Studio {
         let (late, streak) = frames::late_frames(took.iter().copied());
         println!(
             "wall {elapsed:.4} s, scene {progress:.4} s, requested {speed}x, lag {lag:.4} s, longest late streak {streak}, reduced {}",
-            self.state().adaptive.reduced
+            self.state().adaptive.share() < 1.0
         );
         let median = |of: &[f64]| {
             let mut of = of.to_vec();
@@ -307,7 +314,7 @@ impl Studio {
 /// What `SIM_PICTURES_SHOW` asks for: `section=y:0.1` (the axis and where, in m; `-y` takes the other side away),
 /// `only=motor:0`, `hide=motor:0`, and any of `xray`, `forces`, `travel`, `planned`, `grid`, `triad`, `reach`, `ability`,
 /// `ortho`, `light`, `stress`, `warmth`, `blur`, `steady`, `rays`, `low`, `medium`, `high`,
-/// `engagement`, `axial`, `inset=top`, `explode=motor:0,y,0.1` (offset in metres),
+/// `engagement`, `axial`, `compare=a.b:1` (a second run with that value; needs `SIM_PICTURES_MOVING`), `inset=top`, `explode=motor:0,y,0.1` (offset in metres),
 /// `around=hall,cabinet,fence,person`.
 fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, parts: &[Part]) {
     for word in words.split(';').filter(|w| !w.is_empty()) {
@@ -356,8 +363,8 @@ fn show(words: &str, overlays: &mut ui::Overlays, shown: &mut shown::Shown, part
             "blur" => overlays.blur = true,
             "steady" => overlays.steady = true,
             "rays" => overlays.rays = true,
-            // The caller's: it is the panels', not the view's.
-            "light" => (),
+            // The caller's: the panels', and a second run.
+            "light" | "compare" => (),
             "around" => overlays.around = hall::Surroundings::named(value),
             "medium" => overlays.quality = Quality::Medium,
             "low" => overlays.quality = Quality::Low,
@@ -465,6 +472,12 @@ fn every_machine_from_two_sides() {
         }
         // For what only a moving machine has: motion blur, edges smoothed over time.
         studio.state().model.set_paused(paused);
+        if let Some(value) = shows.as_deref().and_then(|w| w.split(';').find_map(|w| w.strip_prefix("compare="))) {
+            start_ghost(&mut studio.state(), Other::Value(value.replace(':', " = ")));
+            studio.until("the compared run in step", |s| {
+                s.state().ghost.as_ref().is_some_and(|g| g.matched.is_some_and(|m| m.1))
+            });
+        }
         for (side, yaw, pitch) in SIDES {
             let path = out.join(format!("{picture}-{side}.png"));
             studio.until("the bodies worked out", |s| !s.state().model.working());
@@ -495,7 +508,10 @@ fn every_machine_from_two_sides() {
             let look = shoot::Look::of(&studio.state());
             let (marks, clear) = (how != "bare", how == "clear");
             let started = std::time::Instant::now();
-            let said = shoot::make(shoot::Order { look, size, marks, clear, path, what }, &Default::default());
+            let said = shoot::make(
+                shoot::Order { look, size, marks, clear, lens: how == "lens", path, what },
+                &Default::default(),
+            );
             println!("{said:?} in {:.1} s", started.elapsed().as_secs_f64());
             said.unwrap();
         }
@@ -503,10 +519,17 @@ fn every_machine_from_two_sides() {
 }
 
 /// Live ray tracing switched on and off, with all that stands against it coming and going, on a running machine: no error
-/// of the graphics card (which ends the app). On a card that cannot trace rays the view is drawn as ever.
+/// of the graphics card (which ends the app), and no panic on one of the renderer's threads (which does not). On a card
+/// that cannot trace rays the view is drawn as ever.
 #[test]
 #[ignore = "draws on the graphics card; run by hand"]
 fn ray_tracing_comes_and_goes() {
+    static PANICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |why| {
+        PANICKED.store(true, std::sync::atomic::Ordering::Relaxed);
+        before(why);
+    }));
     let mut studio = Studio::of(Model::new(MACHINES[0], "en"), false);
     studio.until("the first scene", |s| s.state().bounds.is_some());
     studio.state().model.set_paused(false);
@@ -532,6 +555,7 @@ fn ray_tracing_comes_and_goes() {
             live::on(&state),
             state.can_trace && state.overlays.rays && !state.overlays.ortho && state.overlays.section.is_none()
         );
+        assert!(!PANICKED.load(std::sync::atomic::Ordering::Relaxed), "{what}");
     }
 }
 
@@ -573,8 +597,9 @@ fn repeated_machine_changes_in_one_renderer() {
     let mut studio = Studio::of(Model::new(machines[0], "en"), false);
     let card = studio.0.world().resource::<RenderDevice>().clone();
     println!(
-        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis,cache_items,cache_bytes"
+        "soak,elapsed_s,round,machine,load_ms,scene_s,frames,median_ms,p95_ms,p99_ms,max_ms,samples,meshes,images,materials,analysis,cache_items,cache_bytes,entities,card_used,card_reserved"
     );
+    let mut held = Vec::new();
     for round in 1..=repeat {
         for &entry in machines {
             let switch = Instant::now();
@@ -602,11 +627,21 @@ fn repeated_machine_changes_in_one_renderer() {
             took.sort_by(f64::total_cmp);
             let (median, p95, p99) = frame_times(&took);
             let world = studio.0.world();
+            // What the card's memory is used for, and what the driver's blocks hold of it: blocks that stay while little is
+            // used in them grow the second number alone, a leak both. 0 where the driver has no such report.
+            let report = card.wgpu_device().generate_allocator_report();
+            let (used, reserved) =
+                report.as_ref().map_or((0, 0), |r| (r.total_allocated_bytes, r.total_reserved_bytes));
+            let mut by_name = std::collections::BTreeMap::<String, i64>::new();
+            for a in report.iter().flat_map(|r| &r.allocations) {
+                *by_name.entry(a.name.clone()).or_default() += a.size as i64;
+            }
+            held.push(by_name);
             let model = &world.resource::<State>().model;
             let scene = model.scene.time;
             assert!(scene > 0. && scene.is_finite() && !model.history.is_empty(), "{}", entry.id);
             println!(
-                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{},{},{}",
+                "soak,{:.3},{round},{},{load_ms:.3},{scene:.4},{},{median:.3},{p95:.3},{p99:.3},{:.3},{},{},{},{},{},{},{},{},{used},{reserved}",
                 start.elapsed().as_secs_f64(),
                 entry.id,
                 took.len(),
@@ -617,8 +652,17 @@ fn repeated_machine_changes_in_one_renderer() {
                 world.resource::<Assets<StandardMaterial>>().len(),
                 model.cycle_report.is_some(),
                 world.resource::<crate::look::Solids>().retained().0,
-                world.resource::<crate::look::Solids>().retained().1
+                world.resource::<crate::look::Solids>().retained().1,
+                world.entities().count_spawned()
             );
         }
+    }
+    // The first machine in the last round against the second, the first warm one: by the names of what holds the memory.
+    if let Some(warm) = held.get(machines.len()).filter(|_| repeat > 2) {
+        let last = &held[(repeat - 1) * machines.len()];
+        let mut grown: Vec<(i64, &String)> =
+            last.iter().map(|(name, size)| (size - warm.get(name).unwrap_or(&0), name)).filter(|g| g.0 != 0).collect();
+        grown.sort();
+        grown.iter().rev().take(12).for_each(|(bytes, name)| println!("card memory {bytes:+} bytes: {name}"));
     }
 }

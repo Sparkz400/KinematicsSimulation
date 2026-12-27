@@ -155,7 +155,7 @@ class Catalogue(unittest.TestCase):
         def broken(check, table, part, column, value, expected, **where):
             self.assertEqual(check(tables), [])
             rows = [dict(r) for r in tables[table]]
-            row = next(r for r in rows if r["part_number"] == part and all(r[k] == v for k, v in where.items()))
+            row = next(r for r in rows if r.get("part_number", f"{r.get('size')}-{r.get('motor_frame')}-{r.get('ratio')}") == part and all(r[k] == v for k, v in where.items()))
             self.assertNotEqual(row[column], value)
             row[column] = value
             found = check({**tables, table: rows})
@@ -214,6 +214,74 @@ class Catalogue(unittest.TestCase):
         # 0.307 x 6^2 x 1770 = 19.56 kN, printed 19.6.
         broken(c.certex_ropes_are_plausible, "certex/wire_ropes.csv", "S14-6-1770", "min_breaking_force_n", "21600", "K d^2 R")
         broken(c.certex_ropes_are_plausible, "certex/wire_ropes.csv", "S14-6-1770", "mass_kg_m", "0.18", "times the metal's")
+        cylinders, check = "festo/electric_cylinders.csv", c.festo_electric_cylinders_are_plausible
+        # 3000 N x 10 mm / (2 pi x 5.6 N m) = 0.85; 10 mm x 4800 r/min = 0.8 m/s; (10 mm / 2 pi)^2 = 2.53 mm2.
+        broken(check, cylinders, "ESBF-BS-40-10P", "max_input_torque_nm", "3", "an efficiency of 1.59")
+        broken(check, cylinders, "ESBF-BS-40-10P", "lead_m", "0.016", "lead x speed of rotation = 1.28")
+        broken(check, cylinders, "ESBF-BS-40-10P", "inertia_per_payload_m2", "0.0000065", "(lead / 2 pi)^2 = 2.53e-06")
+        broken(check, cylinders, "ESBF-BS-40-10P", "inertia_per_stroke_kgm2_m", "0.00000048", "times a solid screw's")
+        devices, relays, check = "sick/safety_devices.csv", "siemens/safety_relays.csv", c.safety_components_are_plausible
+        broken(check, devices, "MICS3-AAAZ55AZ1P01", "pfh_per_h", "8e-6", "does not fit PL d")
+        broken(check, devices, "MICS3-AAAZ55AZ1P01", "range_m", "4.0", "range is not that")
+        broken(check, devices, "C4P-SA09011A00+C4P-EA09011C00", "response_time_s", "0.011", "below that of the smaller")
+        broken(check, devices, "C4P-SA09011A00+C4P-EA09011C00", "protective_height_m", "1.05", "of the type codes")
+        broken(check, relays, "3SK1121-1CB41", "category", "2", "do not fit PL e")
+        broken(check, relays, "3SK1121-1CB41", "response_time_s", "40", "response_time_s")
+        pulleys, check = "optibelt/timing_pulleys.csv", c.optibelt_pulleys_are_plausible
+        # 40 x 5 mm / pi = 63.66 mm. Rim 62.52 x 14.5 mm and hub 38 x 8 mm of steel less the bore of 8 mm: 0.412 kg, printed 0.400.
+        broken(check, pulleys, "ZRS-40-5M-9", "pitch_diameter_m", "0.06252", "teeth x pitch / pi = 0.06366")
+        broken(check, pulleys, "ZRS-40-5M-9", "mass_kg", "0.27", "mass is 0.66 times")
+        motors, check = "siemens/torque_motors_1fw3.csv", c.siemens_torque_motors_are_plausible
+        # 300 r/min x 100 N m = 3.14 kW; 105 / 7.3 = 14.4 N m/A; 110 mH / 3.95 Ohm = 27.8 ms; 3 x 3.95 x 0.12 / 14.4^2 = 6.86 ms.
+        broken(check, motors, "1FW3150-1.H-hollow", "rated_torque_nm", "500", "omega x M")
+        broken(check, motors, "1FW3150-1.H-hollow", "torque_constant_nm_a", "9.4", "M0 / I0")
+        broken(check, motors, "1FW3150-1.H-hollow", "phase_inductance_h", "0.047", "L / R")
+        broken(check, motors, "1FW3150-1.H-hollow", "rotor_inertia_kgm2", "0.06", "3 R J / kT^2")
+        broken(check, motors, "1FW3150-1.H-hollow", "max_speed_inverter_rad_s", "104.7", "not 830 V")
+        worms, check = "wittenstein/worm_gearboxes.csv", c.wittenstein_worm_gearboxes_are_plausible
+        broken(check, worms, "VH+050MF-24-28", "efficiency_full_load", "0.95", "above that of the smaller ratio")
+        broken(check, worms, "VH+050MF-24-28", "max_output_torque_nm", "20", "constant backlash")
+        broken(check, worms, "VH+040MF-19-28", "inertia_at_input_kgm2", "0.00001", "below that of the smaller size")
+
+    def test_rows_read_by_eye_from_the_documents_of_december_26(self):
+        # Typed from the documents' text, not taken from the tables: three rows of each class, as printed.
+        def row(table, part):
+            return next(r for r in read_rows(ROOT / table) if r.get("part_number", f"{r.get('size')}-{r.get('motor_frame')}-{r.get('ratio')}") == part)
+
+        rpm = 3.141592653589793 / 30
+        for table, columns, rows in (
+                # kN, Nm, m/s, r/min, weight g, J0 and JH in kg cm2
+                ("festo/electric_cylinders.csv", {"max_force_n": 1e3, "max_input_torque_nm": 1, "max_speed_m_s": 1, "max_input_speed_rad_s": rpm,
+                                                  "mass_at_zero_stroke_kg": 1e-3, "inertia_at_zero_stroke_kgm2": 1e-4, "inertia_per_stroke_kgm2_m": 1e-4},
+                 {"ESBF-BS-40-10P": (3, 5.6, 0.8, 4800, 1237, 0.078, 0.48), "ESBF-BS-80-32P": (10, 56.6, 1.34, 2515, 7393, 2.119, 8.277), "EPCC-BS-45-10P": (0.45, 0.9, 0.6, 3600, 555, 0.0153, 0.0711)}),
+                # ms, PFHD, resolution mm, weight g
+                ("sick/safety_devices.csv", {"response_time_s": 1e-3, "pfh_per_h": 1, "resolution_min_m": 1e-3, "mass_kg": 1e-3},
+                 {"C4P-SA03011A00+C4P-EA03011C00": (11, 1.53e-8, 14, 230 + 240), "C4P-SA21031A00+C4P-EA21031C00": (14, 1.53e-8, 30, 1860 + 1870),
+                  "MICS3-AAAZ90AZ1P01": (90, 8e-8, 30, 1150)}),
+                ("siemens/safety_relays.csv", {"response_time_s": 1e-3, "pfh_per_h": 1, "mass_kg": 1},
+                 {"3SK1111-1AB30": (10, 1.7e-9, 0.226), "3SK1112-1BB40": (40, 1.0e-9, 0.141), "3SK1121-1AB40": (40, 2.5e-9, 0.24096)}),
+                # pitch, outside diameter, face, length, hub mm, weight kg
+                ("optibelt/timing_pulleys.csv", {"pitch_diameter_m": 1e-3, "outside_diameter_m": 1e-3, "face_width_m": 1e-3, "length_m": 1e-3,
+                                                 "hub_diameter_m": 1e-3, "mass_kg": 1},
+                 {"ZRS-40-5M-9": (63.66, 62.52, 14.5, 22.5, 38, 0.400), "ZRS-72-5M-25": (114.59, 113.45, 30.5, 40, 45, 0.525),
+                  "ZRS-56-8M-20": (142.60, 141.23, 28, 38, 80, 2.600)}),
+                # Nm, kW, A, Nm, Nm/A, V/1000 r/min, Ohm, mH, kgm2, kg
+                ("siemens/torque_motors_1fw3.csv", {"rated_torque_nm": 1, "rated_power_w": 1e3, "stall_current_a": 1, "max_torque_nm": 1, "torque_constant_nm_a": 1,
+                                                    "voltage_constant_v_s_rad": 1 / (1000 * rpm), "phase_resistance_20c_ohm": 1, "phase_inductance_h": 1e-3,
+                                                    "rotor_inertia_kgm2": 1, "mass_kg": 1},
+                 {"1FW3150-1.P-solid": (100, 7.9, 17.5, 200, 6.1, 393, 0.75, 21, 0.06, 102),
+                  "1FW3281-2.E-hollow": (2500, 39.5, 84, 4050, 30.5, 1945, 0.255, 9.5, 3.8, 600),
+                  "1FW3287-3.M-hollow": (6050, 380, 790, 11400, 8.7, 560, 0.0055, 0.29, 7.8, 1030)}),
+                # T2alpha, T2Servo, T2Not, T012 Nm, r/min, %, kg, J1 kg cm2
+                ("wittenstein/worm_gearboxes.csv", {"max_output_torque_nm": 1, "constant_backlash_output_torque_nm": 1, "emergency_stop_output_torque_nm": 1,
+                                                    "no_load_torque_nm": 1, "rated_input_speed_rad_s": rpm, "efficiency_full_load": 0.01, "mass_kg": 1,
+                                                    "inertia_at_input_kgm2": 1e-4},
+                 {"VH+040MF-14-4": (74, 17, 118, 0.8, 4000, 93, 5.0, 0.56), "VH+040MF-19-28": (106, 29, 134, 0.4, 4000, 73, 5.0, 0.68),
+                  "VH+040MF-14-280": (106, 29, 134, 0.3, 4400, 71, 5.6, 0.15)})):
+            for part, printed in rows.items():
+                found = row(table, part)
+                for (column, unit), value in zip(columns.items(), printed, strict=True):
+                    self.assertAlmostEqual(float(found[column]) / (value * unit), 1, 9, f"{part} {column}")
 
     def test_a_column_without_a_map_is_refused(self):
         with self.assertRaises(SystemExit):

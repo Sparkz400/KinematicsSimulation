@@ -339,6 +339,7 @@ fn attain(sim: &mut Sim, pose: &[f64], dwell_s: f64, errors: &[AxisErrors]) -> R
             return Err(ConfigError::Part("error-accuracy-not-reached", format!("{pose:?}")));
         }
         sim.step();
+        sim.check()?;
     }
     let steps = (dwell_s / sim.dt).round().max(1.0) as u64;
     let averaged = (steps / 10).max(1);
@@ -355,6 +356,7 @@ fn attain(sim: &mut Sim, pose: &[f64], dwell_s: f64, errors: &[AxisErrors]) -> R
             sum.iter_mut().zip(&at).for_each(|(s, x)| *s += x);
         }
     }
+    sim.check()?;
     // Drives that switched off on the way have reached nothing.
     if !sim.control.enabled() || sim.control.fault.is_some() {
         return Err(ConfigError::Part("error-accuracy-not-reached", format!("{pose:?}")));

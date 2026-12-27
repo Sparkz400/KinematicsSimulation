@@ -141,15 +141,24 @@ fn a_disabled_drives_dc_link_discharges_by_the_rc_exponential() {
         // one. A shared link has one line module for the capacitors of all its drives.
         let cfg = entry.config();
         let rating = |key: &str| cfg.f64(&format!("ratings.{key}"));
+        // The largest of the motors' own links, [ratings.<motor>].
+        let capacitance = cfg
+            .leaves()
+            .iter()
+            .filter(|(k, _)| k.starts_with("ratings.") && k.ends_with("dc_link_capacitance_uf"))
+            .filter_map(|(_, v)| v.as_float())
+            .fold(0.0, f64::max);
         let links =
             if cfg.bool("effects.shared_dc_link").unwrap_or(false) { regenerative.control.drives.len() } else { 1 };
-        let charge =
-            links as f64 * 0.5 * rating("dc_link_capacitance_uf").unwrap_or(0.0) * 1e-6 * (start * start - bus * bus);
+        let charge = links as f64 * 0.5 * capacitance * 1e-6 * (start * start - bus * bus);
         let most = (charge / (0.98 * rating("line_module_max_power_w").unwrap_or(f64::INFINITY) * regenerative.dt))
             .ceil()
             .max(1.0) as usize;
+        // A motor with less in its link is through sooner than the others.
+        let mut fed = vec![false; regenerative.control.drives.len()];
         for _ in 0..most {
             regenerative.step();
+            fed.iter_mut().zip(&regenerative.control.drives).for_each(|(fed, d)| *fed |= d.mains_power > 0.0);
             if regenerative.control.drives.iter().all(|d| d.dc_voltage <= bus) {
                 break;
             }
@@ -159,9 +168,11 @@ fn a_disabled_drives_dc_link_discharges_by_the_rc_exponential() {
                 .control
                 .drives
                 .iter()
-                .all(|d| d.dc_voltage == entry.config().f64("drive.bus_voltage_v").unwrap() && d.mains_power > 0.0),
-            "{}",
-            entry.id
+                .all(|d| d.dc_voltage == entry.config().f64("drive.bus_voltage_v").unwrap())
+                && fed.iter().all(|f| *f),
+            "{}: {:?} V of {bus}, fed {fed:?}, {most} steps",
+            entry.id,
+            regenerative.control.drives.iter().map(|d| d.dc_voltage).collect::<Vec<_>>()
         );
     }
 }

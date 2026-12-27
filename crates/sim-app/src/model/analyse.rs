@@ -230,6 +230,8 @@ pub use sim_components::catalog::supplies;
 /// A path as it was planned, run on a simulation of its own and judged.
 pub struct PathRun {
     pub points: Vec<(f64, Vec<f64>)>,
+    /// What runs them on any simulation of this machine: with the times of the feed moves, where the process force acts.
+    pub command: Command,
     /// The planned poses as places in the 3D scene (`Machine::scene_point`), for drawing the path there.
     /// Empty for a machine without that mapping.
     pub scene_line: Vec<[f64; 3]>,
@@ -488,11 +490,10 @@ pub fn start_at_setpoint(
     Ok((sim, from_here))
 }
 
-/// Runs `points` on a simulation of `config` and keeps every signal once per millisecond until the trajectory is
-/// through, the time from its start: the path as a run.
-fn record_path(sim: &mut Sim, points: Vec<(f64, Vec<f64>)>) -> Result<Vec<Vec<f64>>, CommandError> {
-    let end = points.last().map_or(0.0, |(t, _)| *t);
-    sim.command(Command::Trajectory(points))?;
+/// Runs the path `command` on a simulation of `config` and keeps every signal once per millisecond until the trajectory is
+/// through at `end`, the time from its start: the path as a run.
+fn record_path(sim: &mut Sim, command: Command, end: f64) -> Result<Vec<Vec<f64>>, CommandError> {
+    sim.command(command)?;
     let (start, every) = (sim.time(), ((1e-3 / sim.dt).round() as u64).max(1));
     let (mut rows, mut sample) = (Vec::new(), Vec::new());
     // Until the plan is through and a tenth of a second on, for the tool to settle; at most a minute past its end.
@@ -556,7 +557,7 @@ impl CycleMarks {
             sources: verdicts.iter().map(|v| origins.verdict(v, &ids)).collect(),
             notes: verdicts.iter().map(|v| notes(&band(v), bands.is_some(), tr)).collect(),
             explained: verdicts.iter().map(|v| Some((explain(resolved, load, v).ok()?, unit(&*machine, v)))).collect(),
-            counts: Counts::of(&all, bands.is_some(), not_judged.len()),
+            counts: Counts::of(&all, bands.is_some(), sim_components::marks::open(&not_judged)),
             not_judged,
             numerics,
         })
@@ -583,7 +584,10 @@ impl Model {
                 let sim = Sim::new(entry, &config)?;
                 // At the configured start pose, where the tool stands: the plan at rest is the motors' pose by the
                 // rigid kinematics, off it by the belt's stretch (46 um in Z on the shipped gantry's belts).
-                let modes = modes_along(sim.machine.as_ref(), &config.f64s("start.pose")?, axis, MODE_POINTS);
+                let mut modes = modes_along(sim.machine.as_ref(), &config.f64s("start.pose")?, axis, MODE_POINTS);
+                let resolved = sim_components::catalog::resolve(entry, &config)?;
+                let attached = sim_components::attachment_modes(&resolved, sim.machine.as_ref())?;
+                sim_components::join_modes(&attached, modes.iter_mut().map(|m| &mut m.1));
                 Ok(Tuning { axis, step, bandwidth: bandwidth(&response), response, modes })
             };
             measure().map_err(|e| (e.key(), e.detail().to_string()))
@@ -706,7 +710,7 @@ impl Model {
             // As the command line reads them (`import::decode`): a file saved by Excel starts with a byte order mark,
             // or is UTF-16, which read as text gave "error-trace-column: time".
             let read = |file: &str| {
-                std::fs::read(file)
+                sim_core::files::read(file)
                     .map(|bytes| decode(&bytes))
                     .map_err(|e| ("ui-file-unreadable", format!("{file}: {e}")))
             };
@@ -849,7 +853,9 @@ impl Model {
                         let scene_line = points.iter().filter_map(|(_, pose)| sim.machine.scene_point(pose)).collect();
                         // The path's samples for the run store, on a simulation of its own that starts as this one.
                         let mut again = Sim::new(entry, &from_here).map_err(refused)?;
-                        let rows = record_path(&mut again, points.clone()).map_err(command)?;
+                        let end = points.last().map_or(0.0, |(t, _)| *t);
+                        let planned = sim.planned_command(points.clone());
+                        let rows = record_path(&mut again, planned.clone(), end).map_err(command)?;
                         let load = analyse_trajectory(&mut sim, points.clone()).map_err(command)?;
                         let verdicts = verdicts(&config, &load).map_err(refused)?;
                         let file = std::path::Path::new(&inputs.path_file).file_name().map(|f| f.to_string_lossy());
@@ -859,6 +865,7 @@ impl Model {
                         Report::Path(
                             PathRun {
                                 points,
+                                command: planned,
                                 scene_line,
                                 load,
                                 verdicts,

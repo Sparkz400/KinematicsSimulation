@@ -30,7 +30,8 @@ $settings = @{
     SIM_PICTURES_WINDOW = '1440x900'
     RUST_LOG = 'error'
 }
-if (-not $Machines) { $settings['SIM_SOAK_MACHINES'] = $null }
+# A plain $null sets an empty variable since .NET 9, which the test cannot read as a number.
+if (-not $Machines) { $settings['SIM_SOAK_MACHINES'] = [NullString]::Value }
 foreach ($key in $settings.Keys) {
     $old[$key] = [Environment]::GetEnvironmentVariable($key)
     [Environment]::SetEnvironmentVariable($key, $settings[$key])
@@ -61,6 +62,6 @@ try {
         throw "Endurance test failed. See $out"
     }
 } finally {
-    foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key, $old[$key]) }
+    foreach ($key in $old.Keys) { [Environment]::SetEnvironmentVariable($key, $old[$key] ?? [NullString]::Value) }
     if ($app -and $app.HasExited) { Remove-Item -LiteralPath $instance }
 }

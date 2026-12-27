@@ -5,7 +5,7 @@ use super::*;
 use sim_components::Sim;
 
 fn delta(edits: &[&str]) -> LinearDelta {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for e in edits {
         cfg.set_text(e).unwrap();
     }
