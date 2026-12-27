@@ -48,8 +48,10 @@ pub(super) fn straight_from_rest(
     let back: Vec<f64> = middle.iter().zip(from).map(|(m, f)| m - f).collect();
     let along: f64 = back.iter().zip(on).map(|(b, d)| b * d).sum();
     let off = back.iter().zip(on).map(|(b, d)| (b - along * d).powi(2)).sum::<f64>().sqrt();
+    // Lines that go on turning little are a curve's chords (`smoothed_chords`), and their first corner is meant.
+    let chords = matches!(geo.get(2), Some(Geo::Line { dir: next, .. }) if distance(next, on) < SHARP);
     // Shorter than it is off, it is no start of that line.
-    if !still || !same_cap(*cap, *own) || off > slack || along <= off {
+    if chords || !still || !same_cap(*cap, *own) || off > slack || along <= off {
         return (geo, caps, 0.0);
     }
     let end: Vec<f64> = middle.iter().zip(on).map(|(p, d)| p + more * d).collect();
