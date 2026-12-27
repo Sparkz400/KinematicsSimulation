@@ -27,6 +27,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 
 ### Fixed
 
+- OPC UA: a tick of the simulation could take up half of a client's write, so `command.run_path` written together with
+  `command.path` ran the path from before. A write is now taken up whole.
 - A motor whose table in a machine's default names a few values refused every other value the motors share.
 - A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
   time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.

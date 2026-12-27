@@ -1176,7 +1176,13 @@ async fn simulate(mut s: SimLoop) {
             }
         }
         let mut new_setpoint = false;
-        for input in s.inbox.try_iter() {
+        // Not in the middle of a client's write, which holds this lock until all its values are queued (`Timed::write`): a tick
+        // between `command.run_path` and `command.path` ran the path from before.
+        let inputs: Vec<Input> = {
+            let _no_write = locked(&manager.inner().writes);
+            s.inbox.try_iter().collect()
+        };
+        for input in inputs {
             match input {
                 Input::Target(i, v) => (target[i], target_written[i]) = (v, true),
                 Input::Setpoint(i, v) => {
@@ -1499,6 +1505,37 @@ mod tests {
         assert_eq!(read(&link, "status.behind").value, Some(Variant::Boolean(true)));
         until("caught up", || read(&link, "status.behind").value == Some(Variant::Boolean(false))).await;
         assert!(link.failure().is_none() && !link.handle.token().is_cancelled());
+    }
+
+    /// The loop takes nothing from the middle of a write (`Timed::write` holds the lock for all its values): ten ticks between
+    /// `command.run_path` and the `command.path` of the same write ran the path from before (seen on a Windows runner,
+    /// 27 December 2026).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_write_is_taken_up_whole() {
+        use super::*;
+        let link = link("whole-write").await;
+        let ticks = || match read(&link, "status.cycles").value {
+            Some(Variant::UInt64(n)) => n,
+            _ => 0,
+        };
+        // The old path cannot be read: run, it is refused for its line.
+        link.inputs.send(Input::Path("circle,1,2".into())).unwrap();
+        let from = ticks();
+        until("the old path", || ticks() >= from + 2).await;
+        {
+            let manager = link.handle.node_managers().get_of_type::<InMemoryNodeManager<Timed>>().unwrap();
+            let _write = locked(&manager.inner().writes);
+            link.inputs.send(Input::RunPath).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            link.inputs.send(Input::Path("line,0.1".into())).unwrap();
+        }
+        let from = ticks();
+        until("the new path", || ticks() >= from + 2).await;
+        assert_ne!(
+            read(&link, "status.refused").value,
+            Some(Variant::from("opcua-error-path-line")),
+            "the old path was run"
+        );
     }
 
     /// Every key the link shows has a German and an English entry.
