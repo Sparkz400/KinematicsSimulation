@@ -127,6 +127,7 @@ fn no_machine_name_outside_its_crate() {
         let name = crate_name.trim_start_matches("machine-");
         [name.to_string(), name.replace('-', "_"), name.replace('-', " "), name.replace('-', "")]
     };
+    let mut found = Vec::new();
     // `sim-netlist` is no machine of its own to be named, but is scanned like the machines for the others' names.
     for machine in names.iter().filter(|n| n.starts_with("machine-")) {
         // A machine may not name another machine either, but the one it is built on.
@@ -153,10 +154,13 @@ fn no_machine_name_outside_its_crate() {
                 let named = text
                     .match_indices(variant.as_str())
                     .any(|(at, _)| !text[..at].ends_with(|c: char| c.is_ascii_alphanumeric()));
-                assert!(!named, "{} names the machine '{variant}'", file.display());
+                if named {
+                    found.push(format!("{} names the machine '{variant}'", file.display()));
+                }
             }
         }
     }
+    assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 /// What a machine that wraps another may leave to the trait's default, with the reason: the default is built from

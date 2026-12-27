@@ -1030,7 +1030,7 @@ fn the_wasm_build_agrees_with_the_native_numbers() {
             assert_eq!(w["check"], n["check"]);
             let what = format!("{id} {} {}", w["check"], w["motor"]);
             // The largest tooth load is a peak of the ringing in the backlash, which rounding alone moves: native too, 0.1529
-            // to 0.1574 of the limit on the T-gantry with its payload changed in the 9th to the 14th digit.
+            // to 0.1574 of the limit on the first machine with its payload changed in the 9th to the 14th digit.
             let near = if ["thermal-warm-start", "belt-tooth-load"].contains(&n["check"].as_str().unwrap()) {
                 5.0
             } else {

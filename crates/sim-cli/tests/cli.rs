@@ -837,7 +837,7 @@ fn step_bode_and_tuning(entry: &'static sim_core::MachineEntry) {
             .map(|(p, _)| {
                 let shipped = cfg.f64(p).unwrap();
                 // (The crane's hoist is stable by 6 degrees at 12 times its gain.)
-                let times = if entry.id == "overhead-crane" { 16.0 } else { 12.0 };
+                let times = if cfg.get("crane.hook_block_friction_coefficient").is_ok() { 16.0 } else { 12.0 };
                 format!("{p}={}", if 7.5 * shipped < 0.3 { 0.3 } else { times * shipped })
             })
             .collect();
