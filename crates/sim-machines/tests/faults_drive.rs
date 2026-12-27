@@ -282,9 +282,9 @@ fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
     healthy.run(1.0, |_| {});
     assert!(healthy.control.drives[0].torque.abs() < 0.02 * amplitude);
 
-    // No loss is on, so the gearbox knocks through its play undamped, and at the shipped tolerance the integration loses some
-    // uJ at every flank: 7.1 mJ of 2.44 J here (0.29 %; 0.31 % on macOS), 0.07 mJ at this one.
-    let mut sim = sim(&["sim.step_tolerance = 1e-9"], Some(&fault("eccentric_load", 1.0)));
+    // Without the gearbox's play: undamped, as no loss is on, it knocks through it for good, and the integration loses some uJ
+    // at every flank, more or fewer with the rounding (7.1 mJ of 2.44 J on Windows, 7.6 on macOS; without it 0.1 uJ).
+    let mut sim = sim(&["effects.gearbox_backlash = false"], Some(&fault("eccentric_load", 1.0)));
     let theta0 = motor_angle(&sim);
     let target = vec![sim.control.set_pos[0] + 0.05];
     let points = sim.plan_path(&[sim_components::path::Piece::Line(target)], false).unwrap();

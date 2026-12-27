@@ -599,8 +599,11 @@ braking_module = false
 # off 0.3 s after a move. 0.033 with 13 ms behind 1.1 ms fell to 25.5 degrees with tool_turn.payload_inertia_kgm2 at its
 # high bound.
 # Since 27 December 2026 both 0.032: with the catalogue's rotors and brakes 0.038 left 4.8 dB (Z, its coupling's damping
-# or the screw's at the low bound) and 5.6 dB (the turn) friction off; 0.032 at least 40.6 degrees and 6.4 dB, settling
-# 0.214 mm and 1.07 mrad.
+# or the screw's at the low bound) and 5.6 dB (the turn) friction off. The lower gain crosses over lower, so the integral
+# times are longer: with the shared 80 ms Z had 31.3 degrees at motor.cogging_nm's high bound, with 20 ms behind 1.2 ms the
+# turn 31.9 with tool_turn.payload_inertia_kgm2 at its high one. Z 0.16 s, the turn 30 ms behind 1.1 ms: at least 35.6 degrees
+# and 6.2 dB over every bound at every pose of the cycle, with and without payload and friction
+# (`sim-cli margins parallel-scara --bands --all-poses`), settling 0.218 mm and 0.81 mrad.
 # [estimate] The highest speed the motor may turn at (its datasheet's maximum speed); here the no-load speed, where the
 # torque-speed curve ends. The time-optimal plan turns the motor up to it along that curve; the verdict motor-speed
 # judges the cycle's peak speed against it. A motor by name sets the catalogue's.
@@ -635,6 +638,7 @@ no_load_speed_rad_s = 981.8 # [derived] sqrt(3/2) of the DC link over the back-E
 max_speed_rad_s = 837.758
 velocity_kp_nm_s_rad = 0.032 # [chosen]
 velocity_filter_s = 0.6e-3 # [chosen]
+velocity_tn_s = 0.16 # [chosen]
 current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
@@ -647,8 +651,8 @@ no_load_speed_rad_s = 981.8 # [derived] sqrt(3/2) of the DC link over the back-E
 # [catalogue] its own highest speed, not the arms': 8000 r/min (motors_s210.csv), below its no-load speed.
 max_speed_rad_s = 837.758
 velocity_kp_nm_s_rad = 0.032 # [chosen]
-velocity_filter_s = 1.2e-3 # [chosen]
-velocity_tn_s = 0.02 # [chosen]
+velocity_filter_s = 1.1e-3 # [chosen]
+velocity_tn_s = 0.03 # [chosen]
 current_kp_v_a = 312.9 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 current_tn_s = 0.002668 # [derived] L / T and L / R of the derived winding, T = 0.25 ms
 back_emf_constant_v_s_rad = 0.6736 # [derived] with the winding
