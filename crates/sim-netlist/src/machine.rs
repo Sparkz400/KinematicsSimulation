@@ -3785,6 +3785,85 @@ impl ConfigMachine {
 }
 
 impl Machine for ConfigMachine {
+    /// Every axis as one body on a slide, on the axis whose carriage it rides on: the bodies that move with it and with no axis
+    /// further out. The idlers, pulleys, cable chains and the belts' runs are the joints' own inertia, as at the middle of
+    /// the travel. Refused where bodies turn or yaw, or where what is left couples two axes.
+    fn rigid_model(&self) -> Result<sim_core::model::Model, &'static str> {
+        use sim_core::model::{AxisJoint, Body, Model, Motor};
+        let (n, coupled) = (self.nt(), Err("error-export-coupled"));
+        let turning = self.direct.iter().flatten().any(|d| matches!(d.kind, DirectKind::Rotary(_)));
+        if !self.balance.is_empty() || self.gantry.is_some() || turning || self.bodies.iter().any(|b| b.general) {
+            return coupled;
+        }
+        // An axis that carries another moves every body the other moves, and more; of two alike the first carries.
+        let moved = |i: usize| self.bodies.iter().filter(move |b| b.axes[i]);
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(moved(i).count()));
+        let carrier = |at: usize| order[..at].iter().rposition(|&j| moved(order[at]).any(|b| b.axes[j]));
+        let carriers: Vec<Option<usize>> = (0..n).map(carrier).collect();
+        let middle: Vec<f64> = self.stroke.iter().map(|s| 0.5 * s).collect();
+        let (mut own, mass) = (self.rigid_mass(&middle), self.mass());
+        for (i, row) in own.iter_mut().enumerate() {
+            row[i] -= mass[i];
+            for (k, (ratio, rotor)) in self.k.iter().zip(self.ratio.iter().zip(&self.j_rotor)) {
+                (0..n).for_each(|l| row[l] -= ratio * ratio * rotor * k[i] * k[l]);
+            }
+        }
+        if (0..n).any(|i| (0..n).any(|l| i != l && own[i][l].abs() > 1e-9 * mass[i].max(mass[l]))) {
+            return coupled;
+        }
+        let scales = self.load_scales_at(&middle, &vec![0.0; n]);
+        let (mut bodies, mut payload) = (Vec::new(), None);
+        for (at, &i) in order.iter().enumerate() {
+            let mut up = carriers[at];
+            let mut path = vec![false; n];
+            path[i] = true;
+            while let Some(j) = up {
+                path[order[j]] = true;
+                up = carriers[j];
+            }
+            // Bodies that move with this axis but not with all it rides on, or the other way round, are no tree.
+            if moved(i).any(|b| (0..n).any(|j| path[j] && !b.axes[j])) {
+                return coupled;
+            }
+            let here: Vec<&self::Body> = moved(i).filter(|b| b.axes[..n] == path[..]).collect();
+            let guides = self.guides.iter().zip(&scales).filter(|(g, _)| g.axis == i && g.friction.on);
+            let (mut viscous, mut coulomb) = (0.0, self.idlers.iter().map(|d| d.drag * d.speed[i].abs()).sum::<f64>());
+            for (g, scale) in guides {
+                viscous += g.friction.viscous;
+                coulomb += g.friction.coulomb * scale;
+            }
+            let joint = AxisJoint {
+                name: self.axes[i].id.into(),
+                axis: self.dirs[i],
+                range: Some((self.axes[i].min, self.axes[i].max)),
+                machine_axis: Some(i),
+                inertia: own[i][i],
+                viscous,
+                coulomb,
+                ..Default::default()
+            };
+            let carried = self.payload_share * here.iter().map(|b| b.payload).sum::<f64>();
+            if carried > 0.0 {
+                payload = Some(Body::payload(at, carried, [0.0; 3], [[0.0; 3]; 3]));
+            }
+            let mass = here.iter().map(|b| b.mass).sum();
+            bodies.push(Body::sliding(&format!("carriage-{}", self.axes[i].id), carriers[at], mass, joint));
+        }
+        bodies.extend(payload);
+        let motor = |kk: usize| Motor {
+            per: order
+                .iter()
+                .enumerate()
+                .map(|(at, &i)| (at, self.ratio[kk] * self.k[kk][i]))
+                .filter(|(_, per)| *per != 0.0)
+                .collect(),
+            inertia: self.j_rotor[kk],
+            viscous: self.shafts[kk].viscous,
+            coulomb: self.shafts[kk].coulomb,
+        };
+        Ok(Model { gravity: self.g, bodies, motors: (0..self.m()).map(motor).collect(), ..Default::default() })
+    }
     /// In the tool pose's frame: summed up in the frame of the bodies' places, then moved by how far the tool's tip hangs
     /// under them (`tip_drop`) and turned onto the pose's axes (`in_pose_axes`).
     /// Each body moving with its axes (an axis with the id x, y or z along that direction), over ground with the frame's

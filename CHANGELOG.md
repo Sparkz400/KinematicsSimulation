@@ -46,6 +46,8 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   for the layout, no replacement for the measurement on the finished machine.
 - `contact` judges the machine's other parts too (`contact_part_speed`): an elbow or a turning tool can hit faster than the tool
   point. Arms posed by their joints (the SCARA and the six-axis arm) are judged; they were refused.
+- `export` writes machine files whose axes stand on each other (portals, H-bot, single axes) for MuJoCo and ROS 2; they were
+  refused.
 - A process force on a path whose moves have no feed acts nowhere: the result says so.
 - `sim-cli cell`: several robots in one space, their least distance and their waits for shared zones.
 - Tool changer: the tools' masses, the coupling time, and the checks `tool-coupling-force` and `tool-coupling-moment`.
