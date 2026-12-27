@@ -5,9 +5,10 @@
 # On macOS: kinematics-simulation-<version>-macos-universal.tar.gz, each binary built for arm64 and x86_64 and joined
 # with lipo (needs `rustup target add aarch64-apple-darwin x86_64-apple-darwin`),
 # signed and notarised where tools/sign_macos.sh finds a certificate.
-# Run from anywhere: sh tools/package.sh [build|sign|pack]. Honours CARGO_TARGET_DIR. One step alone, for the release
+# Run from anywhere: sh tools/package.sh [build [TRIPLE]|join|sign|pack]. Honours CARGO_TARGET_DIR. One step alone, for the release
 # workflow, which signs on a machine that compiled nothing (docs/development/signing.md): build leaves the programs in the
-# target folder's ship/, sign signs them there (macOS), pack packs them. Without a word: all three.
+# target folder's ship/, sign signs them there (macOS), pack packs them. Without a word: all of them. On macOS `build
+# TRIPLE` builds for one architecture alone, into TRIPLE/ship, and `join` makes one of the two.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -16,7 +17,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
 target=${CARGO_TARGET_DIR:-$root/target}
 packages="-p sim-app -p sim-cli -p sim-opcua -p sim-fmi"
 step=${1:-all}
-case "$step" in all | build | sign | pack) ;; *) echo "build, sign or pack" >&2; exit 2 ;; esac
+case "$step" in all | build | join | sign | pack) ;; *) echo "build, join, sign or pack" >&2; exit 2 ;; esac
 if [ "$(uname -s)" = Darwin ]; then
   platform=macos-universal
   fmi=libsim_fmi.dylib
@@ -27,25 +28,27 @@ fi
 
 if [ "$step" = all ] || [ "$step" = build ]; then
   if [ "$platform" = macos-universal ]; then
-    mkdir -p "$target/ship"
-    for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+    for triple in ${2:-aarch64-apple-darwin x86_64-apple-darwin}; do
       # shellcheck disable=SC2086
       cargo build --profile ship --locked --target "$triple" $packages
-    done
-    for file in sim-app sim-cli sim-opcua $fmi; do
-      lipo -create -output "$target/ship/$file"       "$target/aarch64-apple-darwin/ship/$file" "$target/x86_64-apple-darwin/ship/$file"
-      # The linker signs (ad hoc) for arm64 only: joined with an unsigned x86_64 half the file counts as not signed.
-      codesign --force --sign - "$target/ship/$file"
     done
   else
     # shellcheck disable=SC2086
     cargo build --profile ship --locked $packages
   fi
 fi
+if [ "$platform" = macos-universal ] && { [ "$step" = all ] || [ "$step" = join ] || [ "$step$#" = build1 ]; }; then
+  mkdir -p "$target/ship"
+  for file in sim-app sim-cli sim-opcua $fmi; do
+    lipo -create -output "$target/ship/$file" "$target/aarch64-apple-darwin/ship/$file" "$target/x86_64-apple-darwin/ship/$file"
+    # The linker signs (ad hoc) for arm64 only: joined with an unsigned x86_64 half the file counts as not signed.
+    codesign --force --sign - "$target/ship/$file"
+  done
+fi
 if [ "$platform" = macos-universal ] && { [ "$step" = all ] || [ "$step" = sign ]; }; then
   (cd "$target/ship" && sh "$root/tools/sign_macos.sh" sim-app sim-cli sim-opcua "$fmi")
 fi
-case "$step" in build | sign) exit 0 ;; esac
+case "$step" in build | join | sign) exit 0 ;; esac
 
 name="kinematics-simulation-$version-$platform"
 stage="$root/dist/$name"

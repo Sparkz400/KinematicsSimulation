@@ -48,8 +48,12 @@ jobs:
           # .deb of 1.2.0 installed on neither Debian 13 nor Ubuntu 24.04.
           - os: ubuntu-24.04
           - os: ubuntu-24.04-arm
+          # Each architecture on a runner of its own, joined in the job "package": one after the other they took over 70
+          # minutes, and everything after waited for them (27 December 2026).
           - os: macos-latest
-            targets: aarch64-apple-darwin, x86_64-apple-darwin
+            triple: aarch64-apple-darwin
+          - os: macos-latest
+            triple: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
@@ -60,7 +64,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: "1.98.1"
-          targets: ${{ matrix.targets || '' }}
+          targets: ${{ matrix.triple || '' }}
 
       - name: Linux system libraries
         if: runner.os == 'Linux'
@@ -81,21 +85,23 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 build; else sh tools/package.sh build; fi
+          if [ "$RUNNER_OS" = Windows ]; then pwsh tools/package.ps1 build; else sh tools/package.sh build ${TRIPLE:+"$TRIPLE"}; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: programs-${{ runner.os }}-${{ runner.arch }}
+          name: programs-${{ runner.os }}-${{ matrix.triple || runner.arch }}
           path: |
-            target/ship/sim-app
-            target/ship/sim-cli
-            target/ship/sim-opcua
-            target/ship/libsim_fmi.so
-            target/ship/libsim_fmi.dylib
-            target/ship/sim-app.exe
-            target/ship/sim-cli.exe
-            target/ship/sim-opcua.exe
-            target/ship/sim_fmi.dll
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-app
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-cli
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-opcua
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/libsim_fmi.so
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/libsim_fmi.dylib
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-app.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-cli.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim-opcua.exe
+            ${{ matrix.triple && format('target/{0}/ship', matrix.triple) || 'target/ship' }}/sim_fmi.dll
           retention-days: 7
 
   # Signs and packs on a fresh runner, the only job in the environment with the secrets. No cargo here, and each secret is
@@ -125,8 +131,16 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: programs-${{ runner.os }}-${{ runner.arch }}
-          path: target/ship
+          name: programs-${{ runner.os }}-${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || runner.arch }}
+          path: ${{ runner.os == 'macOS' && 'target/aarch64-apple-darwin/ship' || 'target/ship' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: runner.os == 'macOS'
+        with:
+          name: programs-macOS-x86_64-apple-darwin
+          path: target/x86_64-apple-darwin/ship
+      - name: Join the two architectures (macOS)
+        if: runner.os == 'macOS'
+        run: sh tools/package.sh join
       - name: Sign the programs (Windows)
         if: runner.os == 'Windows'
         env:
