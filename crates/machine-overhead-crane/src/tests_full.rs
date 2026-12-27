@@ -468,7 +468,8 @@ fn the_skew_follows_the_moment_balance_of_the_trolley_s_place() {
     s[k] = 1e-3;
     let mut signals = Vec::new();
     m.base_signals(&s, &hold, &mut signals);
-    let n = signals.len();
+    // The gearboxes' torques, one per motor, come after them.
+    let n = signals.len() - m.motors().len();
     let (angle, a_travel, b_travel) = (signals[n - 5], signals[n - 4], signals[n - 3]);
     assert!((angle - 1e-3).abs() < 1e-15 && ((b_travel - a_travel) / gauge - 1e-3).abs() < 1e-12);
 }

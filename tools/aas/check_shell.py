@@ -9,6 +9,8 @@ asks for is there, no more of them than it allows, each of its kind and value ty
 
 import json
 import sys
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -71,8 +73,16 @@ def templates():
     out = {}
     for path in TEMPLATES:
         url = f"https://raw.githubusercontent.com/admin-shell-io/submodel-templates/{COMMIT}/published/{urllib.parse.quote(path)}"
-        with urllib.request.urlopen(url, timeout=60) as answer:
-            submodel = json.load(answer)["submodels"][0]
+        # A busy server answers 5xx for a while (503 on 27 December 2026): asked again after 5, 20 and 60 s.
+        for wait in (5, 20, 60, None):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as answer:
+                    submodel = json.load(answer)["submodels"][0]
+                break
+            except (urllib.error.URLError, TimeoutError) as e:
+                if wait is None or getattr(e, "code", 500) < 500:
+                    raise
+                time.sleep(wait)
         out[meaning(submodel)] = submodel
     return out
 

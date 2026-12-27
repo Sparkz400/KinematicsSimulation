@@ -383,7 +383,7 @@ pub fn loss_budget(m: &dyn Machine) {
     );
 }
 
-/// Halving the time step changes the result by less than 1 %, or by less than 0.2 um (a cable robot's platform sags some
+/// Halving the time step changes the result by less than 1 %, or by less than 0.2 um (a platform on ropes sags some
 /// 13 um in the pulse).
 pub fn step_convergence(m: &dyn Machine) {
     let travel = |dt: f64| {
