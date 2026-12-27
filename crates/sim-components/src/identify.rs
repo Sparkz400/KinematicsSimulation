@@ -1663,7 +1663,9 @@ fn ringing(trace: &Trace) -> Vec<f64> {
 /// independent), plus the variance of the vertex from the points' scatter about the parabola (on a trace without noise
 /// that is all there is: 0.70 on the belt axis came out 0.681 ± 0.001 without it). Where the jackknife over ten stretches
 /// of the trace gives more, that is the error: what the config does not repeat (when the gearbox's play is taken up)
-/// shifts one stretch's ringing and not another's, and the residuals of all of it together do not show that. On the
+/// shifts one stretch's ringing and not another's, and the residuals of all of it together do not show that. Where a rest
+/// has no minimum within ±10 % (which rounding decided on the belt axis' single move: 0.70 ± inf on Linux, 27 December
+/// 2026), the jackknife of the first, wider parabola stands. On the
 /// belt axis the factor lay up to 3.7 standard errors off without it.
 ///
 /// Refused with `fit-move-not-excited` where that error is above `MOVE_STIFFNESS_LIMIT` of the factor, the best
@@ -1747,8 +1749,10 @@ pub fn fit_move_stiffness(
     let curved = |found: Option<(f64, f64, f64, f64)>| {
         found.ok_or_else(|| not_excited(format!("× {:.2} ± inf", grid[best].exp())))
     };
-    let (first, ..) = curved(parabola(grid[best - 1], grid[best + 1])?)?;
-    let (u, curvature, jagged, by_stretch) = curved(parabola(first - 0.1, first + 0.1)?)?;
+    let (first, _, _, wide) = curved(parabola(grid[best - 1], grid[best + 1])?)?;
+    let (u, curvature, jagged, near) = curved(parabola(first - 0.1, first + 0.1)?)?;
+    // Where a move's two ramps carry all the ringing, one without the other can be too jagged for a minimum this near.
+    let by_stretch = if near.is_finite() { near } else { wide };
     let (s, residuals) = cost(u)?;
     let rho = (residuals.windows(2).map(|w| w[0] * w[1]).sum::<f64>() / s.max(f64::MIN_POSITIVE)).clamp(0.0, 0.98);
     let variance = s / (residuals.len() - 1) as f64 * (1.0 + rho) / (1.0 - rho);
