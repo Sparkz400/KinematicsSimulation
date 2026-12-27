@@ -7,9 +7,12 @@ What is not built is in [ROADMAP.md](../../ROADMAP.md); what is estimated, chose
 
 ## Before the next version
 
-- Run "Packages" and "Publish Python" by hand: the files for Linux on ARM64 and the wheel for macOS on Intel were never
-  built. The first arm64 .deb has no published one to upgrade from.
-- Run "Fuzz" by hand: its targets `files`, `bundle`, `plcopen` and `glb` took a few hundred changed files each on Windows, without the sanitizer; they ran on no runner yet.
+- "Publish Python" (all wheels) and "Fuzz" ran on 26 December 2026. "Packages": Linux on both processors built; macOS got
+  no runner from GitHub that day. The first arm64 .deb has no published one to upgrade from. On ARM the app's window was
+  only drawn on Debian 13: Ubuntu's software Vulkan for ARM fails by itself, and no ARM computer with a graphics card was
+  at hand.
+- Open the exported files once where they are meant for: a URDF package in ROS 2, a 3MF in a slicer, KRL and RAPID in the
+  makers' offline tools. Try a SpaceMouse and a touch screen on the 3D view.
 
 ## Open from the rounds for 1.2.0 and 1.2.1
 

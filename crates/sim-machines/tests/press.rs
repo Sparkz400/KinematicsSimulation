@@ -1,5 +1,7 @@
 //! Pressing on a workpiece with a force, and driving to a fixed stop at a limited torque (`sim_components::press`).
 
+mod hand;
+
 use sim_components::{Command, Sim, StopCategory, analysis, load_config, set_config_text};
 use sim_core::Config;
 use sim_machines::find;
@@ -7,7 +9,7 @@ use sim_machines::find;
 /// The belt axis with a workpiece whose face is at 0.5 m, `segment` its one way there and a second one back.
 fn axis(contact: &str, segment: &str) -> Config {
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for line in contact.lines().filter(|l| !l.is_empty()) {
         set_config_text(entry, &mut cfg, line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
     }

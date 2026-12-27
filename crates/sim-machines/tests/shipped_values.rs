@@ -199,3 +199,72 @@ fn every_number_says_where_it_comes_from() {
         without[..without.len().min(40)].join("\n")
     );
 }
+
+/// CONTRIBUTING, "Evidence first": an estimate has low and high bounds. So every `[estimate]` (or "placeholder") of a
+/// shipped config has a `[bounds]` entry; a list cannot have one, so no list is an estimate. Bounds lie around their
+/// value, also of a catalogue value and with the values of the parts the config names put in. Until 26 December 2026
+/// 5,902 of 8,806 estimates had none.
+#[test]
+fn every_estimate_has_bounds_around_it() {
+    use sim_components::{catalog, provenance};
+    let (mut out, mut seen) = (Vec::new(), 0);
+    // A crate's common.toml is judged joined with each of its machines, whose text holds the bounds.
+    for (name, text) in shipped().into_iter().filter(|(name, _)| !name.ends_with("common.toml")) {
+        let cfg = Config::parse(&text).unwrap();
+        for input in provenance::inventory(&text, cfg.table(), None) {
+            seen += usize::from(input.source.uncertain());
+            match input.coverage() {
+                "inside" | "unspecified" | "switch" | "bound" => {}
+                state => out.push(format!("{name}: {} = {} is {state}", input.path, input.value)),
+            }
+        }
+    }
+    for entry in sim_machines::MACHINES {
+        let resolved = catalog::resolve(entry, &entry.config()).unwrap();
+        for input in provenance::inventory("", resolved.table(), None).iter().filter(|i| i.bounds.is_some()) {
+            if input.coverage() != "inside" {
+                out.push(format!(
+                    "{} with its parts: {} = {} is {}",
+                    entry.id,
+                    input.path,
+                    input.value,
+                    input.coverage()
+                ));
+            }
+        }
+    }
+    assert!(seen > 3000, "{seen} estimates");
+    assert!(out.is_empty(), "{} values, e.g.\n{}", out.len(), out[..out.len().min(40)].join("\n"));
+}
+
+/// A motor with a holding brake turns the brake's armature too: its rotor is the catalogue's row with brake. Until 27 December
+/// 2026 the 1FK2105-4AF's of 45 configs had 1.7e-4 kg m2 beside a brake of 8 N m, where D 32 gives 2.6e-4.
+#[test]
+fn a_motor_with_a_brake_has_the_rotor_with_the_brake() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/siemens/motors_s210.csv");
+    let table = std::fs::read_to_string(file).unwrap();
+    let mut lines = table.lines().filter(|l| !l.starts_with('#')).map(|l| l.split(',').collect::<Vec<_>>());
+    let header = lines.next().unwrap();
+    let column = |name: &str| header.iter().position(|h| *h == name).unwrap();
+    let (bare, braked) = (column("rotor_inertia_kgm2"), column("rotor_inertia_with_brake_kgm2"));
+    let rows: Vec<(String, f64, f64)> =
+        lines.filter_map(|r| Some((r[0].to_string(), r[bare].parse().ok()?, r[braked].parse().ok()?))).collect();
+    let (mut seen, mut out) = (0, Vec::new());
+    for (name, text) in shipped() {
+        let cfg = Config::parse(&text).unwrap();
+        for (path, motor) in tables(&cfg, "motor") {
+            let (Some(rotor), Some(brake)) = (number(&motor, "rotor_inertia_kgm2"), number(&motor, "brake_torque_nm"))
+            else {
+                continue;
+            };
+            let near = |a: f64| (rotor / a - 1.0).abs() < 1e-3;
+            for (part, bare, braked) in rows.iter().filter(|r| brake > 0.0 && text.contains(&r.0)) {
+                seen += usize::from(near(*braked));
+                if near(*bare) {
+                    out.push(format!("{name}: {path} {part} {rotor}, with brake {braked}"));
+                }
+            }
+        }
+    }
+    assert!(seen > 40 && out.is_empty(), "{seen} with brake; without:\n{}", out.join("\n"));
+}

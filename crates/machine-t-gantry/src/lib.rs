@@ -91,7 +91,7 @@ pub const HAND_VALUES: [&str; 9] = [
 /// The shipped config with `HAND_VALUES`, without what `by_hand` leaves out.
 pub fn hand_config() -> Config {
     let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
-    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    HAND_VALUES.iter().chain(&sim_core::testkit::HAND_DRIVE_TRAIN).for_each(|v| cfg.set_text(v).unwrap());
     cfg
 }
 

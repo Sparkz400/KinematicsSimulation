@@ -1105,7 +1105,7 @@ line,-0.5,0.0,-0.85",
         rated.machine.inverse(a, &mut behind);
         for k in 0..3 {
             let alpha = (ahead[k] - 2.0 * here[k] + behind[k]) / (c * c);
-            output = output.max((20.0 * (torque[k] - (1.7e-4 + 4.06e-5) * alpha)).abs() / (0.8 * 192.0));
+            output = output.max((20.0 * (torque[k] - (2.6e-4 + 4.06e-5) * alpha)).abs() / (0.8 * 192.0));
         }
     }
     let slower = points[points.len() - 1].0;

@@ -564,12 +564,12 @@ fn a_vendor_export_is_fitted_through_its_mapping_file() {
 }
 
 /// A measured sweep in the page's fit is `fit_sweep` of it: the config's own sweep of the first machine whose first motor
-/// has a resonance dip between 50 and 130 Hz (as `sim-cli fit --sweep` is tested) gives the config's resonance back to
+/// has a resonance dip between 40 and 130 Hz (as `sim-cli fit --sweep` is tested) gives the config's resonance back to
 /// 1e-3, and the page's numbers are the library's.
 #[test]
 fn a_measured_sweep_is_fitted_in_the_page() {
     use sim_components::analysis::{frequency_sweep, log_spaced};
-    let frequencies = log_spaced(50.0, 130.0, 30);
+    let frequencies = log_spaced(40.0, 130.0, 36);
     let (entry, cfg, points) = sim_machines::MACHINES
         .iter()
         .find_map(|entry| {
@@ -1083,9 +1083,12 @@ fn quickest(with: impl Fn(&sim_core::Config) -> bool) -> &'static sim_core::Mach
 #[test]
 fn the_error_bands_are_the_command_lines() {
     use sim_components::analysis::{bounds, verdict_bands};
-    let entry = quickest(|cfg| bounds(cfg).is_ok_and(|b| !b.is_empty()));
-    // Two bounds are enough to compare.
-    let kept: Vec<_> = bounds(&entry.config()).unwrap().into_iter().take(2).collect();
+    // Two bounds are enough to compare: of moved masses, which every torque follows.
+    let masses = |cfg: &sim_core::Config| -> Vec<_> {
+        bounds(cfg).unwrap().into_iter().filter(|b| b.0.starts_with("mass.")).take(2).collect()
+    };
+    let entry = quickest(|cfg| !masses(cfg).is_empty());
+    let kept = masses(&entry.config());
     let with = |bounds: &[(String, f64, f64)]| {
         let mut table: toml::Table = entry.default_config.parse().unwrap();
         table.remove("bounds");

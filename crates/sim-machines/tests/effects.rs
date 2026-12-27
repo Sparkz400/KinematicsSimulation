@@ -2,13 +2,14 @@
 
 #[macro_use]
 mod per_machine;
+mod hand;
 
 use sim_components::analysis::{
     BUDGET_TOLERANCE, CycleLoad, ELECTRICAL_TOLERANCE, analyse_cycle, analyse_cycle_with, bounds, sensitivity, verdicts,
 };
 use sim_components::{Command, Sim};
 use sim_core::{Config, LOSS_PREFIX, MachineEntry, TORQUE_PARTS};
-use sim_machines::MACHINES;
+use sim_machines::{MACHINES, find};
 
 /// Every config the effect views are checked on, with a name: the default, the rigid model, the loss-free
 /// configs of the standard suite, without and with a shared DC link, every remaining effect on, and the
@@ -587,6 +588,42 @@ fn the_cheap_signals_and_the_lean_analysis_change_no_number(entry: &MachineEntry
 
 per_machine!(the_cheap_signals_and_the_lean_analysis_change_no_number);
 
+/// The idlers', the cable chain's, the process's and the belt's own values are read by their effects alone: with those off
+/// ten times each gives the same verdicts to the last digit and no bound, with one on it has its bound back.
+#[test]
+fn the_values_of_effects_that_are_off_change_no_verdict() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines");
+    let gantry = sim_machines::load_file(&folder.join("h-bot.toml")).unwrap();
+    for entry in [find("single-axis").unwrap(), find("t-gantry").unwrap(), gantry] {
+        let cfg = entry.config();
+        let mut other = cfg.clone();
+        let mut set = 0;
+        for (start, effect) in [
+            ("idler.friction_nm", "idlers"),
+            ("idler.inertia_kgm2", "idlers"),
+            ("cable_chain.drag_n", "cable_chain"),
+            ("cable_chain.mass_kg_m", "cable_chain"),
+            ("belt.tooth_mesh_stiffness_n_m", "belt_tooth_stiffness"),
+            ("belt.damping_time_s", "belt_material_damping"),
+        ] {
+            let Ok(value) = cfg.f64(start) else { continue };
+            assert!(!cfg.bool(&format!("effects.{effect}")).unwrap(), "{} {effect}", entry.id);
+            other.set_text(&format!("{start} = {:?}", 10.0 * value.max(1e-4))).unwrap();
+            let bounded = |cfg: &Config| bounds(cfg).unwrap().iter().any(|(p, ..)| p == start);
+            assert!(!bounded(&cfg), "{} {start}", entry.id);
+            let on = with(&cfg, &[&format!("effects.{effect} = true")]);
+            assert_eq!(bounded(&on), cfg.get(&format!("bounds.{start}")).is_ok(), "{} {start}", entry.id);
+            set += 1;
+        }
+        assert!(set >= 4, "{}: {set}", entry.id);
+        let judged = |cfg: &Config| {
+            let rows = verdicts(cfg, &analyse_cycle(&mut Sim::new(entry, cfg).unwrap()).unwrap()).unwrap();
+            rows.iter().map(|v| (v.check, v.value, v.limit)).collect::<Vec<_>>()
+        };
+        assert!(judged(&cfg) == judged(&other), "{}", entry.id);
+    }
+}
+
 /// The `[thermal]` values change nothing while effects.part_heating is off, so they get no runs then: no bounds for
 /// the bands and no rows in the sensitivity. With the effect on they have their bounds. The same for the line module's
 /// efficiency and the regenerative supply; the DC link's discharge time gets no runs at all.
@@ -662,7 +699,7 @@ fn the_bounds_of_an_effect_that_is_off_get_no_runs() {
 fn the_iron_drag_closes_the_budget_enabled_and_coasting_disabled() {
     let entry = &machine_single_axis::ENTRY;
     let drag = ["motor.stall_current_a = 3.2", "drive.rated_torque_nm = 1.1"];
-    let cfg = with(&entry.config(), &drag);
+    let cfg = with(&hand::config(entry), &drag);
     let p = sim_components::drive::DriveParams::from_config(&cfg, 62.5e-6, 125e-6).unwrap();
     assert!((p.iron_drag_rated - 0.10605).abs() < 1e-5, "{} N m", p.iron_drag_rated);
     let budget = analyse_cycle(&mut Sim::new(entry, &cfg).unwrap()).unwrap().budget.unwrap();
@@ -902,7 +939,7 @@ fn the_margin_across_the_play_says_where_the_tool_turn_hammers() {
 #[test]
 fn the_mode_list_shows_the_belt_axis_with_its_gear_in_contact() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let cfg = entry.config();
+    let cfg = hand::config(entry);
     for on in ["gearbox_backlash", "gearbox_lost_motion", "guide_friction"] {
         assert!(cfg.bool(&format!("effects.{on}")).unwrap(), "{on}");
     }
@@ -967,7 +1004,7 @@ fn every_listed_mode_has_its_own_shape_or_none() {
         }
         let none: &[f64] = match entry.id {
             "delta-h4" => &[76.456],
-            "belt-conveyor" if cfg.bool("effects.belt_slip").unwrap() => &[64.092],
+            "belt-conveyor" if cfg.bool("effects.belt_slip").unwrap() => &[54.343],
             _ => &[],
         };
         let as_told = without.len() == none.len() && without.iter().zip(none).all(|(a, b)| (a - b).abs() < 0.01);

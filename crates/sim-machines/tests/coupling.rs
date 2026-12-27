@@ -230,7 +230,12 @@ fn modes_and_the_linear_model_have_the_attachment() {
     let all = sim_components::all_modes(&cfg, machine.as_ref(), &[0.1]).unwrap();
     assert_eq!(all.len(), machine.modes(&[0.1]).len() + 1);
 
-    for (key, value) in [("gearbox.stiffness_nm_rad", 1e-6), ("gearbox.damping_nm_s_rad", 1e-9)] {
+    for (key, value) in [
+        ("gearbox.stiffness_nm_rad", 1e-6),
+        ("gearbox.damping_nm_s_rad", 1e-9),
+        ("gearbox.inertia_at_input_kgm2", 0.0),
+        ("motor.rotor_inertia_kgm2", 3e-5),
+    ] {
         cfg.set(key, value.into()).unwrap();
     }
     let model = linear::linearise(entry, &cfg, None, linear::Friction::None).unwrap();

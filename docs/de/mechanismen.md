@@ -1110,8 +1110,8 @@ sim-cli verdicts mover-track --set cam.run=true --set track.index_rate_hz=2.5 --
 (x), eine Katze, die 5 m am Träger fährt (y), und ein Hubwerk auf der Katze, dessen Trommel ein einsträngiges Drahtseil
 von 6 mm zum Haken hinunter wickelt. Das Werkzeug ist der Haken, wie die Antriebe ihn stellen: x der Brücke, y der Katze und die Höhe z der Last über dem Boden
 (m); das Pendeln der Last ist nicht darin (ein Kran wird über Brücke und Katze positioniert), hat aber eigene Signale und eine eigene Prüfung. Jeder Antrieb
-ist ein Servomotor hinter einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2105-6AF am
-Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 30:1 auf Rädern von 80 mm, 25:1 auf Rädern von 50 mm, 40:1 auf einer Trommel von 80 mm.
+ist ein Servomotor hinter einem Planetengetriebe (Siemens 1FK2104-6AF an Brücke und Katze, 1FK2106-4AF am
+Hubwerk, Antriebe S210), sein Rad oder seine Trommel der Hebel: 32:1 auf Rädern von 80 mm, 25:1 auf Rädern von 50 mm, 40:1 auf einer Trommel von 80 mm.
 
 - **Das Seil.** Es verlässt die Seilrolle der Katze bei T = (x, y, H), H = 5 m, und läuft gerade zum Lastpunkt P (Haken
   und Last ein Massenpunkt). Seine Länge L = |P − T| über seiner freien Länge l (von der Trommel abgewickelt) ist eine Dehnung e = L − l;

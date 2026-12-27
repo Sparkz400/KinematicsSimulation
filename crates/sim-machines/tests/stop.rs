@@ -4,6 +4,7 @@
 
 #[macro_use]
 mod per_machine;
+mod hand;
 
 use sim_components::StopCategory;
 use sim_components::stop::{Moment, study};
@@ -177,7 +178,7 @@ fn a_stop_on_a_five_second_ramp_is_followed_until_it_stands() {
 #[test]
 fn a_stop_that_does_not_end_is_flagged_and_fails_the_stopping_distance() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for key in ["guide_friction", "load_dependent_friction", "motor_friction", "holding_brake"] {
         cfg.set_text(&format!("effects.{key} = false")).unwrap();
     }

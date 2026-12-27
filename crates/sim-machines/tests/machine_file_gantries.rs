@@ -124,7 +124,7 @@ fn the_dual_gantry_yaws_at_the_frequency_of_its_inertia_and_its_ends() {
 /// The dual-drive gantry's modes as shipped (J = 2.657 kg m2), every one with the pinions and the Y pulley held, by hand.
 /// x carries the bridge (14 kg), the Y carriage and payload (5 kg) and the Y belt's runs (its loop's 2.0 m, 0.16 kg, none
 /// of it on the pulley's lump along x): 19.16 kg on 2 k_end; the yaw J + 5 e^2 on 2 k_end 0.6^2 + 2e5 N m/rad; the Y
-/// carriage 5 kg on its belt's two sections, EA (1 + 300 / 451250) (1 / (0.1 + y) + 1 / (1.9 - y)) (its runs' 0.16 kg all on
+/// carriage 5 kg on its belt's two sections, EA (1 + 250 / 451250) (1 / (0.1 + y) + 1 / (1.9 - y)) (its runs' 0.16 kg all on
 /// the pulley's lump). The carriage at e = y - 0.4 from the bridge's centre couples x and the yaw by 5 e. In the middle
 /// (e = 0): the Y belt 78.10 Hz, x 255.17 Hz and the yaw sqrt(1.79310e7 / 2.657) / 2 pi = 413.45 Hz; at the end y = 0.8
 /// (e = 0.4) the belt 67.98 Hz and the pair of x and the yaw from det(K - w^2 M) = 0 with M = [[19.16, 2], [2, 3.457]],
@@ -137,7 +137,7 @@ fn the_dual_gantry_reports_its_yaw_among_its_modes_by_hand() {
     let end = 1.0 / (r * r / 26814.4 + 1.0 / 1e8);
     let (k_x, k_yaw, j) = (2.0 * end, 2.0 * end * 0.36 + 2.0e5, 2.657);
     let m = machine(&config("dual-gantry.toml", &[]));
-    let belt = |y: f64| 451250.0 * (1.0 + 300.0 / 451250.0) * (1.0 / (0.1 + y) + 1.0 / (1.9 - y));
+    let belt = |y: f64| 451250.0 * (1.0 + 250.0 / 451250.0) * (1.0 / (0.1 + y) + 1.0 / (1.9 - y));
     for y in [0.4, 0.8] {
         let e = y - 0.4;
         // The x and yaw pair: a l^2 - b l + c = 0 for l = w^2.
@@ -270,7 +270,7 @@ fn the_corexy_cancels_what_racks_the_h_bot() {
 /// slide, turned by C about the vertical: the slide stands at x = tip_x - 0.1 cos C, y = tip_y - 0.1 sin C,
 /// z = tip_z + 0.15. Along the cycle's carry, the tip from (0.3, 0.2, 0.05) to (0.7, 0.3, 0.05) while C turns from 0.5
 /// to 2.0708 rad, X and Y make up for C: the motors stand at 251.327 rad per metre of X and Y (belt, i 5, r 19.8944 mm),
-/// 2 pi / 0.01 = 628.319 per metre of Z (screw, lead 10 mm, coupling) and 20 per rad of C (ratio 20). The 3D view's
+/// 2 pi / 0.01 = 628.319 per metre of Z (screw, lead 10 mm, coupling) and 50 per rad of C (ratio 50). The 3D view's
 /// tool point is the tip, on the straight line, and its tool part ends there.
 #[test]
 fn the_c_portal_keeps_the_tip_on_its_line_while_c_turns() {
@@ -280,7 +280,7 @@ fn the_c_portal_keeps_the_tip_on_its_line_while_c_turns() {
         let (x, y, z, c) = (0.3 + 0.4 * s, 0.2 + 0.1 * s, 0.05, 0.5 + (2.0708 - 0.5) * s);
         let mut motors = [0.0; 4];
         portal.inverse(&[x, y, z, c], &mut motors);
-        let hand = [BELT * (x - 0.1 * c.cos()), BELT * (y - 0.1 * c.sin()), (z + 0.15) * TAU / 0.01, 20.0 * c];
+        let hand = [BELT * (x - 0.1 * c.cos()), BELT * (y - 0.1 * c.sin()), (z + 0.15) * TAU / 0.01, 50.0 * c];
         for k in 0..4 {
             assert!(close(motors[k], hand[k], 1e-12), "s = {s}: {motors:?} against {hand:?}");
         }

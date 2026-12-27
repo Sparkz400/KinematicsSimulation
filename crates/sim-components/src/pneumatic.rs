@@ -1552,6 +1552,9 @@ impl Machine for Pneumatic {
             c.signals(self.of(state, k), out);
         }
     }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(&state[..self.n()], torque, out);
+    }
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.inner.effect_signals(&state[..self.n()], torque, out);
         self.carried_power(out);

@@ -167,8 +167,8 @@ Der Zyklus ist die Liste der `[[cycle.segment]]` in der Konfiguration: Zielpose,
 $ sim-cli analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,energy_in_j,energy_regenerated_j,peak_regenerated_power_w,largest_regeneration_j,path_error_peak_m,path_error_rms_m,tracking_error_peak_m,dwell_error_peak_m,path_angle_error_peak_rad,path_angle_error_rms_rad,tracking_angle_error_peak_rad,dwell_angle_error_peak_rad,cubic_mean_torque_nm,braking_resistor_energy_j,braking_resistor_mean_power_w,dc_link_peak_voltage_v,belt_slack_time_s,radial_load_peak_n,guide_load_peak_n,guide_life_km,mains_energy_j,guide_life_h,pulley_bearing_life_h,gearbox_life_h,belt_tooth_utilisation,gearbox_gearing_life_h,motor_bearing_life_h,housing_rise_k,drive_overload,torque_unit,speed_unit
-a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,204.92,332.83,0.4704,2.01,134.799,3.625,20.68,2.074,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.260245,0.000,0.000,181.35,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7611e5,5.5254e12,1.9297e-1,,,0.00,0.0000,N m,rad/s
-b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,204.92,332.83,0.4353,1.72,117.733,3.097,27.78,1.924,1.226e-4,6.245e-5,1.883e-4,7.074e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.235183,0.000,0.000,183.41,0.0000e0,6.4428e2,1.8965e2,5.2105e8,0.000,5.4926e8,4.7497e5,8.4247e12,1.5471e-1,,,0.00,0.0000,N m,rad/s
+a,6.080000,0.783081,0.285983,201.3754,0.2090,0.2252,156.28,282.08,0.2684,3.71,233.700,2.293,25.83,1.341,1.276e-4,6.899e-5,1.936e-4,8.174e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.346461,0.000,0.000,572.60,0.0000e0,5.4369e2,1.8794e2,4.8945e8,0.000,5.1588e8,3.3234e4,3.9083e11,1.8834e-1,,,0.00,0.0000,N m,rad/s
+b,6.080000,0.697947,0.269102,201.3875,0.1862,0.2119,156.28,282.08,0.2525,3.28,214.714,2.989,33.76,1.993,1.276e-4,6.899e-5,1.936e-4,8.174e-5,0.000e0,0.000e0,0.000e0,0.000e0,0.320162,0.000,0.000,587.77,0.0000e0,5.4369e2,1.8794e2,4.8945e8,0.000,5.1588e8,3.3168e4,6.0082e11,1.5704e-1,,,0.00,0.0000,N m,rad/s
 ```
 
 Der Simulator startet den Zyklus, lässt den ersten Durchlauf verstreichen und misst den zweiten. Je Motor entsteht eine Zeile. Spalten, die die ganze Maschine beschreiben und nicht einen Motor, wiederholen sich in jeder Zeile.
@@ -221,28 +221,28 @@ Danach beurteilen Sie den Zyklus:
 $ sim-cli verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1633,1.000,ok,1,estimate,
-motor-thermal,a,2.015,100.0,ok,K,estimate,
-motor-s1,a,0.2115,1.270,ok,N m,estimate,
-motor-speed,a,201.6,420.0,ok,rad/s,estimate,
-drive-current,a,0.4704,3.000,ok,A,placeholder,
-drive-peak-current,a,1.382,10.90,ok,A,placeholder,
-gearbox-radial-load,a,636.9,3800,ok,N,catalogue,
-gearbox-continuous,a,0.8177,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1925,6500,ok,rpm,catalogue,
-gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476112,20000,ok,h,catalogue,
-gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
-dc-link-energy,a,2.074,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
+motor-peak,a,0.2090,1.000,ok,1,derived,
+motor-thermal,a,3.712,100.0,ok,K,catalogue,
+motor-s1,a,0.2860,1.270,ok,N m,catalogue,
+motor-speed,a,201.4,542.8,ok,rad/s,derived,
+drive-current,a,0.2684,1.200,ok,A,catalogue,
+drive-peak-current,a,0.7380,4.200,ok,A,catalogue,
+gearbox-radial-load,a,536.5,1600,ok,N,catalogue,
+gearbox-continuous,a,0.7969,110.0,ok,N m,catalogue,
+gearbox-input-speed,a,1923,7000,ok,rpm,catalogue,
+gearbox-peak,a,2.132,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33234,20000,ok,h,catalogue,
+gearbox-life,a,390827677228,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1883,1.000,ok,1,catalogue,
+dc-link-energy,a,1.342,11.15,ok,J,estimate,
+dc-link-overvoltage,a,572.6,820.0,ok,V,catalogue,
 ...
-settling,,0.00007074,0.0001000,ok,m,fixed,
-belt-tension,,332.8,1805,ok,N,catalogue,
-belt-least-tension,,204.9,0,ok,N,chosen,
-guide-load,,189.6,23470,ok,N,catalogue,
-guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
+settling,,0.00008174,0.0001000,ok,m,fixed,
+belt-tension,,282.1,1805,ok,N,catalogue,
+belt-least-tension,,156.3,0,ok,N,chosen,
+guide-load,,187.9,23470,ok,N,catalogue,
+guide-life,,515883141,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00002383,0.1000,ok,K,fixed,
 self-collision: cannot happen: one carriage on one straight guide, no second part of the machine moves that it could meet
 These checks rest on a limit that is an estimate, a placeholder or a value no tag names: motor-peak, motor-thermal, motor-s1, ... guide-life. Run with --bands to see whether they hold with the uncertain values at their bounds; a value without bounds in [bounds] is tested at its own value only.
 ```
@@ -350,7 +350,7 @@ Grenzen bei dieser Aufgabe:
 - `motor-peak` beurteilt, was der Drehzahlregler vor der Momentengrenze verlangt. Ein Zyklus, der an der Momentengrenze fährt, besteht die Prüfung nicht; das abgegebene Moment, das die Kennlinie nie überschreitet, ist `peak_torque_nm` aus `analyze`.
 - Mit Input Shaping warten eine Verweilzeit und der Greifer, bis der geformte Sollwert angekommen ist, also eine Periode des Shapers nach dem Plan. `settling` wird dann ab diesem Zeitpunkt beurteilt.
 - Die Momente an Getriebe und Riemenscheibe sind das Getriebe-Abtriebsmoment, das Signal `gearbox.<motor id>.output_torque`. Im elastischen Modell ist das, was die Feder des Getriebes an die Riemenscheibe weitergibt, mit dem Wirkungsgrad (mit `effects.gearbox_mesh_friction`, eingeschaltet im Gelenkbaukasten und an den Seilrobotern, ist der Verlust des Wirkungsgrads eine Reibung im Zahneingriff: Sie hält eine Last im Stillstand überall zwischen den Momenten, die sie absenken und heben, und ein rückwärts getriebenes Getriebe gibt 1 / (2 − η) der Leistung weiter statt η); im Starrkörpermodell ist es der Wert, den der Löser dafür ermittelt. Das Moment, das den Rotor selbst beschleunigt, zählt also nicht gegen das Getriebe, und eine Last, die das Getriebe rückwärts treibt (Bremsen, Absenken), zählt mit dem, was sie auf den Abtrieb bringt. `cubic_mean_torque_nm` aus `analyze` ist weiterhin das des Motors.
-- Die Motor-, Reibungs- und Antriebswerte der Standardkonfigurationen sind Platzhalter. Worauf die absoluten Zahlen beruhen, steht im README.
+- Motor, Getriebe und Antrieb der Standardkonfigurationen sind Katalogteile; Reibung, Dämpfung und die Zwischenkreiskapazität sind Schätzungen mit Grenzen. Worauf die absoluten Zahlen beruhen, steht im README.
 
 **Die Zeit des Greifers, und ob ein Sauggreifer hält.** Ohne Weiteres greift der Greifer bei Ankunft sofort und lässt sofort los. Mit `effects.gripper_time` und einer Tabelle `[gripper]` (siehe die [Konfigurationsreferenz](../config-reference.md#gripper)) brauchen Backen `close_s` und `open_s`, ein Sauggreifer die Zeit, in der sein Vakuumerzeuger den Sauger bis zur Schaltschwelle evakuiert, und die Zeit des Belüftens (ein Aufbau erster Ordnung aus Saugervolumen und Saugleistung). Das Verweilen an Aufnahme und Ablage dauert mindestens so lange, und die Maschine übernimmt die Masse der Last über diese Zeit linear (beim Greifen von keiner bis zur ganzen, beim Loslassen zurück zu keiner) statt in einem Schritt; ein kurzes Verweilen verlängert den Zyklus: an der Linearachse verlängern Backen von 0,3 s und 0,25 s gegen Verweilzeiten von 0,1 s ihn um 0,35 s. Mit einem Sauggreifer und `ratings.gripper_safety_factor` beurteilt das Urteil `gripper-hold` das Meiste, was das gehaltene Teil vom Sauger verlangt, m (a_z + g) + m |a_xy| / μ aus der Beschleunigung des Werkzeugs, gegen die Haltekraft A p_hold durch den Faktor: an der starren Linearachse (10 m/s², 2 kg, μ 0,5) 61,86 N, die ein Sauger von 70 N hält und einer von 55 N nicht. Ein schnellerer Zyklus erhöht den Wert, und `optimise` hört auf, wo der Sauger noch hält. Von den mitgelieferten Konfigurationen hat der Scherenhubtisch sie eingeschaltet: seine 200 kg werden über je 0,3 s (eine Schätzung) auf die Plattform abgesetzt und von ihr abgehoben, und die Spitze seines Getriebes hängt nicht mehr vom Basisschritt ab (33,28 N m bei 62,5 µs, 33,29 N m bei 31,25 µs; 35,94 und 36,96 N m, als die Last in einem Schritt kam).
 
@@ -377,15 +377,15 @@ Beläge nehmen. Für eine andere Maschine die Tabelle [`[gripper]`](../config-re
 ```text
 $ sim-cli verdicts t-gantry --set effects.shared_dc_link=true
 ...
-dc-link-energy,a,1.600,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,175.7,257.6,ok,V,estimate,
+dc-link-energy,a,0.6926,11.15,ok,J,estimate,
+dc-link-overvoltage,a,557.1,820.0,ok,V,catalogue,
 ...
-dc-link-energy,b,1.600,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,175.7,257.6,ok,V,estimate,
+dc-link-energy,b,0.6926,11.15,ok,J,estimate,
+dc-link-overvoltage,b,557.1,820.0,ok,V,catalogue,
 ...
 ```
 
-Im Standardzyklus steigen die eigenen Zwischenkreise der Motoren von 155 V auf 181,4 V (A) und 183,4 V (B), der gemeinsame nur auf 175,7 V, weil der eine Motor aufnimmt, was der andere zurückgibt. Keiner erreicht die Einschaltspannung des Bremschoppers, 224 V; wo einer sie erreicht, steht bei `dc-link-energy` `link-full`, und zwei Zeilen beurteilen den Bremswiderstand.
+Im Standardzyklus steigen die eigenen Zwischenkreise der Motoren von 540 V auf 572,6 V (A) und 587,8 V (B), der gemeinsame nur auf 557,1 V, weil der eine Motor aufnimmt, was der andere zurückgibt. Keiner erreicht die Einschaltspannung des Bremschoppers, 770 V; wo einer sie erreicht, steht bei `dc-link-energy` `link-full`, und zwei Zeilen beurteilen den Bremswiderstand.
 
 **Ins Netz zurückspeisen.** `effects.regenerative_supply` (standardmäßig aus, braucht `effects.dc_link`) setzt an die Stelle des einfachen Gleichrichters ein rückspeisefähiges Line Module, wie ein Active Line Module an einer SINAMICS S120: Es hält den Zwischenkreis auch von oben auf dem Netzniveau und speist, was die Motoren zurückgeben, ins Netz zurück, bis `ratings.line_module_max_power_w`, wovon `ratings.line_module_efficiency` dort ankommt. Der Bremswiderstand nimmt dann nur, was über die Leistung des Line Modules hinausgeht. `analyze` gibt die zurückgespeiste Energie je Motor aus (Spalte `mains_energy_j`), die Energiebilanz bekommt die Zeilen `mains` und `line_module` (dessen Verlust), die App zeigt beides, und zwei Prüfungen beurteilen das Line Module: `line-module-continuous` (seine mittlere Leistung, bezogen und zurückgespeist, gegen `line_module_rated_power_w`) und `line-module-peak` (seine höchste Leistung gegen `line_module_max_power_w`). Die mitgelieferten Werte sind das kleinste Active Line Module der S120, 16 kW Bemessungs- und 35 kW Maximalleistung, weit über dem, was diese Maschinen brauchen. Beim Standard-T-Portal gehen von den 28,0 J, die die Motoren je Zyklus zurückgeben, 27,4 J ins Netz; der Bremswiderstand verbrennt nichts, und der Zwischenkreis bleibt bei 155,13 V.
 
@@ -397,19 +397,19 @@ Eine Konfiguration kann eine reale Maschine mit Werten aus dem Katalog beschreib
 $ sim-cli analyze t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,belt_tension_min_n,belt_tension_max_n,rms_current_a,winding_rise_k,...
-a,2.048000,3.705295,1.476347,156.9801,0.2992,0.3209,256.46,555.12,1.1641,9.02,...
-b,2.048000,3.067708,1.408518,156.9688,0.2481,0.3062,256.46,555.12,1.1090,8.59,...
+a,2.048000,3.712774,1.476987,156.9805,0.2998,0.3211,255.04,556.12,1.1646,9.02,...
+b,2.048000,3.076545,1.409165,156.9686,0.2488,0.3063,255.04,556.12,1.1096,8.60,...
 ```
 
 Fünf Werte dieser Konfiguration hat der Konstrukteur so gewählt, dass die Prüfungen auch im ungünstigsten Fall der Fehlerbänder besteht ([unten](#einfluss-unsicherer-parameter-erkennen-und-mit-fehlerbändern-beurteilen)): eine Vorspannung des Riemens von 450 N, einen Ruckgrenzwert in X von 150 m/s³, Input Shaping mit festen 25 Hz und einem zweiten Shaper bei 17,5 Hz und das Überschleifen. Die Gründe stehen in den Kommentaren der Datei.
 
-Wie die Standardkonfigurationen hat auch diese `effects.dc_link = true`. Die Zeilen zum Bremsen in `verdicts` sind also simuliert, nicht geschätzt: Die Zwischenkreisspannung steigt bis zur Einschaltspannung des Bremschoppers von 770 V, und der Bremswiderstand setzt den Rest in Wärme um.
+Wie die Standardkonfigurationen hat auch diese `effects.dc_link = true`. Die Zeilen zum Bremsen in `verdicts` sind also simuliert, nicht geschätzt: Die Zwischenkreisspannung steigt auf 751 V und bleibt unter der Einschaltspannung des Bremschoppers von 770 V; der Bremswiderstand bleibt also kalt.
 
 ```text
-dc-link-energy,a,9.943,9.943,ok
-braking-resistor-continuous,a,8.264,100.0,ok
-braking-resistor-peak,a,204.5,5700,ok
-dc-link-overvoltage,a,770.0,820.0,ok
+dc-link-energy,a,25.08,41.88,ok
+dc-link-overvoltage,a,687.0,820.0,ok
+dc-link-energy,b,37.95,41.88,ok
+dc-link-overvoltage,b,751.4,820.0,ok
 ```
 
 **Bauteile nach Namen.** `[parts]` in einer Konfiguration oder `--motor`, `--supply`, `--gearbox`, `--drive`, `--belt` und `--axis` auf der Befehlszeile benennen einen Motor, ein Getriebe, einen Antrieb, einen Riemen und eine Achse aus dem Katalog. Deren Katalogwerte ersetzen dann die Zahlen der Konfiguration. Sie werden in der Reihenfolge Achse, Riemen, Getriebe, Motor, Antrieb eingesetzt; ein neben einer Achse benannter Riemen ersetzt also den Riemen der Achse:
@@ -433,7 +433,7 @@ Was ein Bauteil nach Namen **nicht** setzt und was daraus folgt:
 - **Wicklungswiderstand und Wicklungsinduktivität.** Siemens veröffentlicht sie für 1FK2 und 1FT2 nicht. Ein mit Namen genannter Motor bekommt beide und seine Spannungskonstante, errechnet aus Siemens' Tabelle der Kurzschlussbremsung (`siemens/winding_derived.csv`, als `[derived]` gekennzeichnet): An 40 Motoren 1FK7, für die Siemens den Widerstand auch druckt, trifft dieselbe Rechnung ihn auf das 0,86- bis 1,09-Fache. Der Stromregler wird darauf neu eingestellt, und `[bounds]` hält diese Streuung. Die Suche nennt sie `motor-winding-derived`. (Für 1FK7 und 1FT7 am S120 werden beide aus dem Datenblatt gesetzt, siehe oben.)
 - **Bremse und Geber.** `parts.motor_brake = true` nimmt Trägheit und Gewicht des Motors mit Haltebremse (auch die Suche wiegt ihn so); `parts.motor_encoder` nennt den Geber (`AS22DQC`, `AM22DQC`, für einen 1FT2 auch die 26-Bit-Geber `AS26DQC`, `AM26DQC`) und setzt `drive.encoder_counts_per_rev`.
 - **Der Antrieb zum Motor.** Einen Motor zu benennen benennt nicht seinen Antrieb; die Antriebs-Grenzwerte der Konfiguration bleiben. Die Suche ordnet jedem Motor seinen Antrieb zu (unten).
-- **Die Zwischenkreiskapazität und die Leistungen des Bremswiderstands.** Sie bleiben, wie die Konfiguration sie hat. Die Einschaltspannung des Bremswiderstands und die Abschaltspannung behalten ihr Verhältnis zur Zwischenkreisspannung. Für Platzhalter ist das vertretbar, mehr nicht: Setzen Sie alle fünf Zwischenkreis-Grenzwerte für den realen Antrieb, bevor Sie den Zeilen zum Bremsen trauen.
+- **Die Zwischenkreiskapazität und die Leistungen des Bremswiderstands.** Sie bleiben, wie die Konfiguration sie hat. Die Einschaltspannung des Bremswiderstands und die Abschaltspannung behalten ihr Verhältnis zur Zwischenkreisspannung. Das muss nicht zum realen Antrieb passen: Setzen Sie alle fünf Zwischenkreis-Grenzwerte für den realen Antrieb, bevor Sie den Zeilen zum Bremsen trauen.
 - **Antriebsdrehzahl, Radialkraft und Lebensdauer des Getriebes.** Die Dateien von Apex, Harmonic Drive, Neugart und WITTENSTEIN geben die höchste Antriebsdrehzahl und die Radialkraft an (Harmonic Drive: nur die Drehzahl) und setzen `ratings.gearbox_max_input_speed_rpm` und `ratings.shaft_max_radial_load_n`, wo die Konfiguration sie hat und die Zeile den Wert kennt; ein Harmonic-Drive-Wellgetriebe setzt außerdem `strain_wave.rated_torque_nm` und `strain_wave.rated_life_h` (CSF 7000 h, CSG und SHG 10000 h). Die Siemens-Getriebedateien haben sie nicht; `ratings.pulley_bearing_load_rating_n` und `ratings.gearbox_reference_speed_rpm` (Referenzdrehzahl der Planetenlager, Siemens' eigener Wert) bleiben, wie die Konfiguration sie hat.
 
 **Die Drehzahlverstärkung wird nachgeführt.** Ein Motor mit deutlich leichterem Rotor schwingt mit einer Verstärkung, die für einen schwereren eingestellt wurde. Das ist ein Fehler der Reglereinstellung, nicht des Motors. Überall, wo ein Bauteil benannt wird (`[parts]`, `--motor`, `--gearbox`, die Suche), wird `drive.velocity_kp_nm_s_rad` deshalb skaliert: mit der Quadratwurzel aus (Verhältnis der Trägheiten, die die Motoren drehen) × (Verhältnis der Rotorträgheiten, die Trägheit des Getriebes eingeschlossen). Bezugspunkt sind die Zahlen der Konfiguration, wie die Datei sie nennt, bevor das Bauteil eingesetzt wird: Die Verstärkung in einer Konfiguration gilt als eingestellt für den Rotor, das Getriebe und die Massen, die in dieser Konfiguration stehen. Wo die kleinere Verstärkung den Lageregelkreis zu nahe an seine Stabilitätsgrenze brächte, wird `drive.kv_1_s` mit ihr gesenkt: Ein P-Lageregler auf einem PI-Drehzahlregler an einer Trägheit J ist stabil, solange (Kp / J) (Tn + 1/Kv) > 1 ist, und die Nachführung hält diese Zahl bei mindestens 1,25, oder bei der der Konfiguration, wo diese kleiner ist (`velocity_tn_s` bleibt: Der I-Anteil hält die Achse in der Verweilzeit gegen die Reibung). Ein Bauteil, das die Zahl darüber lässt, behält das Kv der Konfiguration. `--set drive.velocity_kp_nm_s_rad=...` (oder `drive.kv_1_s`) auf der Befehlszeile wird nach den Bauteilen angewendet und überschreibt den nachgeführten Wert.
@@ -451,7 +451,7 @@ Der Rotor des 1FK2204-6AF hat ein Drittel der Trägheit des 1FK2205-4AF aus der 
 
 Eine unbekannte Artikelnummer wird abgelehnt: `Der Katalog kennt dieses Bauteil nicht: Motor 1FK9`. Ebenso ein Motor, den der Katalog für die gewählte Netzspannung nicht anbietet, und unbekannte Antriebe, Riemen und Achsen.
 
-Die Achse von `exct-30.toml` mit Namen einzusetzen gibt deren eigene Zahlen zurück (der Test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): Der neu angepasste Schlitten hat 7,136 kg gegen 7,16 kg in der Datei, die Riemenmasse aus der AT5-Tabelle 97,9 g/m gegen den Schätzwert 0,1 kg/m der Datei.
+Die Achse von `exct-30.toml` mit Namen einzusetzen gibt deren eigene Zahlen zurück (der Test `an_axis_by_name_gives_the_numbers_of_the_hand_written_exct_30`): Der neu angepasste Schlitten hat 7,302 kg gegen 7,30 kg in der Datei, die Riemenmasse aus der AT5-Tabelle 97,9 g/m gegen den Schätzwert 0,1 kg/m der Datei.
 
 ### Woher die Zahl einer Prüfung kommt
 
@@ -638,7 +638,7 @@ Grenzen bei dieser Aufgabe:
 - Das Nachführen der Verstärkung ist eine Faustregel, keine Reglereinstellung nach dem Frequenzgang der Maschine. Ein Kandidat kann immer noch an seiner Verstärkung scheitern. Prüfen Sie einen gewählten Motor mit `tuning`.
 - Die Achssuche behält alles von der Konfiguration, was die Achse nicht setzt: Getriebe, Rahmen, Input Shaper und Verstärkungen, den viskosen Anteil der Reibung und die ganze Reibung eines Portals (`estimated`: `axis-friction`). Die Einzelachsen von Bahr nennen keine bewegte Masse, also bleibt bei ihnen der Schlitten der Konfiguration (`axis-mass`); die maximalen Längen von Bahr gelten als längster Hub.
 - Riemen werden nicht variiert; ein Riemen wird mit `--belt` benannt. Kombinationen verschiedener Motoren je Achse werden nicht gesucht.
-- Die Zwischenkreiskapazität und der Bremswiderstand bleiben, wie die Konfiguration sie hat; die Einschaltspannung des Bremswiderstands und die Abschaltspannung werden auf die Zwischenkreisspannung des Motors skaliert (siehe den vorigen Abschnitt). Bei einer Standardkonfiguration werden die Zeilen zum Bremsen bei jedem Kandidaten gegen Platzhalter beurteilt.
+- Die Zwischenkreiskapazität und der Bremswiderstand bleiben, wie die Konfiguration sie hat; die Einschaltspannung des Bremswiderstands und die Abschaltspannung werden auf die Zwischenkreisspannung des Motors skaliert (siehe den vorigen Abschnitt). Die Zeilen zum Bremsen eines Kandidaten mit anderem Antrieb beruhen also auf dem Zwischenkreis der Konfiguration.
 
 ## Welcher Antrieb passt am besten: Rangfolge, Lastmix, Übersetzung und Kinematikvergleich
 
@@ -658,7 +658,7 @@ Die Suche oben beantwortet „welcher ist der leichteste Motor, der besteht“. 
 | `following_error_m`, `settling_error_m` | Wie weit das Werkzeug seinem Sollwert höchstens nachlief, und wie weit es spät in einer Verweilzeit höchstens neben seinem Ziel stand, m |
 | `inertia_ratio` | Last- über Motorträgheit in der Mitte des Verfahrwegs: was der Motor außer seinem Läufer dreht (die Last und das Getriebe selbst), auf seine Welle bezogen, über der Trägheit des Läufers; die höchste der Motoren (mit `--motor-id` die dieses Motors). Je Achse ist sie das Moment der starren Maschine je Beschleunigung dieser Achse über der Motorbeschleunigung, die das braucht, im Stand |
 | `failing` | Jede Prüfung, die nicht besteht, getrennt durch `;` |
-| `estimated` | Was Motor und Antrieb den Schätzwerten der Konfiguration überlassen (leer: alles aus dem Katalog): `motor-winding` (kein Wicklungswiderstand und keine Induktivität), `motor-winding-derived` (beide aus der Bremstabelle des Herstellers errechnet: 1FK2 und 1FT2 von Siemens), `motor-thermal-time`, `motor-pole-pairs`, `motor-standstill` und `motor-rated` (ein anderer Hersteller druckt keine Stillstands- oder keine Bemessungswerte; die jeweils anderen stehen dafür), `drive-max-current` (kein Spitzenstrom gedruckt: Mitsubishi), `drive-base-load` (kein Grundlaststrom: jeder Antrieb außer den S120 Motor Modules), `drive-derating` (die Ströme des Antriebs durch Einbaubedingungen gemindert, die nicht die Bemessungsbedingungen sind) |
+| `estimated` | Was Motor und Antrieb den Schätzwerten der Konfiguration überlassen (leer: alles aus dem Katalog): `motor-winding` (kein Wicklungswiderstand und keine Induktivität), `motor-winding-derived` (beide aus der Bremstabelle des Herstellers errechnet: 1FK2 und 1FT2 von Siemens), `motor-thermal-time`, `motor-pole-pairs`, `motor-brake` (eine Bremse ist gewählt, der Hersteller druckt Trägheit und Gewicht damit nicht), `motor-standstill` und `motor-rated` (ein anderer Hersteller druckt keine Stillstands- oder keine Bemessungswerte; die jeweils anderen stehen dafür), `drive-max-current` (kein Spitzenstrom gedruckt: Mitsubishi), `drive-base-load` (kein Grundlaststrom: jeder Antrieb außer den S120 Motor Modules), `drive-derating` (die Ströme des Antriebs durch Einbaubedingungen gemindert, die nicht die Bemessungsbedingungen sind) |
 | `u_<prüfung>` | Eine Spalte je Prüfung irgendeines Kandidaten: ihre Auslastung, Wert über Grenze (bei einer Lebensdauer Grenze über Wert), die höchste der Motoren. Leer, wo ein Kandidat diese Prüfung nicht hat |
 
 **Nach dem ordnen, was zählt.** `--rank-by` ordnet die bestandenen Kandidaten nach `cost` (Vorgabe), `margin` (Auslastung der knappsten Prüfung), `energy`, `error` (Schleppfehler), `thermal`, `inertia` (Trägheitsverhältnis), `drive` (Nennstrom des Antriebs), `time` (Zykluszeit, die sich bei einem zeitoptimalen Zyklus von Motor zu Motor unterscheidet) oder `price` (Ihre Preisliste, `--prices`; mit ihr die Vorgabe), oder nach einer gewichteten Mischung wie `--rank-by cost=1,energy=0.5`: jede Größe über der besten aller bestandenen Kandidaten, mal ihr Gewicht, summiert, sodass Kilogramm und Joule so zählen, wie die Gewichte sagen. Die nicht bestandenen folgen wie bisher.
@@ -1320,8 +1320,8 @@ gearbox-continuous,1,59.77,259.0,ok,N m,catalogue,
 gearbox-peak,1,120.4,347.0,ok,N m,catalogue,
 gearbox-life,1,19809287,20000,ok,h,catalogue,life-above-1e6-h
 ...
-settling,,0.0001701,0.0005000,ok,m,estimate,
-singularity,,2.072,5.000,ok,1,estimate,
+settling,,0.0001701,0.0005000,ok,m,chosen,
+singularity,,2.072,5.000,ok,1,chosen,
 thermal-warm-start,,0.003473,0.1000,ok,K,fixed,
 ```
 
@@ -1358,8 +1358,8 @@ motor-peak,1,0.5175,1.000,ok,1,derived,
 gearbox-continuous,1,60.53,259.0,ok,N m,catalogue,
 gearbox-peak,1,137.5,347.0,ok,N m,catalogue,
 ...
-settling,,0.0002109,0.0005000,ok,m,estimate,
-singularity,,1.135,5.000,ok,1,estimate,
+settling,,0.0002109,0.0005000,ok,m,chosen,
+singularity,,1.135,5.000,ok,1,chosen,
 thermal-warm-start,,0.008334,0.1000,ok,K,fixed,
 ```
 
@@ -1384,22 +1384,22 @@ Der Zyklus liegt entlang x, auf Säule 1 zu und von ihr weg, also arbeitet Säul
 
 ```text
 $ sim-cli verdicts delta-linear
-motor-peak,1,0.4384,1.000,ok,1,derived,
-motor-thermal,1,24.41,100.0,ok,K,catalogue,
-drive-current,1,1.569,3.000,ok,A,catalogue,
-pulley-torque,1,3.832,5.000,ok,N m,estimate,
-gearbox-radial-load,1,774.8,1500,ok,N,estimate,
+motor-peak,1,0.4350,1.000,ok,1,derived,
+motor-thermal,1,23.89,100.0,ok,K,catalogue,
+drive-current,1,1.553,3.000,ok,A,catalogue,
+pulley-torque,1,3.795,5.000,ok,N m,catalogue,
+gearbox-radial-load,1,774.6,1500,ok,N,estimate,
 pulley-bearing-life,1,23729,20000,ok,h,estimate,
-belt-tooth-load,1,0.7650,1.000,ok,1,estimate,
+belt-tooth-load,1,0.7576,1.000,ok,1,chosen,
 ...
-settling,,0.00001889,0.0005000,ok,m,catalogue,
-belt-tension,,517.0,1000,ok,N,estimate,
-belt-least-tension,,163.9,0,ok,N,estimate,
+settling,,0.00001980,0.0005000,ok,m,catalogue,
+belt-tension,,516.8,1000,ok,N,estimate,
+belt-least-tension,,163.9,0,ok,N,chosen,
 guide-load,1,110.4,3050,ok,N,catalogue,
-guide-life,1,550488213,20000,ok,h,derived,life-above-1e6-h
+guide-life,1,550484140,20000,ok,h,derived,life-above-1e6-h
 ...
-singularity,,3.278,5.000,ok,1,estimate,
-thermal-warm-start,,0.01241,0.1000,ok,K,fixed,
+singularity,,3.278,5.000,ok,1,chosen,
+thermal-warm-start,,0.01166,0.1000,ok,K,fixed,
 ```
 
 Jede Prüfung besteht. Mit `--bands` fällt eine an einer Grenze einer Schätzung durch: die Lebensdauer des Lagers der Riemenscheibe (5126 h an Säule 1 mit C an seiner unteren Grenze von 3000 N; Festo nennt kein Lager für die Antriebswelle der EGC). Was man daraus liest:
@@ -1472,14 +1472,14 @@ zurückziehen: 7,76 s.
 
 ```text
 $ sim-cli verdicts wafer-handler
-motor-peak,1,0.06881,1.000,ok
+motor-peak,1,0.08220,1.000,ok
 ...
-settling,,0.000006230,0.0001500,ok
-settling-angle,,0.00002240,0.0002000,ok
-wafer-slip,,1.818,2.452,ok
-effector-direction,,0.000004767,0.0005000,ok
-elbow-band-slack,,0.06434,0.5000,ok
-wrist-band-slack,,0.01162,0.5000,ok
+settling,,0.00001452,0.0001500,ok
+settling-angle,,0.00004128,0.0002000,ok
+wafer-slip,,1.810,2.452,ok
+effector-direction,,0.000004778,0.0005000,ok
+elbow-band-slack,,0.06406,0.5000,ok
+wrist-band-slack,,0.01164,0.5000,ok
 singularity,,1.226,4.000,ok
 ```
 
@@ -1506,11 +1506,11 @@ motor-peak,1,0.5181,1.000,ok,1,derived,
 gearbox-peak,1,141.1,192.0,ok,N m,catalogue,
 ...
 motor-peak,4,0.1232,1.000,ok,1,derived,
-gearbox-peak,4,2.268,29.00,ok,N m,estimate,
+gearbox-peak,4,2.268,29.00,ok,N m,catalogue,
 ...
-settling,,0.0003007,0.0005000,ok,m,estimate,
-settling-angle,,0.0002856,0.005000,ok,rad,estimate,
-singularity,,2.072,5.000,ok,1,estimate,
+settling,,0.0003007,0.0005000,ok,m,chosen,
+settling-angle,,0.0002856,0.005000,ok,rad,chosen,
+singularity,,2.072,5.000,ok,1,chosen,
 thermal-warm-start,,0.006543,0.1000,ok,K,fixed,
 ```
 
@@ -1538,9 +1538,9 @@ motor-peak,1,0.5154,1.000,ok,1,derived,
 motor-thermal,1,27.80,100.0,ok,K,catalogue,
 gearbox-peak,1,226.0,347.0,ok,N m,catalogue,
 ...
-settling,,0.0003539,0.0005000,ok,m,estimate,
+settling,,0.0003539,0.0005000,ok,m,chosen,
 self-collision,,0.02800,0.02500,ok,m,chosen,
-singularity,,2.028,5.000,ok,1,estimate,
+singularity,,2.028,5.000,ok,1,chosen,
 thermal-warm-start,,0.003546,0.1000,ok,K,fixed,
 ```
 
@@ -1652,8 +1652,8 @@ motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,...
 1,1.294000,1.012316,0.302250,109.8358,0.0676,...
 3,1.294000,1.129266,0.474869,160.9349,0.0755,...
 $ sim-cli verdicts hexapod
-settling,,0.000001273,0.00005000,ok,m,fixed,
-screw-buckling,3,391.4,206997,ok,N,estimate,
+settling,,0.000001405,0.00005000,ok,m,fixed,
+screw-buckling,3,392.0,206997,ok,N,estimate,
 ...
 ```
 
@@ -1671,12 +1671,12 @@ rollt, nickt und giert sie, jeweils aus der Lage davor, und bringt sie waagrecht
 
 ```text
 $ sim-cli verdicts hexapod-rotary
-settling,,0.0002550,0.001000,ok,m,estimate,
-singularity,,3.589,15.00,ok,1,estimate,
-gearbox-peak,3,132.4,347.0,ok,N m,catalogue,
-crank-dead-centre,1,0.4375,1.222,ok,rad,estimate,
-rod-buckling,4,698.1,3530,ok,N,estimate,
-platform-ball-joint,1,0.5733,0.6981,ok,rad,estimate,
+settling,,0.0002868,0.001000,ok,m,chosen,
+singularity,,3.589,15.00,ok,1,chosen,
+gearbox-peak,3,129.3,347.0,ok,N m,catalogue,
+crank-dead-centre,1,0.4376,1.222,ok,rad,chosen,
+rod-buckling,4,681.2,3530,ok,N,estimate,
+platform-ball-joint,1,0.5734,0.6981,ok,rad,chosen,
 ...
 ```
 
@@ -1704,8 +1704,8 @@ Bruchlast durch die Sicherheit tragen:
 
 ```text
 $ sim-cli verdicts cable-planar
-settling,,0.0001471,0.0003000,ok,m,estimate,
-cable-max-tension,2,186.8,400.0,ok,N,estimate,
+settling,,0.0001380,0.0003000,ok,m,chosen,
+cable-max-tension,2,186.1,400.0,ok,N,estimate,
 cable-min-tension,2,0,0,ok,N,fixed,
 ...
 $ sim-cli modes cable-planar
@@ -1740,10 +1740,10 @@ $ sim-cli verdicts tripod
 motor-peak,1,0.1994,1.000,ok,1,derived,
 ...
 tripod-leg-force,1,387.3,1500,ok,N,estimate,
-tripod-leg-stroke,2,0.05161,0.1000,ok,m,estimate,
-tripod-revolute-angle,2,0.2100,0.5236,ok,rad,estimate,
-tripod-cone-angle,2,0.3762,0.6109,ok,rad,estimate,
-tripod-parasitic,,0.002872,0.005000,ok,m,estimate,
+tripod-leg-stroke,2,0.05161,0.1000,ok,m,chosen,
+tripod-revolute-angle,2,0.2100,0.5236,ok,rad,chosen,
+tripod-cone-angle,2,0.3762,0.6109,ok,rad,chosen,
+tripod-parasitic,,0.002872,0.005000,ok,m,chosen,
 ```
 
 Alle Prüfungen bestehen; die Motoren sind zu einem Fünftel ihres Spitzenmoments genutzt und werden 8 K warm, ausgelegt
@@ -1967,12 +1967,12 @@ Prüfungen der Motoren beide Enden des Wickels:
 $ sim-cli verdicts winder
 check,motor,value,limit,result,unit,source,note
 ...
-web-tension,,102.6,250.0,ok,N,estimate,
-web-slack,,0.3106,1.000,ok,1,estimate,
-dancer-travel,,0.000008437,0.04000,ok,m,estimate,
-inertia-ratio,unwind,10.40,15.00,ok,1,estimate,
-torque-at-full-roll,unwind,4.091,18.00,ok,N m,catalogue,
-torque-at-core,unwind,1.206,18.00,ok,N m,catalogue,
+web-tension,,102.6,250.0,ok,N,chosen,
+web-slack,,0.3106,1.000,ok,1,chosen,
+dancer-travel,,0.000008388,0.04000,ok,m,chosen,
+inertia-ratio,unwind,10.09,15.00,ok,1,chosen,
+torque-at-full-roll,unwind,4.100,18.00,ok,N m,catalogue,
+torque-at-core,unwind,1.224,18.00,ok,N m,catalogue,
 speed-at-core,unwind,311.1,471.1,ok,rad/s,derived,
 tension-torque-at-full-roll,unwind,2.204,5.400,ok,N m,catalogue,
 ...
@@ -2594,19 +2594,18 @@ belt.damping_n_s_m=200.0,m,172.0,66.1,11.51,1.591,253.5,9.71,ok
 | `play_margin_db` | dB | Mit `effects.gearbox_backlash`: um wie viel die Verstärkung steigen darf, bis der Kreis über das Spiel hämmern kann, aus einem Zeitlauf ohne Reibung, der die Schwingung bei hoher Verstärkung anstößt und die Verstärkung senkt, bis sie erlischt. Leer, wo nicht das Spiel die Verstärkung begrenzt oder der Motor keines hat. Wird angegeben, nicht bewertet: über `result` entscheidet der Zeitlauf. Die Werkzeugdrehung des Fünfgelenks: 5,31 dB bei den ausgelieferten 0,025 N m s/rad (sie kann ab 0,047 hämmern, mit ihrer Reibung zwischen 0,06 und 0,07) |
 | `result` | | `ok`, oder `FAIL`, wo eine Reserve negativ ist oder die Messung nicht gültig: Der Kreis lief dabei in seine Momentengrenze oder bewegte sich von selbst (schwang). Dann ist der Kreis instabil, und seine Reserven sind `NaN`. Ebenso `FAIL`, wo der Kreis über das Getriebespiel hämmert: Innerhalb des Spiels sieht die Messung nur den Rotor, und die Reserven können gut aussehen. Mit `effects.gearbox_backlash` wird darum jeder Kreis in Ruhe zusätzlich mit einem Gleitsinus vom Nennmoment seines Motors angestoßen und 0,3 s beobachtet; einer, der weiter von Flanke zu Flanke schwingt (und ohne Spiel nicht), wird auf stderr genannt, z. B. `Motor Werkzeugdrehung: hämmert über das Getriebespiel bei 690 Hz, 1.63 N m` (die Frequenz und die Spitze des Moments, das der Regler fordert), die Werkzeugdrehung des Fünfgelenks bei 0,08 N m s/rad |
 
-Die Drehzahlverstärkungen der Standardkonfigurationen wurden damit gewählt: mindestens 35° Phasenreserve und 6 dB Amplitudenreserve in jedem Lauf von `--bands`, auch mit `--set effects.motor_friction=false --set effects.guide_friction=false` (die Reibung dämpft den Kreis nahe dem Stillstand, wie bei der Messung, die die Maschine hält, aber nicht bei Konstantfahrt). Ergebnis: T-Portal 0,04 N m s/rad, mindestens 46,2° und 8,38 dB, ohne Reibung 35,7° und 7,42 dB, dann 0,037 (22. November 2026), als die Reserven die Posen des Zyklus bekamen: 0,04 ließ ohne Reibung links mit Z unten 33,0°, 0,037 dort mindestens 35,7° und 7,7 dB; Einzelachse 0,025, mindestens 50,3° und 10,83 dB, ohne Reibung 39,1° und 10,05 dB (gemessen am 17. November 2026 an den Konfigurationen, wie sie ausgeliefert werden). Die Verstärkung von 0,08, die die Konfigurationen vorher hatten, ließ dem T-Portal 12° und 2 dB (Motor B pendelte bei Konstantfahrt im Getriebespiel) und der Einzelachse 1° und 0,3 dB (sie wurde mit dem Riemen an seiner steifsten Grenze instabil). Die EXCT-30 wurde ebenso eingestellt, von 0,6 (34,9° und 6,6 dB, ohne Reibung 29,6° und 5,8 dB) auf 0,45: mindestens 48,8° und 9,36 dB, ohne Reibung 40,6° und 8,61 dB (17. November). Die Zahlen für die früheren Verstärkungen stammen von vor dem 13. November, gemessen ohne stetig verfolgte Phase. Mit der mit der Geschwindigkeit abklingenden Borstendämpfung der Führungen (`effects.bristle_damping_fade`, seit dem 13. Dezember 2026 in den mitgelieferten Konfigurationen an) sind die kleinsten Reserven mit Reibung niedriger, die ohne Reibung unverändert: Einzelachse 47,0° und 10,79 dB, T-Portal 45,9° und 9,09 dB (vorher 49,6°), EXCT-30 46,3° und 9,35 dB (vorher 48,8° und 9,36 dB); jeder Lauf besteht.
+Die Drehzahlverstärkungen der Standardkonfigurationen wurden damit gewählt: mindestens 35° Phasenreserve und 6 dB Amplitudenreserve in jedem Lauf von `--bands`, auch mit `--set effects.motor_friction=false --set effects.guide_friction=false` (die Reibung dämpft den Kreis nahe dem Stillstand, wie bei der Messung, die die Maschine hält, aber nicht bei Konstantfahrt). Ergebnis (26. Dezember 2026, mit den benannten Teilen, die die Konfigurationen seither haben): T-Portal 0,029 N m s/rad, mindestens 68,3° und 18,6 dB, ohne Reibung 41,0° und 17,4 dB; Einzelachse 0,05, 59,1° und 13,5 dB, ohne Reibung 45,7° und 12,5 dB; EXCT-30 0,45, 45,3° und 9,6 dB, ohne Reibung 39,8° und 8,9 dB. Eine Verstärkung von 0,08 ließ an den leichteren Läufern der Teile davor dem T-Portal 12° und 2 dB (Motor B pendelte bei Konstantfahrt im Getriebespiel) und der Einzelachse 1° und 0,3 dB (sie wurde mit dem Riemen an seiner steifsten Grenze instabil).
 
 **Die Verstärkungen über alle Posen prüfen.** `sim-cli margins MACHINE --all-poses` oder
 `margins(config, all_poses=True)` in Python prüft die Nennwerte und jede einzelne Parametergrenze an jeder
 unterschiedlichen Zykluspose mit ihrem Lastzustand, wie beim Einstellen auch mit abgeschalteter Reibung.
 Die CLI meldet Instabilität oder verfehlte Einstellziele als Fehler (35° bei vorhandenem Durchtritt und 6 dB).
 Das schnellere `--bands` prüft die Grenzen am Start und bewertet die Stabilität. Beide Verfahren können
-Kombinationen, Zwischenpositionen und sehr schmale Resonanzen übersehen. Beim T-Portal blieben mit 0,031
-bei kleinster Riemendämpfung, hoher Riemensteifigkeit und geringer Getriebesteifigkeit 33,95°. Die Standard-
-und die Förderbandkonfiguration verwenden jetzt 0,029 N m s/rad. Über die Einzelgrenzen und alle acht
-Eckpunkte dieser drei Parameter blieben jeweils mindestens 35,55° und 9,31 dB.
+Kombinationen, Zwischenpositionen und sehr schmale Resonanzen übersehen. An den acht Eckpunkten von
+Riemendämpfung, Riemensteifigkeit und Getriebesteifigkeit behält das T-Portal mit 0,029 N m s/rad ohne Reibung
+42,3° und 17,2 dB.
 
-**Die Verstärkungen finden: `sim-cli tune`.** `tune MASCHINE [--phase-margin GRAD] [--gain-margin DB] [--no-notch] [--bands] [--corners SCHLÜSSEL]` leistet per Programm, was der Absatz davor von Hand tat. Für jeden Motor, in der Reihenfolge, in der die Maschine sie führt, sucht es die größte `drive.velocity_kp_nm_s_rad`, bei der die kleinste Phasenreserve und die kleinste Amplitudenreserve über alle Posen des Zyklus (die Startpose und jedes Ziel von `cycle.segment`, wie `margins` sie nimmt) die Ziele erreichen (35° und 6 dB, das Paar, an dem die mitgelieferten Konfigurationen gemessen werden) und der Kreis in jeder Pose stabil ist (`result` `ok` in `margins`). Es beginnt bei der Verstärkung der Konfiguration, verdoppelt oder halbiert sie bis zu achtmal, bis die Ziele erreicht und verfehlt sind, und halbiert dann sechsmal das Intervall (1,1 % Auflösung): höchstens 15 Messungen je Motor, jede misst alle Motoren in jeder Pose, mit der Reibung der Konfiguration und noch einmal ohne Motor- und Führungsreibung (die Schalter, an denen die Tests `margins` messen: `effects.motor_friction` und der erste von `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction`, den die Konfiguration hat; Reibung dämpft den Kreis nahe dem Stillstand, nicht aber in der Fahrt), eine Verstärkung muss die Ziele also in beiden erreichen (die kleinsten Reserven der Tabelle gelten über beide Durchgänge, die Pose des zweiten heißt `friction=off ...`; eine Konfiguration, die schon ohne Reibung ist, wird einmal gemessen). `drive.velocity_tn_s` bleibt. `drive.kv_1_s` bleibt beim Wert der Konfiguration, wo die Verstärkung steigt, und sinkt, wo sie fällt, damit der Lageregler seine eigene Reserve Kp/J (Tn + 1/Kv) behält (der Neuabgleich des Katalogs tut dasselbe mit der Untergrenze 1,25); `tune` gibt die Zeilen der geänderten Schlüssel aus, die `--set`-Wörter stehen auf dem Fehlerkanal. Die Motoren wirken über die Mechanik aufeinander; nach dem letzten Motor werden deshalb alle Motoren mit allen abgestimmten Verstärkungen noch einmal gemessen, und ein Motor, der dabei die Ziele verfehlt, wird um 20 % gesenkt (höchstens viermal) und genannt. Die ausgegebenen Verstärkungen sind die der letzten Messung. Wo keine Verstärkung die Ziele erreicht (oder die gemeinsame Prüfung nach vier Runden scheitert), sagen die Zeilen `FAIL`, der Code ist 1, und die Verstärkungen sind die besten gefundenen. Die Standardsuche verwendet Nennwerte. Mit `--bands` prüft das Programm die Verstärkungen über die einzelnen Parametergrenzen und senkt sie bei Bedarf. Mit `--corners` und einer durch Kommas getrennten Liste kommen gemeinsame Eckpunkte hinzu. Die resultierenden Einstellungen lassen sich mit `margins --bands` prüfen (die Einzelachse: `tune` ergibt 0,042 gegen die mitgelieferten 0,025, die über ihre Grenzen 50° und 10,8 dB halten, wo 0,042 30° und 6,0 dB hält; das Rotationsmesser 0,33 gegen 0,20, über seine Grenzen 26° und 5,4 dB gegen 43° und 10,0 dB; diese Zahlen sind von vor dem 25. November 2026, als `tune` nur die Reibung der Konfiguration nahm: die 0,049 und 0,051 des T-Portals gegen die damals mitgelieferten 0,037 ließen ohne Reibung 33°, deshalb ist die mitgelieferte Verstärkung niedriger). Die Tabelle hat je Schlüssel `before` und `after` und die kleinste Phasen- und Amplitudenreserve über die Posen vorher und nachher, je mit der Pose; es wird keine Datei geschrieben. Anders als `tuning`, das nur Sprung- und Frequenzantwort einer Achse misst, ändert `tune` die Verstärkungen und misst die Kreise. Sperre (Notch): für jeden Motor der Reihe nach, wo die Amplitudenreserve seine Verstärkung begrenzt (die nächsthöhere Verstärkung verfehlt sie) und zwar an einer Resonanz (die Sensitivität der nächsthöheren Verstärkung hat ihren Höchstwert bei einer Eigenfrequenz der Maschine oder bis zum 1,5-fachen darüber), setzt `tune` die Sperre (`effects.notch_filter`, `drive.notch_frequency_hz`) auf die Eigenform der Maschine, die den Höchstwert macht (die höchste, die `sim-cli modes` in dieser Pose bei oder unter ihm meldet; auf dem Höchstwert selbst verzögert eine Sperre den Kreis dort, wo er schon dreht), 0,7 mal so breit wie deren Frequenz (das von Hand abgestimmte Verhältnis der fliegenden Säge), sucht die Verstärkung erneut und behält die Sperre nur, wo die Verstärkung mit ihr mindestens 15 % höher ist; die `--set`-Wörter enthalten sie dann. `--no-notch` lässt sie weg. Der Schalter gehört der ganzen Maschine: wo eine Sperre bleibt, ist er an, und jeder Motor ohne eine bekommt in den `--set`-Wörtern `drive.<id>.notch_frequency_hz=0` (0 Hz ist keine Sperre); diese legen den eigenen Schlüssel eines Motors an, wo die Konfiguration ihn nicht hat. In der App steht es im Reiter Inbetriebnahme (Regler abstimmen: die Reserven, mit oder ohne Sperre, und ein Knopf, der das Ergebnis in die Konfiguration übernimmt), in Python ist es `tune`, über MCP `tune_loops`.
+**Die Verstärkungen finden: `sim-cli tune`.** `tune MASCHINE [--phase-margin GRAD] [--gain-margin DB] [--no-notch] [--bands] [--corners SCHLÜSSEL]` leistet per Programm, was der Absatz davor von Hand tat. Für jeden Motor, in der Reihenfolge, in der die Maschine sie führt, sucht es die größte `drive.velocity_kp_nm_s_rad`, bei der die kleinste Phasenreserve und die kleinste Amplitudenreserve über alle Posen des Zyklus (die Startpose und jedes Ziel von `cycle.segment`, wie `margins` sie nimmt) die Ziele erreichen (35° und 6 dB, das Paar, an dem die mitgelieferten Konfigurationen gemessen werden) und der Kreis in jeder Pose stabil ist (`result` `ok` in `margins`). Es beginnt bei der Verstärkung der Konfiguration, verdoppelt oder halbiert sie bis zu achtmal, bis die Ziele erreicht und verfehlt sind, und halbiert dann sechsmal das Intervall (1,1 % Auflösung): höchstens 15 Messungen je Motor, jede misst alle Motoren in jeder Pose, mit der Reibung der Konfiguration und noch einmal ohne Motor- und Führungsreibung (die Schalter, an denen die Tests `margins` messen: `effects.motor_friction` und der erste von `effects.guide_friction`, `joint_friction`, `winch_friction`, `dancer_friction`, den die Konfiguration hat; Reibung dämpft den Kreis nahe dem Stillstand, nicht aber in der Fahrt), eine Verstärkung muss die Ziele also in beiden erreichen (die kleinsten Reserven der Tabelle gelten über beide Durchgänge, die Pose des zweiten heißt `friction=off ...`; eine Konfiguration, die schon ohne Reibung ist, wird einmal gemessen). `drive.velocity_tn_s` bleibt. `drive.kv_1_s` bleibt beim Wert der Konfiguration, wo die Verstärkung steigt, und sinkt, wo sie fällt, damit der Lageregler seine eigene Reserve Kp/J (Tn + 1/Kv) behält (der Neuabgleich des Katalogs tut dasselbe mit der Untergrenze 1,25); `tune` gibt die Zeilen der geänderten Schlüssel aus, die `--set`-Wörter stehen auf dem Fehlerkanal. Die Motoren wirken über die Mechanik aufeinander; nach dem letzten Motor werden deshalb alle Motoren mit allen abgestimmten Verstärkungen noch einmal gemessen, und ein Motor, der dabei die Ziele verfehlt, wird um 20 % gesenkt (höchstens viermal) und genannt. Die ausgegebenen Verstärkungen sind die der letzten Messung. Wo keine Verstärkung die Ziele erreicht (oder die gemeinsame Prüfung nach vier Runden scheitert), sagen die Zeilen `FAIL`, der Code ist 1, und die Verstärkungen sind die besten gefundenen. Die Standardsuche verwendet Nennwerte. Mit `--bands` prüft das Programm die Verstärkungen über die einzelnen Parametergrenzen und senkt sie bei Bedarf. Mit `--corners` und einer durch Kommas getrennten Liste kommen gemeinsame Eckpunkte hinzu. Die resultierenden Einstellungen lassen sich mit `margins --bands` prüfen (die Einzelachse: `tune` ergab 0,042 gegen die damals mitgelieferten 0,025, die über ihre Grenzen 50° und 10,8 dB hielten, wo 0,042 30° und 6,0 dB hielt; das Rotationsmesser 0,33 gegen 0,20, über seine Grenzen 26° und 5,4 dB gegen 43° und 10,0 dB; diese Zahlen sind von vor dem 25. November 2026, als `tune` nur die Reibung der Konfiguration nahm: die 0,049 und 0,051 des T-Portals gegen die damals mitgelieferten 0,037 ließen ohne Reibung 33°, deshalb ist die mitgelieferte Verstärkung niedriger). Die Tabelle hat je Schlüssel `before` und `after` und die kleinste Phasen- und Amplitudenreserve über die Posen vorher und nachher, je mit der Pose; es wird keine Datei geschrieben. Anders als `tuning`, das nur Sprung- und Frequenzantwort einer Achse misst, ändert `tune` die Verstärkungen und misst die Kreise. Sperre (Notch): für jeden Motor der Reihe nach, wo die Amplitudenreserve seine Verstärkung begrenzt (die nächsthöhere Verstärkung verfehlt sie) und zwar an einer Resonanz (die Sensitivität der nächsthöheren Verstärkung hat ihren Höchstwert bei einer Eigenfrequenz der Maschine oder bis zum 1,5-fachen darüber), setzt `tune` die Sperre (`effects.notch_filter`, `drive.notch_frequency_hz`) auf die Eigenform der Maschine, die den Höchstwert macht (die höchste, die `sim-cli modes` in dieser Pose bei oder unter ihm meldet; auf dem Höchstwert selbst verzögert eine Sperre den Kreis dort, wo er schon dreht), 0,7 mal so breit wie deren Frequenz (das von Hand abgestimmte Verhältnis der fliegenden Säge), sucht die Verstärkung erneut und behält die Sperre nur, wo die Verstärkung mit ihr mindestens 15 % höher ist; die `--set`-Wörter enthalten sie dann. `--no-notch` lässt sie weg. Der Schalter gehört der ganzen Maschine: wo eine Sperre bleibt, ist er an, und jeder Motor ohne eine bekommt in den `--set`-Wörtern `drive.<id>.notch_frequency_hz=0` (0 Hz ist keine Sperre); diese legen den eigenen Schlüssel eines Motors an, wo die Konfiguration ihn nicht hat. In der App steht es im Reiter Inbetriebnahme (Regler abstimmen: die Reserven, mit oder ohne Sperre, und ein Knopf, der das Ergebnis in die Konfiguration übernimmt), in Python ist es `tune`, über MCP `tune_loops`.
 
 **Die Sprungantwort als Kurve:**
 
@@ -2901,7 +2900,7 @@ ringing_left_rms_nm,belt.stiffness_ea_n,,3.569689e-4,,
 Steifigkeit zwischen Motor und Last, aus den Bewegungen: × 0.775 ± 0.008. ...
 ```
 
-`--stiffness` fährt die Aufzeichnung mit der Riemensteifigkeit (`belt.stiffness_ea_n` oder dem Schlüssel, den `--stiffness-key` nennt) mal einem Faktor nach und nimmt den Faktor, mit dem die Motormomente so nachschwingen wie in der Aufzeichnung: die Momente abzüglich ihres Mittels über ±10 ms, kleinste Quadrate über alle Motoren und Zeilen; neun Nachläufe von 0,25 bis 4, dann zweimal Parabeln durch sieben Nachläufe (24 insgesamt, etwa 1 s bei der Einzelachse). Der Nachlauf hat die Regelkreise, Filter und Reibung der Konfiguration, die das Nachschwingen dämpfen wie an der Maschine. Der Standardfehler kommt aus der Krümmung der Quadratsumme und daraus, wie weit die Nachläufe um die Parabel streuen. Die Zeilen `ringing_rms_nm` und `ringing_left_rms_nm` sind das Nachschwingen in der Aufzeichnung und was der angepasste Nachlauf davon übrig lässt. Eine Aufzeichnung, deren Bewegungen den Riemen nicht genug anregen, wird mit Code 2 abgelehnt (`Keine Steifigkeit aus dieser Aufzeichnung: ...`), wenn der Standardfehler über einem Zehntel des Faktors liegt oder der beste Faktor am Rand von 0,25 bis 4. Bei der Einzelachse mit Rauschen wird eine Bewegung von 2 mm mit 1 m/s³ und 0,2 m/s² abgelehnt; zwei Bewegungen von 0,8 m an den Grenzen der Konfiguration ergeben 0,708 ± 0,015 für 0,7.
+`--stiffness` fährt die Aufzeichnung mit der Riemensteifigkeit (`belt.stiffness_ea_n` oder dem Schlüssel, den `--stiffness-key` nennt) mal einem Faktor nach und nimmt den Faktor, mit dem die Motormomente so nachschwingen wie in der Aufzeichnung: die Momente abzüglich ihres Mittels über ±10 ms, kleinste Quadrate über alle Motoren und Zeilen; neun Nachläufe von 0,25 bis 4, dann zweimal Parabeln durch sieben Nachläufe (24 insgesamt, etwa 1 s bei der Einzelachse). Der Nachlauf hat die Regelkreise, Filter und Reibung der Konfiguration, die das Nachschwingen dämpfen wie an der Maschine. Der Standardfehler kommt aus der Krümmung der Quadratsumme und daraus, wie weit die Nachläufe um die Parabel streuen, oder aus dem Faktor ohne je einen von zehn Abschnitten der Aufzeichnung, wenn das mehr ist. Ein Getriebe mit Spiel macht ihn groß: Am meisten helfen Rampen, so steil die Maschine sie erlaubt (bei der Einzelachse 20 m/s² und 1000 m/s³). Die Zeilen `ringing_rms_nm` und `ringing_left_rms_nm` sind das Nachschwingen in der Aufzeichnung und was der angepasste Nachlauf davon übrig lässt. Eine Aufzeichnung, deren Bewegungen den Riemen nicht genug anregen, wird mit Code 2 abgelehnt (`Keine Steifigkeit aus dieser Aufzeichnung: ...`), wenn der Standardfehler über einem Zehntel des Faktors liegt oder der beste Faktor am Rand von 0,25 bis 4. Bei der Einzelachse mit Rauschen wird eine Bewegung von 2 mm mit 1 m/s³ und 0,2 m/s² abgelehnt; zwei Bewegungen von 0,8 m an den Grenzen der Konfiguration ergeben 0,708 ± 0,015 für 0,7.
 
 Was die Anpassung ermitteln kann und was nicht:
 

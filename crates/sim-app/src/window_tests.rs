@@ -1045,8 +1045,21 @@ fn every_label_changes_with_the_language() {
         .map(String::as_str)
         .filter(|l| !l.starts_with(|c: char| c == '+' || c == '-' || c.is_ascii_digit()) || *l == "400v")
         .collect();
-    let alike =
-        ["400v", "cost", "N m", "m", "mm", "mrad/s", "µm", "µrad", "Position [m]", "Simulation", "Live", "Motor"];
+    let alike = [
+        "400v",
+        "cost",
+        "N m",
+        "m",
+        "mm",
+        "mrad/s",
+        "µrad/s",
+        "µm",
+        "µrad",
+        "Position [m]",
+        "Simulation",
+        "Live",
+        "Motor",
+    ];
     let alike = [
         &alike[..],
         &[

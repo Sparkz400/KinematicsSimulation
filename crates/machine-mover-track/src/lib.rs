@@ -1221,6 +1221,9 @@ impl Machine for MoverTrack {
     fn contact_placed(&self, state: &[f64], at: &[f64], out: &mut Vec<f64>) {
         self.inner.contact_placed(state, at, out)
     }
+    fn contact_tool(&self, state: &[f64], at: &[f64], tool: &mut [f64]) {
+        self.inner.contact_tool(state, at, tool)
+    }
     fn push_substeps(&self) -> u32 {
         self.inner.push_substeps()
     }
@@ -1477,6 +1480,9 @@ impl Machine for MoverTrack {
         out.push(current.iter().fold(0.0, |a: f64, b| a.max(*b)));
         out.push(self.settled.iter().fold(0.0, |a: f64, b| a.max(*b)));
     }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(state, torque, out)
+    }
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         self.inner.effect_signals(state, torque, out)
     }
@@ -1535,6 +1541,9 @@ impl Machine for MoverTrack {
     }
     fn own_parts(&self, state: &[f64]) -> sim_core::OwnParts {
         self.inner.own_parts(state)
+    }
+    fn own_parts_apart(&self) -> Option<&'static str> {
+        self.inner.own_parts_apart()
     }
     fn friction_contacts(&self) -> Vec<FrictionContact> {
         self.inner.friction_contacts()

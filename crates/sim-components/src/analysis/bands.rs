@@ -144,7 +144,7 @@ pub fn set_bounded(cfg: &mut Config, path: &str, value: f64) -> Result<(), Confi
 /// Values (by the start of their path) that only some effects use, and those effects: they change nothing while all
 /// of them are off. None: a value no cycle uses, the discharge of a disabled drive's DC link. The parts warm with
 /// effects.thermal_feedback too (`sim::heats`).
-const PATH_EFFECTS: [(&str, &[&str]); 44] = [
+const PATH_EFFECTS: [(&str, &[&str]); 49] = [
     ("gripper.jaw_", &["gripper_dynamics"]),
     ("gripper.finger_", &["gripper_dynamics"]),
     ("gripper.valve_", &["gripper_dynamics"]),
@@ -168,6 +168,11 @@ const PATH_EFFECTS: [(&str, &[&str]); 44] = [
     ("ratings.braking_resistor_time_constant_s", &["braking_resistor_heating"]),
     ("ratings.braking_resistor_rated_rise_k", &["braking_resistor_heating"]),
     ("thermal_feedback.", &["thermal_feedback"]),
+    ("idler.", &["idlers"]),
+    ("cable_chain.", &["cable_chain"]),
+    ("process.", &["process_force"]),
+    ("belt.tooth_mesh_stiffness_n_m", &["belt_tooth_stiffness"]),
+    ("belt.damping_time_s", &["belt_material_damping"]),
     ("belt.tooth_jump_factor", &["belt_tooth_jump"]),
     ("ratings.line_module_efficiency", &["dc_link"]),
     ("ratings.dc_link_discharge_", &[]),
@@ -267,7 +272,7 @@ pub fn configured_cycle(entry: &MachineEntry, cfg: &Config) -> Result<Arc<CycleL
     let mut key = format!("{}\n{}", entry.id, cfg.to_text()?).into_bytes();
     for (_, file) in cfg.named_files() {
         key.push(0);
-        key.extend(std::fs::read(&file).unwrap_or_default());
+        key.extend(sim_core::files::read(&file).unwrap_or_default());
     }
     if let Some((_, load)) = kept().iter().find(|(k, _)| *k == key) {
         return Ok(load.clone());

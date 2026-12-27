@@ -41,7 +41,7 @@ These checks show that the equations are solved as documented and that the catal
 
 Other limits that matter:
 
-- The default configs of the two belt machines are made-up placeholder machines, not products. The deltas' configs are sized like products (Autonox RL3-1200-3kg, Codian D2-800, Festo EXPT-95; Siemens motors and gearboxes from the catalogue), but their arm and rod lengths, masses and inertias are estimates: the makers do not publish them. The other machines are sized examples whose mechanics are estimates of a typical part of that size, not one maker's article. Steppers, induction motors, vacuum cups and valve flow values have no catalogue data: theirs are estimates.
+- The default configs of the two belt machines are made-up machines, not products: their motor, gearbox, drive, belt and guides are catalogue parts, their dimensions and masses choices. The deltas' configs are sized like products (Autonox RL3-1200-3kg, Codian D2-800, Festo EXPT-95; Siemens motors and gearboxes from the catalogue), but their arm and rod lengths, masses and inertias are estimates: the makers do not publish them. The other machines are sized examples whose mechanics are estimates of a typical part of that size, not one maker's article. Steppers, induction motors, vacuum cups and valve flow values have no catalogue data: theirs are estimates.
 - A servo motor is one equivalent winding (R, L, back-EMF) that carries the RMS phase current and gets at most sqrt(3/2) times the DC link voltage; with field weakening (`effects.field_weakening`, on in the shipped configs) it is the q axis of a d-q model whose d current follows its setpoint with the current loop's time constant. There is no three-phase model and no PWM ([model reference](model-reference.md)).
 - The time-optimal plan keeps the limits over the whole cycle (winding temperature, S1, RMS current, gearbox torque, the lives of gears, guides, screws and pulley bearings, the parts' warming, mean braking power) by a prediction from the rigid model with 5 % of the torque kept back, not by simulating.
 - Stops: category 2 brakes along the direction of motion without a jerk limit, one delay serves all brakes of a machine, and the stop verdicts are given by `sim-cli stop` only; no stop has been compared with a measured one.
@@ -110,8 +110,8 @@ A machine file is run like a registered machine: `sim-cli verdicts --machine-fil
 $ cargo run -q --release -p sim-cli -- analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...
-a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,...
-b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
+a,6.080000,0.783081,0.285983,201.3754,0.2090,0.2252,...
+b,6.080000,0.697947,0.269102,201.3875,0.1862,0.2119,...
 ```
 
 **Verdicts.** The same cycle judged against the motor data and the `[ratings]` of the config:
@@ -120,31 +120,31 @@ b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1633,1.000,ok,1,estimate,
-motor-thermal,a,2.015,100.0,ok,K,estimate,
-motor-s1,a,0.2115,1.270,ok,N m,estimate,
+motor-peak,a,0.2090,1.000,ok,1,derived,
+motor-thermal,a,3.712,100.0,ok,K,catalogue,
+motor-s1,a,0.2860,1.270,ok,N m,catalogue,
 ...
-gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476112,20000,ok,h,catalogue,
-gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
-dc-link-energy,a,2.074,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
-motor-peak,b,0.1372,1.000,ok,1,estimate,
+gearbox-peak,a,2.132,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33234,20000,ok,h,catalogue,
+gearbox-life,a,390827677228,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1883,1.000,ok,1,catalogue,
+dc-link-energy,a,1.342,11.15,ok,J,estimate,
+dc-link-overvoltage,a,572.6,820.0,ok,V,catalogue,
+motor-peak,b,0.1862,1.000,ok,1,derived,
 ...
-dc-link-energy,b,2.250,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
-settling,,0.00007074,0.0001000,ok,m,fixed,
-belt-tension,,332.8,1805,ok,N,catalogue,
-belt-least-tension,,204.9,0,ok,N,chosen,
-guide-load,,189.6,23470,ok,N,catalogue,
-guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
+dc-link-energy,b,1.993,11.15,ok,J,estimate,
+dc-link-overvoltage,b,587.8,820.0,ok,V,catalogue,
+settling,,0.00008174,0.0001000,ok,m,fixed,
+belt-tension,,282.1,1805,ok,N,catalogue,
+belt-least-tension,,156.3,0,ok,N,chosen,
+guide-load,,187.9,23470,ok,N,catalogue,
+guide-life,,515883141,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00002383,0.1000,ok,K,fixed,
 ```
 
 The three lives are in hours: the bearing that takes the belt's pull on each pulley shaft (ISO 281, with its a_ISO for lubrication and contamination), the gearbox's planet bearings (Siemens' formula) and the guide, each against the 20000 h of `ratings.required_life_h`. The cycle is judged warm: with the windings at the temperature rises they settle at when it repeats for long (the first line, on the error stream, and the row `thermal-warm-start`). `motor-s1` is the RMS torque at the mean speed against the motor's S1 curve. `belt-tooth-load` is the belt's tooth load over what its teeth allow at the pulley's speed (Megadyne's method): no belt maker publishes a life in hours.
 
-The DC link is simulated (`effects.dc_link`). Motor B's braking puts 2.25 J into the capacitors, of the 6.2 J of room between the DC link voltage of 155 V and the chopper's threshold of 224.65 V: the link rises to 183.4 V and the braking resistor never works in this cycle. Where one does, two more rows judge it. Values are printed with four significant digits.
+The DC link is simulated (`effects.dc_link`). Motor B's braking puts 1.99 J into the capacitors, of the 11.2 J of room between the DC link voltage of 540 V and the chopper's threshold of 770 V: the link rises to 587.8 V and the braking resistor never works in this cycle. Where one does, two more rows judge it. Values are printed with four significant digits.
 
 **A catalogue machine.** [`exct-30.toml`](../crates/machine-t-gantry/exct-30.toml) is a Festo EXCT-30 with two Siemens 1FK2205-4AF motors:
 
@@ -152,24 +152,22 @@ The DC link is simulated (`effects.dc_link`). Motor B's braking puts 2.25 J into
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.2992,1.000,ok,1,derived,
-motor-thermal,a,9.020,100.0,ok,K,catalogue,
+motor-peak,a,0.2998,1.000,ok,1,derived,
+motor-thermal,a,9.024,100.0,ok,K,catalogue,
 ...
-pulley-torque,a,3.172,12.50,ok,N m,catalogue,
-gearbox-radial-load,a,984.0,2000,ok,N,estimate,
-pulley-bearing-life,a,325954,20000,ok,h,estimate,
-belt-tooth-load,a,0.3580,1.000,ok,1,chosen,
-dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
-braking-resistor-continuous,a,9.063,100.0,ok,W,catalogue,
-braking-resistor-peak,a,216.1,5700,ok,W,catalogue,
-dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
+pulley-torque,a,3.180,12.50,ok,N m,catalogue,
+gearbox-radial-load,a,984.8,2000,ok,N,estimate,
+pulley-bearing-life,a,326106,20000,ok,h,estimate,
+belt-tooth-load,a,0.3591,1.000,ok,1,chosen,
+dc-link-energy,a,25.08,41.88,ok,J,estimate,
+dc-link-overvoltage,a,687.0,820.0,ok,V,catalogue,
 ...
-settling,,0.00004048,0.0001000,ok,m,fixed,
-belt-tension,,555.1,2140,ok,N,estimate,
-belt-least-tension,,256.5,0,ok,N,chosen,
-guide-load,,184.6,2000,ok,N,estimate,
-guide-life,,3768625,20000,ok,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00008030,0.1000,ok,K,fixed,
+settling,,0.00004051,0.0001000,ok,m,fixed,
+belt-tension,,556.1,2140,ok,N,estimate,
+belt-least-tension,,255.0,0,ok,N,chosen,
+guide-load,,186.0,2000,ok,N,estimate,
+guide-life,,3656806,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008098,0.1000,ok,K,fixed,
 ```
 
 The lowest belt tension in the cycle is 256 N. With `--bands` the same command runs the cycle with each bounded value at its low and at its high bound, one at a time: the slackest section keeps 156 N and the tool is at most 0.044 mm off in the dwell. With `--bands --samples 200` all bounded values lie between their bounds at once in 200 runs: 140 N and 0.046 mm at worst. With `--bands --worst` (a search for the worst corner of the bounds) it is 87 N and 0.071 mm against 0.1 mm. Every check passes in all three, but one: the pulley shaft bearings last 324400 h as written and pass in both band modes (at least 72900 h one at a time, 54700 h in the samples), but fail 20000 h at the worst corner (9959 h, every bounded value against them at once); Festo publishes no data on them, and their load rating and lubrication values are estimates. An earlier state of this config failed `belt-least-tension` and `settling` in the worst case. For that the belt pretension was raised from 300 N to 450 N, the X jerk limit lowered from 500 to 150 m/s³, input shaping and corner blending switched on, and a second input shaper at 17.5 Hz added; the comments in the file give the reasons.
@@ -180,15 +178,15 @@ The lowest belt tension in the cycle is 256 N. With `--bands` the same command r
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1200,1.000,ok,1,derived,
-motor-thermal,a,4.778,100.0,ok,K,estimate,
+motor-peak,a,0.3567,1.000,ok,1,derived,
+motor-thermal,a,5.245,100.0,ok,K,catalogue,
 ...
-dc-link-energy,a,2.647,75.18,ok,J,placeholder,
-dc-link-overvoltage,a,550.3,896.7,ok,V,catalogue,
+dc-link-energy,a,1.587,11.15,ok,J,estimate,
+dc-link-overvoltage,a,578.4,820.0,ok,V,catalogue,
 ...
 ```
 
-The motor brings the 540 V DC link of its supply. The config's braking threshold and trip level are scaled with the DC link voltage (224.65 V and 257.6 V at 155.13 V become 782 V and 897 V), and its velocity gain is retuned for the motor's rotor. See [user guide](user-guide.md#check-a-real-catalogue-machine).
+The motor brings the DC link of its supply, 540 V as the config's own; at another voltage the config's braking threshold and trip level would be scaled with it. Its velocity gain is retuned for the motor's rotor. See [user guide](user-guide.md#check-a-real-catalogue-machine).
 
 **The search.** Every 1FK2 motor on the EXCT-30's cycle, each with the converter the catalogue pairs with it, passing ones first, cheapest first (no catalogue has prices; the installed weight of motors and gearboxes stands in):
 

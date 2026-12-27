@@ -148,13 +148,13 @@ drive_monitoring = false
 [thermal]
 gearbox_resistance_k_w = 1.5
 gearbox_time_constant_s = 1200.0
-gearbox_max_rise_k = 50.0
+gearbox_max_rise_k = 50.0 # [derived] Siemens' highest 90 degC of a gearbox housing less 40 degC around
 
 # With effects.thermal_feedback (see mech::ThermalFeedback). [estimate] as for the other machines; the belt's
 # coefficient is read but not used, as these machines have no belt.
 [thermal_feedback]
 ambient_c = 20.0
-reference_c = 20.0
+reference_c = 20.0 # [chosen]
 viscosity_slope_k = 4000.0
 gearbox_viscous_loss_share = 0.5
 # With effects.thermal_feedback [estimate]: the motor shaft's seal friction (motor.friction_coulomb_nm and
@@ -219,8 +219,8 @@ step_tolerance = 3.0e-3
 #   [estimate]  how the 267 mm splits into the arc's radius and the clothoids (not published): a 100 mm clothoid at each
 #               end and the radius that makes the width.
 [track]
-straight_m = 1.0
-module_m = 0.25
+straight_m = 1.0 # [chosen]
+module_m = 0.25 # [chosen]
 curve_radius_m = 0.1303
 clothoid_m = 0.1
 # The cycle the cam runs: "index" (every mover one station on, then standing there) or "flying" (each mover in turn
@@ -228,16 +228,16 @@ clothoid_m = 0.1
 cycle = "flying"
 # "index": indexes per second, the share of a period the index takes (the rest the movers stand at their stations), and
 # its motion law (VDI 2143: "3-4-5", "4-5-6-7", "cycloid", "harmonic"). The station pitch is the loop over the movers.
-index_rate_hz = 1.5
-index_share = 0.6
+index_rate_hz = 1.5 # [chosen]
+index_share = 0.6 # [chosen]
 index_law = "4-5-6-7"
 # "flying": the conveyor (the master) and its products' pitch, how long the process runs synchronous with it, and the
 # law that blends the return's speed into the synchronous run at both ends. Each mover goes once round per movers times
 # pitch of conveyor: here 1.8 m of conveyor for the 3.02 m loop, so the movers close up to a product pitch over the
 # process and run back at up to 2.8 m/s.
-conveyor_speed_m_s = 1.0
-product_pitch_m = 0.3
-process_length_m = 0.3
+conveyor_speed_m_s = 1.0 # [chosen]
+product_pitch_m = 0.3 # [chosen]
+process_length_m = 0.3 # [chosen]
 return_law = "4-5-6-7"
 
 # The electronic cam (sim_components::cam): the controller runs it as the cycle instead of [[cycle.segment]] where run is
@@ -268,10 +268,10 @@ magnet_length_m = 0.06
 # attraction, see [linear_motor], is added) and a little viscous drag. The stroke and the stops are read, not used: a
 # closed track has no ends.
 [slide]
-stroke_m = 1.0
+stroke_m = 1.0 # [chosen]
 friction_coulomb_n = 0.1
 friction_viscous_n_s_m = 0.5
-friction_smoothing_m_s = 0.002
+friction_smoothing_m_s = 0.002 # [chosen] numerical: friction and process forces fade in below it
 friction_breakaway_n = 0.15
 friction_stribeck_m_s = 0.001
 presliding_stiffness_n_m = 1.0e6
@@ -289,21 +289,21 @@ guide_friction_coefficient = 0.005
 # 1.5e7 N/m the plate on the body (0.2 on 1.05 kg) rings at 1.5 kHz and the speed loop keeps 16 dB (sim-cli margins),
 # at 1e7 N/m it is not stable with the current loop of [drive]: the bounds stop at 1.5e7.
 [gearbox]
-ratio = 1.0
-efficiency = 1.0
-backlash_rad = 0.0
+ratio = 1.0 # [chosen]
+efficiency = 1.0 # [chosen] no gear, no loss
+backlash_rad = 0.0 # [chosen] none
 stiffness_nm_rad = 2.0e7
 damping_nm_s_rad = 100.0
-inertia_at_input_kgm2 = 0.0
-efficiency_torque_nm = 1.0
-no_load_torque_nm = 0.0
-no_load_speed_rpm = 3000.0
-lost_motion_band_rad = 0.0
-hysteresis_rad = 0.0
-stiffness_t1_nm = 1.0
-stiffness_t2_nm = 1.0
-stiffness_k2_nm_rad = 20000000.0
-stiffness_k3_nm_rad = 20000000.0
+inertia_at_input_kgm2 = 0.0 # [chosen] none
+efficiency_torque_nm = 1.0 # [chosen] without effect: no gear
+no_load_torque_nm = 0.0 # [chosen] none
+no_load_speed_rpm = 3000.0 # [chosen]
+lost_motion_band_rad = 0.0 # [chosen] none
+hysteresis_rad = 0.0 # [chosen] none
+stiffness_t1_nm = 1.0 # [chosen] no knee: one stiffness
+stiffness_t2_nm = 1.0 # [chosen] no knee: one stiffness
+stiffness_k2_nm_rad = 20000000.0 # [derived] one stiffness over the whole torque
+stiffness_k3_nm_rad = 20000000.0 # [derived] one stiffness over the whole torque
 
 # The coils under one mover as its motor, read in N for N m and m for rad.
 #   [catalogue] 100 N peak, 30 N continuous for the 5-pin magnet plate (AT9001-x550), 4 m/s, a 48 V DC supply.
@@ -311,17 +311,17 @@ stiffness_k3_nm_rad = 20000000.0
 [motor]
 # The magnet plate's mass, kg.
 rotor_inertia_kgm2 = 0.2
-friction_coulomb_nm = 0.0
-friction_viscous_nm_s_rad = 0.0
-friction_smoothing_rad_s = 0.002
-friction_breakaway_nm = 0.0
+friction_coulomb_nm = 0.0 # [chosen] none
+friction_viscous_nm_s_rad = 0.0 # [chosen] none
+friction_smoothing_rad_s = 0.002 # [chosen] numerical: friction and process forces fade in below it
+friction_breakaway_nm = 0.0 # [chosen] none
 friction_stribeck_rad_s = 2.0
 ripple_fraction = 0.02
 # Six per electrical period of two pole pitches: 6 * 2 pi / 0.024 m.
-ripple_order = 1570.8
+ripple_order = 1570.8 # [derived] 2 pi over the magnets' pitch, above
 cogging_nm = 1.0
 # Replaced by 2 pi / linear_motor.pole_pitch_m.
-cogging_order = 523.6
+cogging_order = 523.6 # [derived] 2 pi over the magnets' pitch, above
 # Force constant, N/A: 30 N continuous at 3 A.
 torque_constant_nm_a = 10.0
 # [estimate] The coil set under one mover: R i^2 = 9 W for all its phases at the continuous force (a motor constant of
@@ -330,19 +330,19 @@ resistance_ohm = 1.0
 inductance_h = 0.002
 # [derived] electrical radians per metre: 2 pi over the electrical period, two poles of 12 mm
 pole_pairs = 261.8
-d_inductance_h = 0.002
-winding_resistance_share = 0.3
-winding_time_constant_s = 60.0
-stall_current_a = 3.0
-magnet_temperature_coefficient_1_k = -0.0012
-rated_current_a = 3.0
-thermal_time_constant_s = 600.0
-rated_temperature_rise_k = 60.0
-start_temperature_rise_k = 0.0
-max_current_a = 11.0
-torque_constant_at_max_current_nm_a = 9.5
+d_inductance_h = 0.002 # [estimate]
+winding_resistance_share = 0.3 # [estimate]
+winding_time_constant_s = 60.0 # [estimate]
+stall_current_a = 3.0 # [derived] 30 N over 10 N/A
+magnet_temperature_coefficient_1_k = -0.0012 # [estimate]
+rated_current_a = 3.0 # [derived] 30 N over 10 N/A
+thermal_time_constant_s = 600.0 # [estimate]
+rated_temperature_rise_k = 60.0 # [estimate]
+start_temperature_rise_k = 0.0 # [chosen] cold
+max_current_a = 11.0 # [estimate] 100 N over 9.5 N/A, rounded up
+torque_constant_at_max_current_nm_a = 9.5 # [estimate]
 # No brake on a mover.
-brake_torque_nm = 0.0
+brake_torque_nm = 0.0 # [chosen] none
 
 # Each segment (module or curve) warms with the copper loss of the coils that carry movers' currents in it.
 # [estimate] a 250 mm module on an aluminium frame: 2 K/W to the surroundings, 10 minutes; not published.
@@ -356,9 +356,9 @@ thermal_time_constant_s = 600.0
 # the loops and the optimiser their reserve; the cams (23.6 m/s^2 at most) are not held to them. One table per mover (s1
 # to s6), as every machine's axes.
 [axis.s1]
-max_velocity_m_s = 3.0
-max_acceleration_m_s2 = 30.0
-max_jerk_m_s3 = 2000.0
+max_velocity_m_s = 3.0 # [chosen]
+max_acceleration_m_s2 = 30.0 # [chosen]
+max_jerk_m_s3 = 2000.0 # [chosen]
 
 [axis.s2] # [chosen] what the task asks of the axis
 max_velocity_m_s = 3.0
@@ -411,9 +411,9 @@ overmodulation = false
 load_encoder_step = 1.0e-6 # [chosen]
 # [estimate] 6 V/A on 2 mH: 3000 rad/s; across the inductance's bounds (1.5 to 4 mH) the speed loop keeps at least
 # 42 degrees and 10 dB without friction (sim-cli margins); below 1.5 mH the 62.5 us current cycle leaves it unstable.
-current_kp_v_a = 6.0
-current_tn_s = 2.0e-3
-bus_voltage_v = 48.0
+current_kp_v_a = 6.0 # [derived] L / T and L / R of the winding
+current_tn_s = 2.0e-3 # [derived] L / T and L / R of the winding
+bus_voltage_v = 48.0 # [chosen]
 # The back-EMF per speed of the one winding; 0: the torque constant. A catalogue motor by name sets its printed one.
 back_emf_constant_v_s_rad = 0.0
 peak_torque_nm = 100.0
@@ -423,7 +423,7 @@ rated_speed_rad_s = 4.0
 no_load_speed_rad_s = 5.88 # [derived]
 max_speed_rad_s = 4.0
 # [estimate] a position measurement of 1 um: counts per 2 pi m.
-encoder_counts_per_rev = 6283185.3
+encoder_counts_per_rev = 6283185.3 # [chosen]
 velocity_filter_s = 0.1e-3 # [chosen]
 torque_filter_s = 0.1e-3 # [chosen]
 notch_frequency_hz = 60.0 # [chosen]
@@ -435,15 +435,15 @@ current_noise_a = 0.01
 noise_seed = 1 # [chosen]
 fault_reaction = "off3"
 off1_ramp_s = 1.0 # [chosen]
-off3_ramp_s = 0.1
-ss1_time_s = 0.5
-pulse_off_speed_rad_s = 0.02
+off3_ramp_s = 0.1 # [chosen]
+ss1_time_s = 0.5 # [chosen]
+pulse_off_speed_rad_s = 0.02 # [chosen]
 following_error_window_rad = 0.005 # [chosen]
-standstill_window_rad = 0.0005
-standstill_time_s = 1.0
+standstill_window_rad = 0.0005 # [chosen]
+standstill_time_s = 1.0 # [chosen]
 blocked_speed_rad_s = 0.05 # [chosen]
 blocked_time_s = 3.0 # [chosen]
-torque_band = 0.0
+torque_band = 0.0 # [chosen]
 braking_module = false
 
 [ratings]
@@ -508,23 +508,23 @@ dwell_s = 0.2
 payload = false
 
 [base] # [estimate] a welded steel frame, no drawing behind it
-pivot_m = [0.0, 0.0, 0.0]
+pivot_m = [0.0, 0.0, 0.0] # [chosen] the frame turns about the machine's origin
 mass_kg = 100.0
-inertia_x_kgm2 = 10.0
-inertia_y_kgm2 = 10.0
-inertia_z_kgm2 = 10.0
+inertia_x_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_y_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
+inertia_z_kgm2 = 10.0 # [chosen] no effect: the frame is rigid in this direction
 stiffness_x_n_m = 2.5e6
-stiffness_y_n_m = 0.0
-stiffness_z_n_m = 0.0
-tilt_stiffness_x_nm_rad = 0.0
-tilt_stiffness_y_nm_rad = 0.0
-tilt_stiffness_z_nm_rad = 0.0
+stiffness_y_n_m = 0.0 # [chosen] 0: rigid in this direction
+stiffness_z_n_m = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_x_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_y_nm_rad = 0.0 # [chosen] 0: rigid in this direction
+tilt_stiffness_z_nm_rad = 0.0 # [chosen] 0: rigid in this direction
 damping_ratio_x = 0.02
-damping_ratio_y = 0.02
-damping_ratio_z = 0.02
-damping_ratio_rx = 0.02
-damping_ratio_ry = 0.02
-damping_ratio_rz = 0.02
+damping_ratio_y = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_z = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rx = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_ry = 0.02 # [chosen] no effect: the frame is rigid in this direction
+damping_ratio_rz = 0.02 # [chosen] no effect: the frame is rigid in this direction
 
 [brake] # [estimate] a brake of this size
 engage_delay_s = 0.03
@@ -584,3 +584,23 @@ base.damping_ratio_x = [0.01, 0.05]
 thermal_feedback.ambient_c = [10.0, 40.0]
 thermal_feedback.viscosity_slope_k = [3470.0, 4730.0]
 thermal_feedback.gearbox_viscous_loss_share = [0.25, 0.75]
+thermal.gearbox_resistance_k_w = [0.8, 3.0]
+thermal.gearbox_time_constant_s = [600.0, 2400.0]
+thermal_feedback.seal_viscosity_exponent = [0.0, 0.5]
+thermal_feedback.belt_stiffness_coefficient_1_k = [0.0, 0.001]
+slide.friction_breakaway_n = [0.1, 0.2]
+slide.friction_stribeck_m_s = [0.0002, 0.005]
+slide.presliding_stiffness_n_m = [2e5, 5e6]
+slide.stop_stiffness_n_m = [1e6, 4e6]
+slide.stop_damping_n_s_m = [1000.0, 4000.0]
+motor.friction_stribeck_rad_s = [0.5, 10.0]
+drive.encoder_noise_counts = [0.25, 4.0]
+drive.current_noise_a = [0.0025, 0.04]
+ratings.braking_threshold_v = [68.18, 71.82]
+ratings.braking_resistor_continuous_w = [80.0, 125.0]
+ratings.braking_resistor_peak_w = [800.0, 1250.0]
+ratings.dc_link_overvoltage_v = [76.0, 84.0]
+ratings.drive_max_current_a = [8.8, 13.75]
+motor.rated_temperature_rise_k = [40.0, 80.0]
+motor.max_current_a = [10.5, 12.5]
+motor.torque_constant_at_max_current_nm_a = [8.5, 10.0]

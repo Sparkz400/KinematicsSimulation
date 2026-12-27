@@ -57,17 +57,17 @@ fn the_study_takes_the_device_and_the_edition_the_config_names() {
 }
 
 /// What the brake holds is judged with the distance: upright, 6 kg * 9.80665 * 0.0198944 m / 5 = 0.2341 N m (the pulley's
-/// 25 teeth of 5 mm over 2 pi) against 0.8 * 1 N m / 1.3 = 0.6154 N m, as in `practice.rs`; lying there is nothing to hold and nothing said of it.
+/// 25 teeth of 5 mm over 2 pi) against 0.8 * 3.3 N m / 1.3 = 2.0308 N m, as in `practice.rs`; lying there is nothing to hold and nothing said of it.
 #[test]
 fn the_study_judges_the_holding_brake_where_gravity_pulls() {
     let of = |texts: &[&str]| study(texts).unwrap().rows.into_iter().find(|r| r.quantity == "brake_load");
     assert!(of(&[]).is_none());
     let up = of(&["geometry.incline_deg = 90.0"]).unwrap();
-    assert!((up.value - 0.2341).abs() < 1e-3 && (up.limit.unwrap() - 0.6154).abs() < 1e-4, "{up:?}");
+    assert!((up.value - 0.2341).abs() < 1e-3 && (up.limit.unwrap() - 2.0308).abs() < 1e-4, "{up:?}");
     assert!(up.ok == Some(true) && up.unit == "N m", "{up:?}");
-    // A thousandth of what the brake may carry is nothing: 0.2341 sin(0.1 deg) = 0.00041 N m against 0.00062, and at
-    // 0.25 deg 0.00102.
-    assert!(of(&["geometry.incline_deg = 0.1"]).is_none() && of(&["geometry.incline_deg = 0.25"]).is_some());
+    // A thousandth of what the brake may carry is nothing: 0.2341 sin(0.25 deg) = 0.00102 N m against 0.00203, and at
+    // 0.75 deg 0.00306.
+    assert!(of(&["geometry.incline_deg = 0.25"]).is_none() && of(&["geometry.incline_deg = 0.75"]).is_some());
     // What the reserve was taken as is named with the load it was taken for, and not without.
     let assumed = |texts: &[&str]| {
         let found = study(texts).unwrap();

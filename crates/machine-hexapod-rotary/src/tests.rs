@@ -130,7 +130,7 @@ fn the_jacobian_at_the_level_pose_is_the_hand_calculated_one() {
 /// 0.174398 m: (115 + 6 (0.066667 + 0.133333 x 0.916349)) / 5.431687 = 21.3807 N; the crank's torque by 0.02 x
 /// 4.774645 (its inertia) + t . (0.4/6 a_C + 0.4/3 a_mid) (a_C = t theta'', a_mid = (a_C + (0, 0, 1)) / 2) +
 /// 21.3807 x 0.189602 = 0.095493 + 0.037088 + 4.053815 = 4.186396 N m; at the motor 4.186396 / 50 plus the rotor and
-/// the gearbox's input, (0.56 + 0.54) kg cm^2 = 1.1e-4 kg m^2 x 50 x 4.774645 = 0.026261: 0.109989 N m more than at rest.
+/// the gearbox's input, (0.65 + 0.54) kg cm^2 = 1.19e-4 kg m^2 x 50 x 4.774645 = 0.028409: 0.112137 N m more than at rest.
 #[test]
 fn a_heave_acceleration_takes_the_hand_calculated_torque() {
     let machine = (ENTRY.build)(&ENTRY.config()).unwrap();
@@ -138,7 +138,7 @@ fn a_heave_acceleration_takes_the_hand_calculated_torque() {
     machine.feedforward_torque(&HOME, &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0], &mut moving);
     machine.feedforward_torque(&HOME, &[0.0; 6], &mut resting);
     for k in 0..6 {
-        assert!((moving[k] - resting[k] - 0.109989).abs() < 2e-5, "motor {k}: {}", moving[k] - resting[k]);
+        assert!((moving[k] - resting[k] - 0.112137).abs() < 2e-5, "motor {k}: {}", moving[k] - resting[k]);
     }
 }
 

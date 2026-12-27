@@ -86,9 +86,17 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
     sim_components::base::mount(cfg, Box::new(LinearDelta::new(cfg)?))
 }
 
+/// The shipped config with the pulley the tests' hand calculations and `reference/` are written for; the shipped one is a
+/// catalogue tooth count's since 26 December 2026.
+pub fn hand_config() -> Config {
+    let mut cfg = ENTRY.config();
+    cfg.set_text("pulley.inertia_kgm2 = 2.0e-5").unwrap();
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config() -> Config {
-    let mut cfg = ENTRY.config();
+    let mut cfg = hand_config();
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

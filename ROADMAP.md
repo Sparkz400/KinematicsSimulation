@@ -104,8 +104,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
 
 - 1.2.1 was released on 26 December 2026 (tag `v1.2.1`); what was merged since goes into the next version. A version tag
   publishes the installers and the Python package `kinematics-sim`.
-- Linux on ARM64 (.deb, tarball, Python wheel) and a wheel for macOS on Intel are in the workflows since then and have not
-  been built once: run "Packages" and "Publish Python" by hand before the next tag.
+- Linux on ARM64 (.deb, tarball, Python wheel) and a wheel for macOS on Intel are in the workflows since then and were
+  built on 26 December 2026.
 - Signing the installers: everything is prepared, the certificates are the owner's to get
   ([signing](docs/development/signing.md)). Each release's MSI, .deb and tarballs are installed, upgraded, run and
   removed on clean GitHub runners (`packages.yml`); a platform GitHub gives no runner for is named as not tested and tried

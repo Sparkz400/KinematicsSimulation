@@ -152,7 +152,9 @@ fn lowered(cfg: &mut Config, dz: f64) {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 4] = [
+pub const HAND_VALUES: [&str; 5] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 2.7e-4",
     "mass.upper_arm_kg = 1.4",
     "mass.upper_arm_cg_m = 0.25",
     "mass.upper_arm_inertia_kgm2 = 0.117",

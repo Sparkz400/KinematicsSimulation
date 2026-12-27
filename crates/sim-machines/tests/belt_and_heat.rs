@@ -1,12 +1,14 @@
 //! Temperature feedback, belt tooth jump and the sideways vibration of the belt spans, against hand calculations.
 
+mod hand;
+
 use sim_components::analysis::{BUDGET_TOLERANCE, WARM_START_PASSES, analyse_cycle, verdicts};
 use sim_components::{Command, Sim};
 use sim_core::{Config, MachineEntry};
 use sim_machines::MACHINES;
 
 fn edited(entry: &MachineEntry, edits: &[&str]) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     for edit in edits {
         cfg.set_text(edit).unwrap();
     }

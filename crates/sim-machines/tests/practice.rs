@@ -419,8 +419,8 @@ fn moved_mass(cfg: &Config, payload: f64) -> f64 {
     (moving[0] - still[0]) * 250.0
 }
 
-/// What the holding brake takes by slipping is all the energy there is to take: lying, m v^2 / 2 of what moves (about 8 kg at
-/// 1 m/s, 4 J); upright what the 4 + 2 kg give on the way down as well, 6 * 9.80665 * d for the d the stop travels, and
+/// What the holding brake takes by slipping is all the energy there is to take: lying, m v^2 / 2 of what moves (about 11 kg at
+/// 1 m/s, 6 J); upright what the 4 + 2 kg give on the way down as well, 6 * 9.80665 * d for the d the stop travels, and
 /// less it on the way up. It is judged against ratings.brake_max_work_j where the config has it, else said to be unjudged.
 #[test]
 fn a_brake_s_work_is_the_energy_it_stops() {
@@ -477,10 +477,10 @@ fn a_stop_says_what_it_takes_for_the_brake_s_delay() {
     assert_eq!(said(&["effects.brake_delay = true"]), None);
 }
 
-/// The single axis stopped by its holding brake alone (category 0, every loss off): M = 1 N m on the motor is 1 * 5 / 0.02 =
-/// 250 N on the carriage. Moved: 4 kg + 2 kg + ((0.3e-4 + the belt's and pulleys' share) kg m^2) * (5 / 0.02)^2, taken here
+/// The single axis stopped by its holding brake alone (category 0, every loss off): M = 3.3 N m on the motor is 3.3 * 5 / 0.02 =
+/// 825 N on the carriage. Moved: 4 kg + 2 kg + ((8.53e-5 + the belt's and pulleys' share) kg m^2) * (5 / 0.02)^2, taken here
 /// from the model's own inertia for the config's and for the heaviest payload. The worst within the bounds is the heaviest
-/// payload, 4 kg, with the brake at 0.8 of its torque and the longest delay, 60 ms in place of 30: t = delay + (v - 0.01) m / F.
+/// payload, 4 kg, and carriage, 6 kg (as heavy as 6 kg of payload on the carriage of 4), with the brake at 0.8 of its torque and the longest delay, 60 ms in place of 30: t = delay + (v - 0.01) m / F.
 /// The switch effects.brake_delay is off, as shipped: a stop takes the delay all the same, and says so.
 #[test]
 fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
@@ -495,12 +495,17 @@ fn the_worst_stop_is_the_heaviest_with_the_weakest_and_slowest_brake() {
     assert_eq!(case.longest.held_share, 1.);
     assert!((case.longest.brake_after.unwrap() - 0.06).abs() < 0.0001);
     let mass = |payload: f64| moved_mass(&cfg, payload);
-    assert!(mass(2.0) > 7.875 && mass(2.0) < 8.5 && (mass(4.0) - mass(2.0) - 2.0).abs() < 1e-9, "{}", mass(2.0));
+    assert!(mass(2.0) > 11.331 && mass(2.0) < 11.5 && (mass(4.0) - mass(2.0) - 2.0).abs() < 1e-9, "{}", mass(2.0));
     let hand = |payload: f64, brake: f64, delay: f64| delay + 0.99 * mass(payload) / (250.0 * brake);
     let as_it_is = nominal.stops.iter().map(|s| s.time).fold(0.0, f64::max);
-    assert!((as_it_is - hand(2.0, 1.0, 0.03)).abs() < 0.02 * as_it_is, "{as_it_is} {}", hand(2.0, 1.0, 0.03));
-    assert!((case.time - hand(4.0, 0.8, 0.06)).abs() < 0.02 * case.time, "{case:?} {}", hand(4.0, 0.8, 0.06));
-    for (path, value) in [("mass.payload_kg", 4.0), ("motor.brake_torque_nm", 0.8), ("brake.engage_delay_s", 0.06)] {
+    assert!((as_it_is - hand(2.0, 3.3, 0.03)).abs() < 0.02 * as_it_is, "{as_it_is} {}", hand(2.0, 3.3, 0.03));
+    assert!((case.time - hand(6.0, 2.64, 0.06)).abs() < 0.02 * case.time, "{case:?} {}", hand(6.0, 2.64, 0.06));
+    for (path, value) in [
+        ("mass.payload_kg", 4.0),
+        ("mass.carriage_kg", 6.0),
+        ("motor.brake_torque_nm", 2.64),
+        ("brake.engage_delay_s", 0.06),
+    ] {
         assert!(case.time_with.contains(&(path.to_string(), value)), "{case:?}");
     }
 }

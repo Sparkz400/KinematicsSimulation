@@ -118,9 +118,36 @@ pub const LOSSY_EFFECTS: [&str; 8] = [
     "cable_damping",
 ];
 
+/// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
+/// had a named part's since 26 December 2026: they prove the equations, not the shipped values.
+pub const HAND_VALUES: [&str; 12] = [
+    "gearbox.backlash_rad = 0.00145",
+    "gearbox.no_load_torque_nm = 0.08",
+    "gearbox.lost_motion_band_rad = 0.0003",
+    "gearbox.hysteresis_rad = 0.0001",
+    "gearbox.efficiency = 0.95",
+    "gearbox.efficiency_torque_nm = 20.0",
+    "gearbox.inertia_at_input_kgm2 = 3.0e-5",
+    "gearbox.stiffness_k2_nm_rad = 40000.0",
+    "gearbox.stiffness_k3_nm_rad = 45000.0",
+    "gearbox.stiffness_nm_rad = 34000.0",
+    "gearbox.stiffness_t1_nm = 4.0",
+    "gearbox.stiffness_t2_nm = 12.0",
+];
+
+/// The entry's shipped config with `HAND_VALUES`, without what `by_hand` leaves out; the spatial robot's platform as well.
+pub fn hand_config(entry: &MachineEntry) -> Config {
+    let mut cfg = sim_core::testkit::by_hand(entry.config());
+    HAND_VALUES.iter().for_each(|v| cfg.set_text(v).unwrap());
+    if entry.id == SPATIAL.id {
+        cfg.set_text("platform.inertia_kgm2 = [0.03, 0.03, 0.05]").unwrap();
+    }
+    cfg
+}
+
 /// The default config with every loss switched off.
 pub fn lossless_config(entry: &MachineEntry) -> Config {
-    let mut cfg = entry.config();
+    let mut cfg = hand_config(entry);
     for effect in LOSSY_EFFECTS {
         cfg.set_text(&format!("effects.{effect} = false")).unwrap();
     }

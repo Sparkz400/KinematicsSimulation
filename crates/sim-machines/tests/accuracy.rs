@@ -16,15 +16,15 @@ fn run(id: &str, cfg: &Config, points: usize, repeats: usize) -> Study {
     study(sim_machines::find(id).unwrap(), cfg, Settings { points, repeats, dwell_s: 0.3 }).unwrap()
 }
 
-/// The single axis's gearbox has a backlash of 8.7e-4 rad at its output, on a pulley of 20 mm: a gap of 8.7e-4 * 0.02 =
-/// 17.4 um at the carriage, which the reversal error takes on whole. The rest of the reversal (11 um at the first
+/// The single axis's gearbox has a backlash of 7 arc minutes, 2.03622e-3 rad, at its output, on a pulley of 19.894 mm: a gap
+/// of 40.51 um at the carriage, which the reversal error takes on whole. The rest of the reversal (11 um at the first
 /// target) is the guide's friction held through the belt and gearbox where the carriage comes to rest; it changes a
 /// little with the gap (the bristles stop at another force), so 10 %.
 #[test]
 fn the_reversal_error_takes_the_gearbox_backlash() {
     let with = run("single-axis", &config("single-axis", "", ""), 3, 2);
     let without = run("single-axis", &config("single-axis", "", "").with("effects.gearbox_backlash", false), 3, 2);
-    let gap = 8.7e-4 * 0.02;
+    let gap = 2.03622e-3 * 0.0198944;
     let reversal = |s: &Study| (s.axes[0].mean_up[0] - s.axes[0].mean_down[0]).abs();
     let found = reversal(&with) - reversal(&without);
     assert!((found - gap).abs() < 0.1 * gap, "{found} against {gap}");

@@ -747,6 +747,11 @@ pub fn assembly(text: &str, axis: &str) -> Result<String> {
         if let Some(value) = at(&config, path) {
             put(out, path, value.clone());
         }
+        // Its band goes with it, as `remove` takes both.
+        let band = format!("bounds.{path}");
+        if let Some(value) = at(&config, &band).filter(|v| v.is_array()) {
+            put(out, &band, value.clone());
+        }
     };
     keep(&mut out, &format!("axis.{axis}"));
     let mut lists: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
@@ -946,6 +951,9 @@ pub fn insert(text: &str, assembly: &str, carrier: Option<&str>, upright: bool) 
                 Some(table) => copy_table(out, Some(table), &new)?,
                 None => set_path(out, &new, &value.to_string())?,
             };
+            if let Some(band) = at(&part, &format!("bounds.{path}")) {
+                *out = set_key(out, "bounds", &new, Some(&band.to_string()))?;
+            }
         }
         paths.insert(path.to_string(), new.clone());
         Ok(new)

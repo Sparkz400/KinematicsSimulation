@@ -41,7 +41,7 @@ Diese Prüfungen belegen, dass die Gleichungen wie dokumentiert gelöst und die 
 
 Weitere Grenzen, die zählen:
 
-- Die Standardkonfigurationen der beiden Riemenmaschinen sind erfundene Platzhaltermaschinen, keine Produkte. Die Konfigurationen der Deltas sind wie Produkte ausgelegt (Autonox RL3-1200-3kg, Codian D2-800, Festo EXPT-95; Siemens-Motoren und -Getriebe aus dem Katalog), aber Arm- und Stablängen, Massen und Trägheiten sind Schätzungen: Die Hersteller veröffentlichen sie nicht. Die übrigen Maschinen sind ausgelegte Beispiele, deren Mechanik ein typisches Teil dieser Größe schätzt, nicht den Artikel eines Herstellers. Für Schrittmotoren, Asynchronmotoren, Vakuumsauger und Durchflusswerte von Ventilen gibt es keine Katalogdaten: Ihre Werte sind Schätzungen.
+- Die Standardkonfigurationen der beiden Riemenmaschinen sind erfundene Maschinen, keine Produkte: Motor, Getriebe, Antrieb, Riemen und Führungen sind Katalogteile, Maße und Massen sind gewählt. Die Konfigurationen der Deltas sind wie Produkte ausgelegt (Autonox RL3-1200-3kg, Codian D2-800, Festo EXPT-95; Siemens-Motoren und -Getriebe aus dem Katalog), aber Arm- und Stablängen, Massen und Trägheiten sind Schätzungen: Die Hersteller veröffentlichen sie nicht. Die übrigen Maschinen sind ausgelegte Beispiele, deren Mechanik ein typisches Teil dieser Größe schätzt, nicht den Artikel eines Herstellers. Für Schrittmotoren, Asynchronmotoren, Vakuumsauger und Durchflusswerte von Ventilen gibt es keine Katalogdaten: Ihre Werte sind Schätzungen.
 - Ein Servomotor ist eine einzige Ersatzwicklung (R, L, Gegen-EMK), die den Effektivwert des Strangstroms führt und höchstens das sqrt(3/2)-Fache der Zwischenkreisspannung erhält; mit Feldschwächung (`effects.field_weakening`, in den mitgelieferten Konfigurationen an) ist sie die q-Achse eines d-q-Modells, dessen d-Strom seinem Sollwert mit der Zeitkonstante des Stromreglers folgt. Es gibt kein Drehstrommodell und keine PWM ([Modellreferenz](modellreferenz.md)).
 - Der zeitoptimale Plan hält die Grenzen über den ganzen Zyklus (Wicklungstemperatur, S1, Effektivstrom, Moment der Getriebe, Lebensdauern von Getrieben, Führungen, Spindeln und Scheibenlagern, Erwärmung der Teile, mittlere Bremsleistung) nach einer Vorhersage aus dem starren Modell ein, die 5 % des Moments zurückhält, nicht nach einer Simulation.
 - Stopps: Kategorie 2 bremst in Fahrtrichtung ohne Ruckbegrenzung, eine Verzögerung gilt für alle Bremsen einer Maschine, und die Prüfurteile der Stopps gibt nur `sim-cli stop`; kein Stopp ist mit einem gemessenen verglichen.
@@ -110,8 +110,8 @@ Eine Maschinendatei läuft wie eine eingebaute Maschine: `sim-cli verdicts --mac
 $ cargo run -q --release -p sim-cli -- analyze t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 motor,cycle_s,peak_torque_nm,rms_torque_nm,peak_speed_rad_s,utilisation,thermal_utilisation,...
-a,6.080000,0.618900,0.211544,201.5572,0.1633,0.1666,...
-b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
+a,6.080000,0.783081,0.285983,201.3754,0.2090,0.2252,...
+b,6.080000,0.697947,0.269102,201.3875,0.1862,0.2119,...
 ```
 
 **Prüfurteile.** Derselbe Zyklus, beurteilt gegen die Motordaten und die `[ratings]` der Konfiguration:
@@ -120,31 +120,31 @@ b,6.080000,0.521088,0.195757,201.5181,0.1372,0.1541,...
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1633,1.000,ok,1,estimate,
-motor-thermal,a,2.015,100.0,ok,K,estimate,
-motor-s1,a,0.2115,1.270,ok,N m,estimate,
+motor-peak,a,0.2090,1.000,ok,1,derived,
+motor-thermal,a,3.712,100.0,ok,K,catalogue,
+motor-s1,a,0.2860,1.270,ok,N m,catalogue,
 ...
-gearbox-peak,a,2.189,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,476112,20000,ok,h,catalogue,
-gearbox-life,a,5525362177128,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1930,1.000,ok,1,placeholder,
-dc-link-energy,a,2.074,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,181.4,257.6,ok,V,estimate,
-motor-peak,b,0.1372,1.000,ok,1,estimate,
+gearbox-peak,a,2.132,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33234,20000,ok,h,catalogue,
+gearbox-life,a,390827677228,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1883,1.000,ok,1,catalogue,
+dc-link-energy,a,1.342,11.15,ok,J,estimate,
+dc-link-overvoltage,a,572.6,820.0,ok,V,catalogue,
+motor-peak,b,0.1862,1.000,ok,1,derived,
 ...
-dc-link-energy,b,2.250,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,183.4,257.6,ok,V,estimate,
-settling,,0.00007074,0.0001000,ok,m,fixed,
-belt-tension,,332.8,1805,ok,N,catalogue,
-belt-least-tension,,204.9,0,ok,N,chosen,
-guide-load,,189.6,23470,ok,N,catalogue,
-guide-life,,549255526,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.00004307,0.1000,ok,K,fixed,
+dc-link-energy,b,1.993,11.15,ok,J,estimate,
+dc-link-overvoltage,b,587.8,820.0,ok,V,catalogue,
+settling,,0.00008174,0.0001000,ok,m,fixed,
+belt-tension,,282.1,1805,ok,N,catalogue,
+belt-least-tension,,156.3,0,ok,N,chosen,
+guide-load,,187.9,23470,ok,N,catalogue,
+guide-life,,515883141,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.00002383,0.1000,ok,K,fixed,
 ```
 
 Die drei Lebensdauern stehen in Stunden: das Lager, das den Riemenzug an jeder Scheibenwelle aufnimmt (ISO 281, mit ihrem a_ISO für Schmierung und Verunreinigung), die Planetenlager des Getriebes (Formel von Siemens) und die Führung, jede gegen die 20000 h aus `ratings.required_life_h`. Der Zyklus wird warm beurteilt: mit den Wicklungen bei den Übertemperaturen, auf die sie sich einstellen, wenn er lange wiederholt wird (die erste Zeile, auf dem Fehlerstrom, und die Zeile `thermal-warm-start`). `motor-s1` ist das Effektivmoment bei der mittleren Drehzahl gegen die S1-Kennlinie des Motors. `belt-tooth-load` ist die Zahnbelastung des Riemens bezogen auf das, was seine Zähne bei der Drehzahl der Scheibe zulassen (Verfahren von Megadyne): Kein Riemenhersteller veröffentlicht eine Lebensdauer in Stunden.
 
-Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B bringt 2,25 J in die Kondensatoren, von 6,2 J Platz zwischen der Zwischenkreisspannung von 155 V und der Schaltschwelle des Bremschoppers von 224,65 V: Der Zwischenkreis steigt auf 183,4 V, und der Bremswiderstand arbeitet in diesem Zyklus nie. Wo er arbeitet, beurteilen ihn zwei weitere Zeilen. Werte werden mit vier signifikanten Stellen ausgegeben.
+Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B bringt 1,99 J in die Kondensatoren, von 11,2 J Platz zwischen der Zwischenkreisspannung von 540 V und der Schaltschwelle des Bremschoppers von 770 V: Der Zwischenkreis steigt auf 587,8 V, und der Bremswiderstand arbeitet in diesem Zyklus nie. Wo er arbeitet, beurteilen ihn zwei weitere Zeilen. Werte werden mit vier signifikanten Stellen ausgegeben.
 
 **Eine Katalogmaschine.** [`exct-30.toml`](../../crates/machine-t-gantry/exct-30.toml) ist eine Festo EXCT-30 mit zwei Siemens-Motoren 1FK2205-4AF:
 
@@ -152,24 +152,22 @@ Der Zwischenkreis wird simuliert (`effects.dc_link`). Das Bremsen von Motor B br
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --config crates/machine-t-gantry/exct-30.toml
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.2992,1.000,ok,1,derived,
-motor-thermal,a,9.020,100.0,ok,K,catalogue,
+motor-peak,a,0.2998,1.000,ok,1,derived,
+motor-thermal,a,9.024,100.0,ok,K,catalogue,
 ...
-pulley-torque,a,3.172,12.50,ok,N m,catalogue,
-gearbox-radial-load,a,984.0,2000,ok,N,estimate,
-pulley-bearing-life,a,325954,20000,ok,h,estimate,
-belt-tooth-load,a,0.3580,1.000,ok,1,chosen,
-dc-link-energy,a,9.943,9.943,ok,J,estimate,link-full
-braking-resistor-continuous,a,9.063,100.0,ok,W,catalogue,
-braking-resistor-peak,a,216.1,5700,ok,W,catalogue,
-dc-link-overvoltage,a,770.0,820.0,ok,V,catalogue,
+pulley-torque,a,3.180,12.50,ok,N m,catalogue,
+gearbox-radial-load,a,984.8,2000,ok,N,estimate,
+pulley-bearing-life,a,326106,20000,ok,h,estimate,
+belt-tooth-load,a,0.3591,1.000,ok,1,chosen,
+dc-link-energy,a,25.08,41.88,ok,J,estimate,
+dc-link-overvoltage,a,687.0,820.0,ok,V,catalogue,
 ...
-settling,,0.00004048,0.0001000,ok,m,fixed,
-belt-tension,,555.1,2140,ok,N,estimate,
-belt-least-tension,,256.5,0,ok,N,chosen,
-guide-load,,184.6,2000,ok,N,estimate,
-guide-life,,3768625,20000,ok,h,estimate,life-above-1e6-h
-thermal-warm-start,,0.00008030,0.1000,ok,K,fixed,
+settling,,0.00004051,0.0001000,ok,m,fixed,
+belt-tension,,556.1,2140,ok,N,estimate,
+belt-least-tension,,255.0,0,ok,N,chosen,
+guide-load,,186.0,2000,ok,N,estimate,
+guide-life,,3656806,20000,ok,h,estimate,life-above-1e6-h
+thermal-warm-start,,0.00008098,0.1000,ok,K,fixed,
 ```
 
 Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet derselbe Befehl den Zyklus mit jedem Wert, der Grenzen hat, an seiner unteren und an seiner oberen Grenze, einen nach dem anderen: Der schlaffste Abschnitt behält 156 N, und das Werkzeug liegt im Verweilen höchstens 0,044 mm daneben. Mit `--bands --samples 200` liegen in 200 Läufen alle Werte mit Grenzen zugleich zwischen ihren Grenzen: im ungünstigsten Fall 140 N und 0,046 mm. Mit `--bands --worst` (einer Suche nach der ungünstigsten Ecke der Grenzen) sind es 87 N und 0,071 mm gegen 0,1 mm. In allen dreien besteht jede Prüfung bis auf eine: Die Lager der Scheibenwellen halten wie geschrieben 324400 h und bestehen in beiden Bandarten (mindestens 72900 h einzeln, 54700 h in den Stichproben), verfehlen die 20000 h aber an der ungünstigsten Ecke (9959 h, jeder Wert mit Grenzen zugleich gegen sie); Festo veröffentlicht zu ihnen keine Daten, und ihre Tragzahl und Schmierwerte sind Schätzungen. Ein früherer Stand dieser Konfiguration bestand `belt-least-tension` und `settling` im ungünstigsten Fall nicht. Dafür wurde die Riemenvorspannung von 300 N auf 450 N erhöht, die Ruckgrenze von X von 500 auf 150 m/s³ gesenkt, Input Shaping und Überschleifen eingeschaltet und ein zweiter Input Shaper bei 17,5 Hz hinzugefügt; die Kommentare in der Datei nennen die Gründe.
@@ -180,15 +178,15 @@ Die kleinste Riemenspannung im Zyklus beträgt 256 N. Mit `--bands` rechnet ders
 $ cargo run -q --release -p sim-cli -- verdicts t-gantry --motor 1FK2104-5AK
 Thermal start: warm, at the rises the cycle settles at; largest change of a rise over the measured pass 0.000 K
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1200,1.000,ok,1,derived,
-motor-thermal,a,4.778,100.0,ok,K,estimate,
+motor-peak,a,0.3567,1.000,ok,1,derived,
+motor-thermal,a,5.245,100.0,ok,K,catalogue,
 ...
-dc-link-energy,a,2.647,75.18,ok,J,placeholder,
-dc-link-overvoltage,a,550.3,896.7,ok,V,catalogue,
+dc-link-energy,a,1.587,11.15,ok,J,estimate,
+dc-link-overvoltage,a,578.4,820.0,ok,V,catalogue,
 ...
 ```
 
-Der Motor bringt den 540-V-Zwischenkreis seiner Einspeisung mit. Bremsschwelle und Abschaltschwelle der Konfiguration werden mit der Zwischenkreisspannung skaliert (aus 224,65 V und 257,6 V bei 155,13 V werden 782 V und 897 V), und ihre Drehzahlverstärkung wird auf den Rotor des Motors neu eingestellt. Siehe [Benutzerhandbuch](benutzerhandbuch.md#eine-reale-katalogmaschine-prüfen).
+Der Motor bringt den Zwischenkreis seiner Einspeisung mit, 540 V wie der der Konfiguration; bei einer anderen Spannung würden Bremsschwelle und Abschaltschwelle der Konfiguration mit ihr skaliert. Ihre Drehzahlverstärkung wird auf den Rotor des Motors neu eingestellt. Siehe [Benutzerhandbuch](benutzerhandbuch.md#eine-reale-katalogmaschine-prüfen).
 
 **Die Suche.** Jeder Motor 1FK2 im Zyklus der EXCT-30, jeder mit dem Umrichter, den der Katalog ihm zuordnet, zuerst die, die bestehen, die günstigsten zuerst (kein Katalog hat Preise; das eingebaute Gewicht von Motoren und Getrieben steht dafür):
 

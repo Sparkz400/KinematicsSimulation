@@ -41,7 +41,7 @@
 
 use sim_components::catalog::motor_config;
 use sim_components::joint::RotaryJoint;
-use sim_components::mech::{GearTorque, HardStop, ShaftFriction, ThermalFeedback};
+use sim_components::mech::{GearTorque, Gearbox, HardStop, ShaftFriction, ThermalFeedback};
 use sim_components::transmission::BallScrew;
 use sim_core::{
     AxisInfo, Config, ConfigError, ENERGY_PARTS, LOSS_PREFIX, Label, Machine, MachineEntry, MotorInfo, Part,
@@ -82,7 +82,11 @@ fn build(cfg: &Config) -> Result<Box<dyn Machine>, ConfigError> {
 
 /// The values the tests' hand calculations and the files in `reference/` are written for, where the shipped config has
 /// had a catalogue part's since 24 December 2026: they prove the equations, not the shipped values.
-pub const HAND_VALUES: [&str; 10] = [
+pub const HAND_VALUES: [&str; 13] = [
+    // The rotor without its brake, as the hand calculations have it.
+    "motor.rotor_inertia_kgm2 = 1.7e-4",
+    "motor.3.rotor_inertia_kgm2 = 9.3e-6",
+    "motor.4.rotor_inertia_kgm2 = 9.3e-6",
     "mass.upper_arm_inertia_kgm2 = 0.064",
     "mass.upper_arm_kg = 1.2",
     "mass.upper_arm_cg_m = 0.2",
@@ -1328,6 +1332,15 @@ impl Machine for ParallelScara {
         }
         let extras = self.extras.iter_mut().map(|x| &mut x.joint);
         self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox.loose).collect()
+    }
+
+    fn memory(&self) -> Vec<f64> {
+        let extras = self.extras.iter().map(|x| &x.joint);
+        Gearbox::anchors(self.joints.iter().chain(extras).map(|j| &j.gearbox))
+    }
+    fn set_memory(&mut self, memory: &[f64]) {
+        let extras = self.extras.iter_mut().map(|x| &mut x.joint);
+        Gearbox::set_anchors(self.joints.iter_mut().chain(extras).map(|j| &mut j.gearbox), memory)
     }
 
     /// The arms' gearboxes' hysteresis states move on to where the step ended (`Gearbox::commit`).

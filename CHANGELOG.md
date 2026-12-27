@@ -31,10 +31,21 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
   one other value. Zoom to the pointer, saved views, touch gestures, SpaceMouse on Windows (untested), depth of field
   for stills, recordings at 30 or 60 pictures a second.
 - Browser page: floor, shadows, materials and detailed parts; forces and torques with values; keyboard control.
+- `sim-cli contact`: how fast the tool may hit a person, by body region, and the cycle time when held to it. An estimate
+  for the layout, no replacement for the measurement on the finished machine.
+- `sim-cli cell`: several robots in one space, their least distance and their waits for shared zones.
+- Tool changer: the tools' masses, the coupling time, and the checks `tool-coupling-force` and `tool-coupling-moment`.
+- Tasks turn a part between pick and place (`pick_deg`, `place_deg`, `payload_inertia_kgm2`).
+- Every machine judges whether its own parts can meet, or says why they cannot; `profile.min_own_clearance_m`.
+- Every estimate in a shipped config has bounds with a reason; a test refuses one without.
 - Packages and a Python wheel for Linux on ARM64, a Python wheel for macOS on Intel.
 
 ### Changed
 
+- The shipped machines have catalogue motors, gearboxes and strain wave gears in place of made-up ones, and a DC link
+  sized by the drive's power: their results move. Three keep a generic motor, as no catalogue row fits.
+- `verdicts` needs about a quarter less processor time over all machines.
+- A machine file has at most 12 axes, 16 motors and 16 belt sections.
 - A trajectory's or cycle's `damage` needs `specific_sliding`, and grip times count from the start of each pass:
   existing configs with attachments may need a change.
 - `analyze` says when the drives tripped and exits with 1. A run whose figures are no longer finite exits with 2.
@@ -51,10 +62,20 @@ item are in [PROGRESS.md](docs/development/PROGRESS.md).
 - `capability` and the workspace map keep the drive's current, the speed limit and the transmission's loss.
 - A line or an arc cut into pieces took longer than the whole one. A larger corner tolerance could take longer than a
   smaller one.
+- Motors with a holding brake have the rotor with the brake: some 45 configs left it out (1FK2105-4AF 2.6 instead of
+  1.7 kg cm2). Peak torques rise by some 3 %, on light machines by up to a fifth; no verdict turned.
+- `fit` with a sweep took another resonance's dip where the right one lay at the edge of the range. It now says so.
+- `fit --stiffness` stated errors several times too small on axes with backlash. It takes them from ten stretches of
+  the trace and refuses more often.
 - Stiff attachments on a shaft no longer diverge.
 - Errors in configs and machine files name the file and the line. Trajectories with semicolons and decimal commas read.
 - The card's memory grew with every machine opened. The view changed its lamps while the machine moved.
 - The six-axis arm hung in a frame round its column.
+- The wafer handler and the parallel SCARA forgot their gearboxes' hysteresis in a snapshot. The schematic lost an axis's
+  bounds when it was put back.
+- `--bands` and `sensitivity` no longer vary values of effects that are off.
+- `compare --effect` and `faults --fault` list what they take. The size limit on files holds in FMI, OPC UA and Python too.
+- A short program could hang the planner or fill the memory: absurd coordinates, pecks, dwells and nested loops are refused.
 - A tripped drive or disjoint clocks could give a misleading cycle comparison. Comparisons now use the shared
   time interval and preserve timestamp precision. Cursor measurements and plotted lines respect missing data.
 - Linear drives use force and linear displacement units in replay results and tolerances. Mixed machines expose

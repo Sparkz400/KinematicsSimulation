@@ -32,8 +32,8 @@ fn source(entry: &MachineEntry, check: &'static str, motor: Option<usize>, limit
 fn a_machines_own_check_takes_the_source_of_the_values_its_limit_comes_from() {
     let winder = entry("winder");
     assert_eq!(source(winder, "torque-at-full-roll", Some(0), 18.0), Source::Catalogue);
-    // The least web tension that keeps it flat: "[estimate] what the film may carry ... and the least tension".
-    assert_eq!(source(winder, "web-slack", None, 1.0), Source::Estimate);
+    // The least web tension that keeps it flat: "[chosen] what the film may carry ... and the least tension".
+    assert_eq!(source(winder, "web-slack", None, 1.0), Source::Chosen);
     assert_eq!(source(entry("overhead-crane"), "rope-min-tension", Some(2), 0.0), Source::Fixed);
 }
 
@@ -84,7 +84,7 @@ fn a_thermal_input_speed_kept_from_the_old_gearbox_is_an_estimate() {
 }
 
 /// The single axis's config without its comments, as a user's own file may be: "motor-peak" rests on values no tag
-/// names (in the shipped file on estimates: the motor is made up). `on_estimates`, which names the checks a run of the bands would
+/// names (in the shipped file on what follows from its 1FK2104-4AF). `on_estimates`, which names the checks a run of the bands would
 /// test (the `--bands` hint, the report, MCP's `on_estimates`), took only estimates and placeholders, and left it out.
 #[test]
 fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
@@ -95,7 +95,7 @@ fn a_check_on_values_no_tag_names_is_among_those_the_bands_would_test() {
     let machine = (entry.build)(&resolved).unwrap();
     let ids: Vec<&str> = machine.motors().iter().map(|m| m.id).collect();
     let peak = Verdict { check: "motor-peak", motor: Some(0), value: 0.5, limit: 1.0, ok: true };
-    assert_eq!(shipped.verdict(&peak, &ids), Source::Estimate);
+    assert_eq!(shipped.verdict(&peak, &ids), Source::Derived);
     assert_eq!(origins.verdict(&peak, &ids), Source::NotStated);
     assert_eq!(sim_components::marks::on_estimates(&origins, &ids, [&peak]), ["motor-peak"]);
 }
@@ -166,10 +166,10 @@ fn every_shipped_config_gives_its_requirement_trip_level_and_stall_current_their
             assert_eq!(source("ratings.required_life_h"), Source::Fixed, "{}", file.display());
             assert_eq!(source("ratings.bearing_reliability_percent"), Source::Fixed, "{}", file.display());
         }
-        // The S210's and S120's trip level; the induction lift's drive is a placeholder, which takes it over.
+        // The S210's and S120's trip level; the induction lift's drive is no maker's, its level an estimate.
         if has("dc_link_overvoltage_v = 820.0") {
-            let taken = text.contains("Placeholders for a drive of this size");
-            let expected = if taken { Source::Placeholder } else { Source::Catalogue };
+            let taken = file.ends_with("induction-lift.toml");
+            let expected = if taken { Source::Estimate } else { Source::Catalogue };
             assert_eq!(source("ratings.dc_link_overvoltage_v"), expected, "{}", file.display());
         }
         // The rated current standing in for the stall current of a motor named in [parts] (the hexapod's own motor

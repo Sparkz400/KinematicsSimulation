@@ -169,12 +169,22 @@ pub fn line_parts(
         None => entry.config(),
     };
     near(cfg.named_files())?;
-    for assignment in set {
-        sim_components::set_config_text(entry, &mut cfg, assignment).map_err(refused)?;
-        // Each before the next, which may build the machine and so open the file.
-        near(cfg.named_files())?;
-    }
+    set_beside(folder, entry, &mut cfg, set)?;
     Ok((entry, cfg))
+}
+
+/// The assignments of a line or cell file on `cfg`: a file that one of them names has to be `beside` it, as the files the
+/// text itself names; those `cfg` came with are the caller's own.
+pub fn set_beside(folder: &Path, entry: &MachineEntry, cfg: &mut Config, set: &[String]) -> Result<(), String> {
+    let own = cfg.named_files();
+    for assignment in set {
+        sim_components::set_config_text(entry, cfg, assignment).map_err(|e| format!("{}: {}", e.key(), e.detail()))?;
+        // Each before the next, which may build the machine and so open the file.
+        for file in cfg.named_files().iter().filter(|f| !own.contains(f)) {
+            beside(folder, &file.1)?;
+        }
+    }
+    Ok(())
 }
 
 /// A line file (`sim_components::line::Line::parse`), the files it names beside it.

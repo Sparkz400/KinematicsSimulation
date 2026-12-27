@@ -1,6 +1,8 @@
 //! The component catalogue in `catalog/` as the simulator uses it: parts by name, the searches, and configs built from
 //! it. The data itself (physics and agreement between documents) is checked by the catalogue's validator, `catalog/tools/catalog.py validate`.
 
+mod hand;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +136,7 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "toggle-press-screw",
         "toggle-press-screw-cam",
     ] {
-        blocks.push((format!("crates/machine-crank-cam/config/{name}.toml"), "", k, false));
+        blocks.push((format!("crates/machine-crank-cam/config/{name}.toml"), "", k, true));
     }
     for name in [
         "arm",
@@ -152,7 +154,7 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "screw",
         "table",
     ] {
-        blocks.push((format!("crates/machine-joint-kit/config/{name}.toml"), "", k, false));
+        blocks.push((format!("crates/machine-joint-kit/config/{name}.toml"), "", k, true));
     }
     for file in [
         "crates/machine-cable-robot/config/planar.toml",
@@ -170,26 +172,50 @@ fn shipped_motor_blocks_have_their_catalogue_motors_values() {
         "machines/scissor-lift.toml",
         "machines/scara.toml",
     ] {
-        blocks.push((file.to_string(), "", k, false));
+        blocks.push((file.to_string(), "", k, true));
     }
     for (file, own, article, brake) in [
-        ("crates/machine-delta-d4/default.toml", "4", "1FK2104-4AF", false),
-        ("crates/machine-delta-d4/conveyor.toml", "4", "1FK2104-4AF", false),
-        ("crates/machine-parallel-scara/default.toml", "3", "1FK2103-2AH", false),
-        ("crates/machine-parallel-scara/default.toml", "4", "1FK2103-2AH", false),
-        ("crates/machine-delta-h4/default.toml", "", "1FK2105-6AF", false),
+        ("crates/machine-delta-d4/default.toml", "4", "1FK2104-4AF", true),
+        ("crates/machine-delta-d4/conveyor.toml", "4", "1FK2104-4AF", true),
+        ("crates/machine-parallel-scara/default.toml", "3", "1FK2103-2AH", true),
+        ("crates/machine-parallel-scara/default.toml", "4", "1FK2103-2AH", true),
+        ("crates/machine-delta-h4/default.toml", "", "1FK2105-6AF", true),
         ("crates/machine-delta-linear/default.toml", "", "1FK2205-2AF", true),
         ("crates/machine-delta-linear/conveyor.toml", "", "1FK2205-2AF", true),
-        ("crates/machine-hexapod-rotary/default.toml", "", "1FT2104-5AF", false),
+        ("crates/machine-hexapod-rotary/default.toml", "", "1FT2104-5AF", true),
         ("crates/machine-overhead-crane/config/crane.toml", "", "1FK2104-6AF", true),
-        ("crates/machine-overhead-crane/config/crane.toml", "hoist", "1FK2105-6AF", true),
-        ("crates/machine-joint-kit/config/stacker-crane.toml", "", "1FK2208-5AC", false),
-        ("crates/machine-tripod/default.toml", "", "1FK2104-4AF", false),
-        ("crates/machine-wafer-handler/default.toml", "", "1FK2103-2AH", false),
-        ("crates/machine-winder/default.toml", "", "1FK2206-2AF", false),
+        ("crates/machine-overhead-crane/config/crane.toml", "hoist", "1FK2106-4AF", true),
+        ("crates/machine-joint-kit/config/stacker-crane.toml", "", "1FK2208-5AC", true),
+        ("crates/machine-tripod/default.toml", "", "1FK2104-4AF", true),
+        ("crates/machine-wafer-handler/default.toml", "", "1FK2103-2AH", true),
+        ("crates/machine-winder/default.toml", "", "1FK2206-2AF", true),
     ] {
         blocks.push((file.to_string(), own, article, brake));
     }
+    for file in [
+        "crates/machine-single-axis/default.toml",
+        "crates/machine-t-gantry/default.toml",
+        "crates/machine-t-gantry/conveyor.toml",
+        "machines/corexy.toml",
+        "machines/five-axis-table.toml",
+        "machines/five-axis.toml",
+        "machines/gripper-portal.toml",
+        "machines/h-bot.toml",
+        "machines/pneumatic-axis.toml",
+        "machines/portal-c.toml",
+        "machines/rack-gantry.toml",
+        "machines/screw-portal.toml",
+        "machines/servo-pneumatic-axis.toml",
+        "machines/single-axis.toml",
+        "machines/t-gantry.toml",
+        "machines/xyz-portal.toml",
+    ] {
+        blocks.push((file.to_string(), "", "1FK2104-4AF", true));
+        if fs::read_to_string(root.join(file)).unwrap().contains("[motor.mz]") {
+            blocks.push((file.to_string(), "mz", "1FK2103-2AH", true));
+        }
+    }
+    blocks.push(("machines/dual-gantry.toml".into(), "", "1FK2103-4AH", true));
     blocks.push(("crates/machine-joint-kit/config/linear-motor.toml".into(), "", "AL8043-0G", false));
     let mut wrong = Vec::new();
     for (file, own, article, brake) in &blocks {
@@ -271,7 +297,7 @@ fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
         let own = gearbox_life_h(&named, &load).unwrap();
         assert!(close(own, life, 1e-12), "{name}: {own} h against the config's {life} h");
     }
-    // A row without n2B on a config that states n2B at its rated torque (the T-gantry's NRB120, 805 r/min at 260 N m):
+    // A row without n2B on a config that states n2B at its rated torque (the T-gantry's NRB080, 353 r/min at 110 N m):
     // the pair stays, its torque made explicit before the NRK070's replaces the rated torque.
     let mut gantry = machine_t_gantry::ENTRY.config();
     let rated = gantry.f64("ratings.gearbox_rated_torque_nm").unwrap();
@@ -279,14 +305,14 @@ fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
     sim_components::catalog::apply_gearbox(&mut gantry, "NRK070-04-10").unwrap();
     assert_eq!(gantry.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), rated);
     assert_ne!(gantry.f64("ratings.gearbox_rated_torque_nm").unwrap(), rated);
-    // A motor's own n2B (the tool motor's NRB060-03-8: 110 r/min at its own 18 N m) keeps its own torque, not the
+    // A motor's own n2B (the tool motor's NRB060-03-8: 821 r/min at its own 18 N m) keeps its own torque, not the
     // shared table's 347 N m (parallel SCARA) or none (D4), when a gearbox is named for that motor alone: the
     // NRB060-03-5 brings 40 N m rated and no n2B.
     for entry in [&machine_parallel_scara::ENTRY, &machine_delta_d4::ENTRY] {
         let text = format!("{}\n[parts.4]\ngearbox = \"NRB060-03-5\"\n", entry.default_config);
         let own = sim_components::catalog::motor_config(&sim_core::Config::parse(&text).unwrap(), "4").unwrap();
         assert_eq!(own.f64("ratings.gearbox_rated_torque_nm").unwrap(), 40.0, "{}", entry.id);
-        assert_eq!(own.f64("ratings.gearbox_reference_speed_rpm").unwrap(), 110.0, "{}", entry.id);
+        assert_eq!(own.f64("ratings.gearbox_reference_speed_rpm").unwrap(), 821.0, "{}", entry.id);
         assert_eq!(own.f64("ratings.gearbox_life_reference_torque_nm").unwrap(), 18.0, "{}", entry.id);
     }
     // By hand: 20000 h * 59 / (100 rad/s * 30 / pi / 20 = 47.746 r/min) * (347 / 80)^(10/3) * a1 (1 at 90 %).
@@ -302,7 +328,8 @@ fn a_named_gearbox_keeps_the_gearbox_life_of_the_pair_it_is_rated_with() {
 fn a_gearbox_by_name_sets_ratio_stiffness_backlash_and_ratings() {
     let mut cfg = machine_t_gantry::ENTRY.config();
     let rotor = cfg.f64("motor.rotor_inertia_kgm2").unwrap();
-    assert_eq!(cfg.f64("gearbox.inertia_at_input_kgm2").unwrap(), 0.0);
+    // The shipped NRB080-04-5's.
+    assert_eq!(cfg.f64("gearbox.inertia_at_input_kgm2").unwrap(), 4.23e-5);
     sim_components::catalog::apply_gearbox(&mut cfg, "NRK070-04-10").unwrap();
     let row = csv("siemens/gearbox_nrk.csv")
         .into_iter()
@@ -560,7 +587,7 @@ fn the_search_retunes_the_velocity_loop_for_a_lighter_rotor() {
 /// The retune's position gain. A P position loop (Kv) on a PI velocity loop (Kp, Tn) on an inertia J is stable while
 /// (Kp / J) (Tn + 1/Kv) > 1 (Routh on s³ + ω s² + ω (1/Tn + Kv) s + ω Kv / Tn, ω = Kp / J). The EXCT-30 naming its own
 /// motor keeps every gain of the file. With the 1FK2104-5AF the gain held to the rotor's crossover leaves that figure
-/// at 0.73 with the file's Kv 50 (J the X axis's at the motor, the larger): Kv goes to 1 / (1.25 / ω - Tn), Tn stays.
+/// at 0.71 with the file's Kv 50 (J the X axis's at the motor, the larger): Kv goes to 1 / (1.25 / ω - Tn), Tn stays.
 #[test]
 fn the_retune_keeps_the_position_cascade_off_its_edge_and_leaves_the_own_motor_alone() {
     use sim_components::catalog::{CASCADE_MARGIN, inertia_ratios, resolve, with_parts};
@@ -578,10 +605,10 @@ fn the_retune_keeps_the_position_cascade_off_its_edge_and_leaves_the_own_motor_a
     };
     let (w, tn) = (omega(&light), cfg.f64(keys[1]).unwrap());
     let before = w * (tn + 1.0 / cfg.f64(keys[2]).unwrap());
-    assert!(close(before, 0.73, 0.02), "{before}");
+    assert!(close(before, 0.7123, 1e-3), "{before}");
     assert_eq!(light.f64(keys[1]).unwrap(), tn);
     let kv = light.f64(keys[2]).unwrap();
-    assert!(close(kv, 1.0 / (CASCADE_MARGIN / w - tn), 1e-9) && close(kv, 24.1, 0.01), "{kv}");
+    assert!(close(kv, 1.0 / (CASCADE_MARGIN / w - tn), 1e-9) && close(kv, 23.45, 1e-3), "{kv}");
 }
 
 /// The gearbox search on the single axis (ratio 5, 1 m/s over a 20 mm pulley radius: 50 rad/s at the pulley).
@@ -726,7 +753,7 @@ fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
             if m[&format!("rated_speed_{supply}_rad_s")].is_empty() {
                 continue;
             }
-            let mut cfg = machine_single_axis::ENTRY.config();
+            let mut cfg = hand::config(&machine_single_axis::ENTRY);
             sim_components::catalog::apply_motor(&mut cfg, &m["part_number"], supply).unwrap();
             let p = DriveParams::from_config(&cfg, 62.5e-6, 125e-6).unwrap();
             assert_eq!(p.bus_voltage, bus);
@@ -798,20 +825,20 @@ fn every_catalogue_motor_reaches_its_rated_point_inside_the_voltage_limit() {
 fn a_gearbox_named_before_the_search_keeps_its_inertia() {
     use sim_components::catalog::{resolve, with_parts};
     let entry = &machine_single_axis::ENTRY;
-    let mut named = entry.config();
+    let mut named = hand::config(entry);
     named.set_text("parts.gearbox = \"NRK070-04-5\"").unwrap();
     // As the command line does: the config's parts first, then the search's motor.
     let before = with_parts(entry, &resolve(entry, &named).unwrap(), "1FK2104-5AF", "400v", "").unwrap();
-    let by_search = with_parts(entry, &entry.config(), "1FK2104-5AF", "400v", "NRK070-04-5").unwrap();
+    let by_search = with_parts(entry, &hand::config(entry), "1FK2104-5AF", "400v", "NRK070-04-5").unwrap();
     let inertia = |cfg: &sim_core::Config| {
         cfg.f64("motor.rotor_inertia_kgm2").unwrap() + cfg.f64("gearbox.inertia_at_input_kgm2").unwrap()
     };
-    // Rotor 0.56 kg cm2 and gearbox 0.135 kg cm2 (catalog/siemens/gearbox_nrk.csv).
+    // Rotor 0.65 kg cm2 with its brake and gearbox 0.135 kg cm2 (catalog/siemens/gearbox_nrk.csv).
     let row = csv("siemens/gearbox_nrk.csv")
         .into_iter()
         .find(|r| r["size"] == "NRK070" && r["motor_frame"] == "04" && r["ratio"] == "5")
         .unwrap();
-    let by_hand = 0.56e-4 + row["inertia_at_input_kgm2"].parse::<f64>().unwrap();
+    let by_hand = 0.65e-4 + row["inertia_at_input_kgm2"].parse::<f64>().unwrap();
     assert!(
         close(inertia(&before), by_hand, 1e-12) && close(inertia(&by_search), by_hand, 1e-12),
         "{} and {} kg m2",
@@ -1179,7 +1206,7 @@ fn the_exct_30_config_passes_settling_at_the_worst_corner_of_its_bounds() {
 fn the_back_emf_constant_key_sets_the_servo_winding_apart_from_the_torque_constant() {
     use sim_components::drive::DriveParams;
     let ke = |edit: &[&str]| {
-        let mut cfg = machine_single_axis::ENTRY.config();
+        let mut cfg = machine_single_axis::hand_config();
         for e in edit {
             cfg.set_text(e).unwrap();
         }

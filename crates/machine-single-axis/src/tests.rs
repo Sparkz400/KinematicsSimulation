@@ -1188,7 +1188,7 @@ fn a_float_key_written_whole_is_not_a_count() {
     set_config_text(&ENTRY, &mut cfg, "mass.carriage_kg=4.5").unwrap();
     assert_eq!(cfg.f64("mass.carriage_kg").unwrap(), 4.5);
     // Hand calculation: the band [3.5, 5] around 4 is a fraction, which a count would refuse; set_bounded keeps 3.5.
-    let banded = whole.replace("\n[bounds]", "\n[bounds]\nmass.carriage_kg = [3.5, 5]\n");
+    let banded = whole.replace("\nmass.carriage_kg = [", "\nmass.carriage_kg = [3.5, 5] #");
     let mut cfg = load_config(&ENTRY, &banded).unwrap();
     assert!(bounds(&cfg).unwrap().contains(&("mass.carriage_kg".to_string(), 3.5, 5.0)));
     set_bounded(&mut cfg, "mass.carriage_kg", 3.5).unwrap();
@@ -1525,7 +1525,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
             cfg.set_text(&format!("{path} = {:?}", cfg.f64(path).unwrap() * factor)).unwrap();
         }
     };
-    let mut truth = sim_core::testkit::by_hand(ENTRY.config());
+    let mut truth = hand_config();
     scale(&mut truth, &["mass.carriage_kg", "mass.payload_kg"], 1.25);
     scale(&mut truth, &coulomb, 1.4);
     scale(&mut truth, &viscous, 1.3);
@@ -1533,7 +1533,7 @@ fn the_fit_recovers_changed_masses_friction_and_belt_stiffness_from_noisy_measur
     let trace = noisy_trace(&truth, &mut Noise(1), NOISE);
 
     // Stage 1, the rigid values. The lumped mass of the config: 6 kg plus pulley, rotor and belt.
-    let mut cfg = sim_core::testkit::by_hand(ENTRY.config());
+    let mut cfg = hand_config();
     let fit = fit_rigid(&ENTRY, &cfg, &trace).unwrap()[0].clone().unwrap();
     let m_total = 6.0 + (1.0e-4 + 25.0 * 0.3e-4 + 0.1 * 2.6 * 0.02 * 0.02) / (0.02 * 0.02);
     assert!((fit.config[0] - m_total).abs() < 0.03 * m_total, "config mass {} kg, by hand {m_total} kg", fit.config[0]);

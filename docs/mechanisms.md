@@ -1035,8 +1035,8 @@ sim-cli verdicts mover-track --set cam.run=true --set track.index_rate_hz=2.5 --
 (x), a trolley travelling 5 m along the girder (y), and a hoist on the trolley whose drum winds a single fall of 6 mm
 steel wire rope down to the hook. The tool is the hook as the drives place it: the bridge's x, the trolley's y and the load's height z over the floor
 (m); the load's sway is not in it (a crane is positioned by its bridge and trolley) but has signals and a verdict of its own. Each drive
-is a servo motor behind a planetary gearbox (Siemens 1FK2104-6AF on the bridge and the trolley, 1FK2105-6AF on the
-hoist, S210 drives), its wheel or drum the lever: 30:1 on 80 mm wheels, 25:1 on 50 mm wheels, 40:1 on an 80 mm drum.
+is a servo motor behind a planetary gearbox (Siemens 1FK2104-6AF on the bridge and the trolley, 1FK2106-4AF on the
+hoist, S210 drives), its wheel or drum the lever: 32:1 on 80 mm wheels, 25:1 on 50 mm wheels, 40:1 on an 80 mm drum.
 
 - **The rope.** It leaves the trolley's sheave at T = (x, y, H), H = 5 m, and runs straight to the load's point P (hook
   and load one point mass). Its length L = |P − T| over its free length l (paid out by the drum) is a stretch e = L − l;

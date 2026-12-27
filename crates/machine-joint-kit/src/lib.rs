@@ -141,6 +141,7 @@ pub fn hand_values(entry: &MachineEntry) -> &'static [&'static str] {
             "ratings.guide_dynamic_load_rating_n = 60000.0",
             "ratings.guide_max_load_n = 20000.0",
         ],
+        "stacker-crane" => &["mast.mass_per_m_kg_m = 46.5"],
         "arm-on-track" => {
             &["rack.teeth = 30.0", "rack.pinion_inertia_kgm2 = 1.0e-04", "rack.rated_feed_force_n = 3000.0"]
         }

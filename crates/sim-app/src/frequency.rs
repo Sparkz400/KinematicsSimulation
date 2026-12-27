@@ -237,9 +237,8 @@ mod tests {
     }
 
     /// The measurement on the first registered machine with one motor (a belt axis): a response per motor, refined
-    /// beyond the 60 points of `loop_frequencies`, the margins `sim-cli margins` prints for it (59.96 degrees, 11.61 dB
-    /// with the parts named since 24 December 2026: a belt a tenth softer and a fifth lighter, and its pulley; 56.59 degrees,
-    /// 11.54 dB before, with the guides' bristle damping fading since 13 December 2026; the gearbox's efficiency is left
+    /// beyond the 60 points of `loop_frequencies`, the margins `sim-cli margins` prints for it (71.27 degrees, 14.54 dB
+    /// with the motor and gearbox named since 26 December 2026; the gearbox's efficiency is left
     /// out by `velocity_loop_response`: its fade at standstill is a damper the small-signal loop does not have). With friction on,
     /// the plant at 10 Hz leads (+47 degrees): at a tenth of the rated torque the LuGre bristles hold the axis like a spring. Without
     /// friction it is the inertia far below the belt's resonance: speed lags torque by 90 degrees (within 5).
@@ -251,12 +250,15 @@ mod tests {
         let response = measure(entry, &entry.config(), &progress).unwrap();
         assert_eq!(response.curves.len(), 1);
         let m = response.margins[0];
-        assert!((m.phase_margin_deg - 59.96).abs() < 0.1 && (m.gain_margin_db - 11.61).abs() < 0.01, "{m:?}");
+        assert!((m.phase_margin_deg - 71.27).abs() < 0.1 && (m.gain_margin_db - 14.54).abs() < 0.01, "{m:?}");
         assert_eq!(progress.done.load(Relaxed), progress.total.load(Relaxed));
         assert!(response.curves[0][0].plant[0] > 0.0, "{:?}", response.curves[0][0]);
         let mut cfg = entry.config();
         cfg.set_text("effects.motor_friction = false").unwrap();
         cfg.set_text("effects.guide_friction = false").unwrap();
+        // Nor the gearbox's drag, a friction too, nor its play, in which the small sine moves the rotor alone.
+        cfg.set_text("effects.gearbox_drag = false").unwrap();
+        cfg.set_text("effects.gearbox_backlash = false").unwrap();
         let plant = measure(entry, &cfg, &Progress::default()).unwrap().curves[0][0].plant;
         assert!((plant[1].atan2(plant[0]).to_degrees() + 90.0).abs() < 5.0, "{plant:?}");
         let cancelled_one = Progress::default();

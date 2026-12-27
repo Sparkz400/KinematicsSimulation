@@ -104,7 +104,7 @@ fn what_is_no_arm_is_refused_at_its_node() {
         ("along = [0.0, 0.0, -1.0]", "along = [0.0, 0.0, 0.0]", "machine.joint[quill].along"),
         ("[0.002, 0.002, 0.003]", "[0.002, -0.002, 0.003]", "machine.joint[flange].inertias_kgm2"),
         ("mass_kg = \"mass.quill_kg\"", "mass_kg = -1.0", "machine.joint[quill].mass_kg"),
-        ("inertias_kgm2 = [0.002, 0.002, 0.003]\n", "", "machine.joint[flange].inertias_kgm2"),
+        ("inertias_kgm2 = [0.002, 0.002, 0.003]", "", "machine.joint[flange].inertias_kgm2"),
         (
             "offset_m = [0.0, 0.0, -0.1]",
             "offset_m = [0.0, 0.0, -0.1]\ntool_m = [0.1, 0.0, 0.0]",

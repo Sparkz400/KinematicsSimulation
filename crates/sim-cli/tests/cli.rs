@@ -127,7 +127,7 @@ fn analyze_says_that_the_drives_tripped() {
     let fine = cli(&["analyze", entry.id]);
     assert_eq!(fine.status.code(), Some(0), "{}", text(&fine.stderr));
     let sets: Vec<String> =
-        keys.iter().zip(["165", "164.9", "5"]).map(|(key, value)| format!("{key}={value}")).collect();
+        keys.iter().zip(["540.2", "540.1", "5"]).map(|(key, value)| format!("{key}={value}")).collect();
     let mut args = vec!["analyze", entry.id];
     sets.iter().for_each(|set| args.extend(["--set", set]));
     let tripped = cli(&args);
@@ -1901,17 +1901,22 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
             .to_string()
     };
     let (moved, gentle) = (file("move"), file("gentle"));
-    // A belt of 0.7 times the config's over the config's cycle (one move out to 0.9 m left it to chance: a drive's cycle
-    // more or less at the breakaway shifts the ringing, and the fit gave 0.69 +- 0.009 or 0.72 +- 0.08, 24 December
-    // 2026); and 2 mm at 1 m/s³ and 0.2 m/s², with the
+    // A belt of 0.71 times the config's over one move at 20 m/s² and 1000 m/s³ (0.704 +- 0.009, 27 December 2026; the
+    // config's own gentler ramps leave it to when the gearbox's play is taken up, and most of them are refused); and 2 mm at 1 m/s³ and 0.2 m/s², with the
     // sensors' noise: it rings at that noise (2.02 mN m RMS, of which the replay leaves 1.98: a power ratio of 1.04
     // against `MOVE_RINGING_RATIO` 1.25). Without noise its 0.41 mN m ring above the 0.09 the replay leaves, and the
     // refusal hung on the curvature of the sum of squares alone, which CI's Linux runner found (left Some(0)).
+    let steep = ["--set", "axis.x.max_jerk_m_s3=1000", "--set", "axis.x.max_acceleration_m_s2=20"];
     let slow = ["--set", "axis.x.max_jerk_m_s3=1", "--set", "axis.x.max_acceleration_m_s2=0.2"];
     assert!(
-        cli(&["run", entry.id, "--cycle", "--time", "2.5", "--out", &moved, "--set", "belt.stiffness_ea_n=3.5e5"])
-            .status
-            .success()
+        cli(&[
+            &["run", entry.id, "--move", "0.9", "--time", "1.3", "--out", &moved, "--set", "belt.stiffness_ea_n=3.2e5"]
+                [..],
+            &steep[..]
+        ]
+        .concat())
+        .status
+        .success()
     );
     assert!(
         cli(&[
@@ -1936,15 +1941,19 @@ fn the_belt_stiffness_is_fitted_to_a_moves_trace_on_the_command_line() {
         .success()
     );
 
-    let out = cli(&["fit", entry.id, "--trace", &moved, "--stiffness"]);
+    let out = cli(&[&["fit", entry.id, "--trace", &moved, "--stiffness"][..], &steep[..]].concat());
     assert!(out.status.success(), "{}", text(&out.stderr));
     let measured = sim_components::trace::Trace::parse(
         &std::fs::read_to_string(&moved).unwrap(),
         (entry.build)(&entry.config()).unwrap().motors(),
     )
     .unwrap();
+    let mut config = entry.config();
+    steep.iter().filter(|s| s.contains('=')).for_each(|s| config.set_text(s).unwrap());
     let shared =
-        sim_components::identify::fit_move_stiffness(entry, &entry.config(), &measured, "belt.stiffness_ea_n").unwrap();
+        sim_components::identify::fit_move_stiffness(entry, &config, &measured, "belt.stiffness_ea_n").unwrap();
+    let truth = 3.2e5 / config.f64("belt.stiffness_ea_n").unwrap();
+    assert!((shared.factor - truth).abs() < 3.0 * shared.error, "{shared:?} against {truth}");
     let rows: Vec<String> =
         text(&out.stdout).lines().filter(|l| l.contains("belt.stiffness_ea_n")).map(String::from).collect();
     assert_eq!(
@@ -2857,10 +2866,10 @@ fn analyze_leaves_a_guide_with_no_load_across_it_empty_and_says_why() {
 
 /// `modes` writes the reported modes over an axis's stroke for every machine (a header alone after "position" where the
 /// machine reports none). The single belt axis's carriage, m = 6 kg on k = EA / l1 + EA / l2 with EA = 451250 N, l the
-/// unstretched belt of each section under the 300 N pretension, l = L / (1 + 300 / 451250) (as the machine's own
-/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194639e6 N/m,
-/// sqrt(k / m) / (2 pi) = 116.1329 Hz; at x = 0.5 m, k = 9.262564e5 N/m, 62.5331 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
-/// k = 7.040660e5 N/m, 54.5194 Hz. Damping ratio 200 N s/m / (2 m w): 0.022841, 0.042419, 0.048654. (EA / L of the
+/// unstretched belt of each section under the 250 N pretension, l = L / (1 + 250 / 451250) (as the machine's own
+/// `the_carriage_mode_is_the_hand_calculated_one_at_two_places`): at x = 0, L = 0.15 m and 2.45 m, k = 3.194286e6 N/m,
+/// sqrt(k / m) / (2 pi) = 116.1265 Hz; at x = 0.5 m, k = 9.261538e5 N/m, 62.5297 Hz; at x = 1 m, L = 1.15 m and 1.45 m,
+/// k = 7.039880e5 N/m, 54.5164 Hz. Damping ratio 200 N s/m / (2 m w): 0.022842, 0.042421, 0.048657. (EA / L of the
 /// stretched length gives 116.0943, 62.5123 and 54.5013 Hz.)
 #[test]
 fn modes_write_the_resonances_over_the_stroke() {
@@ -2874,7 +2883,7 @@ fn modes_write_the_resonances_over_the_stroke() {
     let rows: Vec<Vec<f64>> =
         text(&out.stdout).lines().skip(1).map(|l| l.split(',').map(|v| v.parse().unwrap()).collect()).collect();
     for (row, by_hand) in
-        rows.iter().zip([[0.0, 116.1329, 0.022841], [0.5, 62.5331, 0.042419], [1.0, 54.5194, 0.048654]])
+        rows.iter().zip([[0.0, 116.1265, 0.022842], [0.5, 62.5297, 0.042421], [1.0, 54.5164, 0.048657]])
     {
         // To the table's rounding: 4 decimals in Hz, 5 in the damping ratio.
         assert!(
@@ -3452,7 +3461,7 @@ fn run_refuses_times_out_of_range() {
 }
 
 /// `parts` on the second machine of the list (one motor) with the 1FK2104-5AK and a drive named: a line each, the motor's
-/// 2.85 kg from its row; priced at 700 and 120 the total 820 is on the error stream; a list without the drive leaves its
+/// 3.7 kg with the brake the config has from its row; priced at 700 and 120 the total 820 is on the error stream; a list without the drive leaves its
 /// price empty and names it in place of a total. A config that names no part has no line and says so.
 #[test]
 fn parts_lists_what_the_config_names_with_the_users_prices() {
@@ -3471,7 +3480,7 @@ fn parts_lists_what_the_config_names_with_the_users_prices() {
     // What is estimated for each, as the search names it.
     let motor = sim_components::catalog::estimated_data("1FK2104-5AK", "400v", "").join(";");
     let of_drive = sim_components::catalog::estimated_data("", "400v", drive).join(";");
-    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,2.85,siemens/motors_s210.csv,{motor},700.00"));
+    assert_eq!(lines[1], format!("motor,1FK2104-5AK,1,siemens,3.70,siemens/motors_s210.csv,{motor},700.00"));
     assert_eq!(lines[2], format!("drive,{drive},1,siemens,,siemens/converters_s210.csv,{of_drive},120.00"));
     assert!(lines.len() == 3 && said.contains("820.00"), "{lines:?} {said}");
     let (lines, said) = list("1FK2104-5AK,700\n");
@@ -3657,8 +3666,8 @@ fn capability_is_a_table_and_words() {
     assert_eq!(rows[0].join(","), "quantity,unit,x,y,z,least,most");
     assert_eq!(rows[1..].iter().map(|r| r[0]).collect::<Vec<_>>(), ["velocity", "acceleration", "force", "stiffness"]);
     assert!(rows.iter().all(|r| r.len() == 7));
-    // 154.67 over 113.86 m/s^2 is 1.36, in German with a comma.
-    assert!(text(&out.stderr).contains("1,4-mal"), "{}", text(&out.stderr));
+    // 98.96 over 80.55 m/s^2 is 1.23, in German with a comma.
+    assert!(text(&out.stderr).contains("1,2-mal"), "{}", text(&out.stderr));
     assert_eq!(cli(&["capability", id, "--pose", "0.1"]).status.code(), Some(2));
 }
 

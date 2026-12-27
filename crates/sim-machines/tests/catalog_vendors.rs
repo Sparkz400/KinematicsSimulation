@@ -4,8 +4,12 @@
 use sim_components::catalog::{SUPPLIES, apply_drive, apply_motor, motor_articles_for, paired_drive, vendor_of};
 use sim_core::Config;
 
+/// Festo's EXCT-30 with its motor's bare rotor: the hand calculations here are of the motors without their holding brakes.
 fn exct_30() -> Config {
-    Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap()
+    let mut cfg = Config::parse(machine_t_gantry::EXCT_30_CONFIG).unwrap();
+    cfg.set_text("parts.motor_brake = false").unwrap();
+    cfg.set_text("motor.rotor_inertia_kgm2 = 5.1e-4").unwrap();
+    cfg
 }
 
 /// D 32 lists a 6SL5310 converter beside each 1FK2 in the columns `paired_drive_new_*` of `motors_s210.csv`: the
@@ -140,10 +144,11 @@ fn an_amplifier_without_a_printed_peak_takes_the_paired_motors() {
 /// The retuned speed gain keeps the config's crossover over the rotor-side inertia (`catalog::retuned`), which leaves no
 /// reliable gain where the load outweighs the rotor more than some 25 times: run on 17 November 2026 over the AKM2/3/4,
 /// HK-KT, SGM7A and 8LSA motors, the 230 that pass have inertia ratios of 0.30 to 25.6, and the AKM24C, HK-KT634W,
-/// SGM7A-06A and 8LSAA3.ee030 this test named before that rule (ratios 73, 33, 63 and 33) fail. So four motors within it.
+/// SGM7A-06A and 8LSAA3.ee030 this test named before that rule (ratios 73, 33, 63 and 33) fail. So four motors within it; the
+/// SGM7A-08A settles to 0.1009 mm of the 0.1 mm since 26 December 2026, so the next size stands for Yaskawa.
 #[test]
 fn the_search_across_makers_ranks_their_motors_together() {
-    let wanted = |a: &str| ["HK-KT1034W", "SGM7A-08A", "AKM41C", "8LSAA4.ee030"].contains(&a);
+    let wanted = |a: &str| ["HK-KT1034W", "SGM7A-10A", "AKM41C", "8LSAA4.ee030"].contains(&a);
     let found = sim_components::catalog::search_supplies(
         &machine_t_gantry::ENTRY,
         &sim_core::testkit::by_hand(exct_30()),

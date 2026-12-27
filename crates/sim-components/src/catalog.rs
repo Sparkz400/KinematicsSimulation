@@ -762,13 +762,19 @@ pub fn motor_mass(article: &str, supply: &str) -> Option<f64> {
 }
 
 /// Weight of a motor with the brake option a config chooses (`parts.motor_brake`, see `apply_motor`); `None` for a
-/// motor the catalogue does not have, or has no brake data of where the brake is chosen.
+/// motor the catalogue does not have. Without brake data the weight without it (`brake_unknown`).
 pub fn motor_mass_for(cfg: &Config, article: &str, supply: &str) -> Option<f64> {
     if let Some((_, row, _)) = other_motors::find(article) {
         return other_motors::mass(&row, brake_chosen(cfg).ok()?);
     }
     let m = motor_data(article, supply).ok()?;
-    if brake_chosen(cfg).ok()? { m.brake.map(|(_, mass)| mass) } else { Some(m.mass) }
+    Some(m.brake.filter(|_| brake_chosen(cfg).is_ok_and(|b| b)).map_or(m.mass, |(_, mass)| mass))
+}
+
+/// Whether `cfg` has a holding brake on a motor whose table has none (Siemens' 1FK7 and 1FT7, some others): it is then
+/// taken with the rotor and the weight without it, and flagged ("motor-brake").
+pub(crate) fn brake_unknown(cfg: &Config, article: &str, supply: &str) -> bool {
+    brake_chosen(cfg).is_ok_and(|b| b) && motor_data(article, supply).is_ok_and(|m| m.brake.is_none())
 }
 
 /// `parts.motor_brake`: whether the motor has its holding brake; false where the config does not say.
@@ -804,7 +810,7 @@ pub fn motor_max_speed(article: &str, supply: &str) -> Option<f64> {
 /// The velocity gain stays here too; `resolve` and `with_parts` retune it for the new rotor.
 ///
 /// Options of the motor, read from `[parts]` where the config has them: `motor_brake = true` takes the inertia and
-/// weight with the holding brake (refused for a motor without brake data), and `motor_encoder` the encoder's counts per
+/// weight with the holding brake (without it for a motor without brake data, see `brake_unknown`), and `motor_encoder` the encoder's counts per
 /// revolution from `encoders_1fk2_1ft2.csv` ("AS22DQC", "AM22DQC"; the 26-bit "AS26DQC", "AM26DQC" for a 1FT2 only).
 /// It sets `drive.max_speed_rad_s` to the catalogue's highest speed (the lower of the mechanical limit and what the
 /// converter allows, where both are given) and `motor.stall_current_a`, where the config has them.
@@ -832,11 +838,7 @@ pub fn apply_motor(cfg: &mut Config, article: &str, supply: &str) -> Result<(), 
     let kt = m.force_constant.unwrap_or(m.static_torque / m.stall_current);
     let rated_speed = m.rated_speed;
     // The holding brake's inertia turns with the rotor (`parts.motor_brake`).
-    let rotor = if brake_chosen(cfg)? {
-        m.brake.map(|(inertia, _)| inertia).ok_or_else(|| unknown("motor", &format!("{article} with brake")))?
-    } else {
-        m.rotor_kgm2
-    };
+    let rotor = m.brake.filter(|_| brake_chosen(cfg).is_ok_and(|b| b)).map_or(m.rotor_kgm2, |(inertia, _)| inertia);
     set(cfg, "motor.rotor_inertia_kgm2", rotor)?;
     // The encoder ordered with the motor (`parts.motor_encoder`, "" for the config's): its counts per revolution.
     if let Ok(encoder) = cfg.get("parts.motor_encoder").map(|v| v.as_str().unwrap_or("?").to_string())
@@ -1169,7 +1171,8 @@ fn drives_tried(article: &str, supply: &str, drives: Drives) -> Vec<&'static str
 /// constant), "motor-pole-pairs" (none printed), "drive-max-current" (the maker prints no peak current, the motor's
 /// stands for it), "drive-base-load" (no base load current: `S210_BASE_LOAD_SHARE` of the rated one), and for another
 /// maker's motor "motor-standstill" or "motor-rated" where it prints no standstill or no rated values (the other ones
-/// stand for them, see `motor_data`). Empty: everything from the catalogue.
+/// stand for them, see `motor_data`). Empty: everything from the catalogue. A search and the parts list add
+/// "motor-brake" (`brake_unknown`).
 pub fn estimated_data(article: &str, supply: &str, drive: &str) -> Vec<&'static str> {
     let mut out = Vec::new();
     if let Some((kind, row, _)) = other_motors::find(article) {
@@ -3435,6 +3438,9 @@ fn try_job(entry: &MachineEntry, cfg: &Config, duties: &[(Config, f64)], supply:
         }
     }
     let mut estimated = estimated_data(job.article, supply, job.drive);
+    if brake_unknown(&with_parts, job.article, supply) {
+        estimated.push("motor-brake");
+    }
     if drives.iter().any(|drive| !estimated_derating(&with_parts, drive).is_empty()) {
         estimated.push("drive-derating");
     }

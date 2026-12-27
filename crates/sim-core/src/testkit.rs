@@ -46,6 +46,61 @@ pub fn by_hand(mut cfg: Config) -> Config {
     cfg
 }
 
+/// The motor, gearbox, drive and pretension the hand calculations of the two belt machines are written for. The shipped
+/// configs name real parts since 26 December 2026: these prove the equations, not the shipped values.
+pub const HAND_DRIVE_TRAIN: [&str; 50] = [
+    "belt.pretension_n = 300.0",
+    "drive.back_emf_constant_v_s_rad = 0.0",
+    "drive.bus_voltage_v = 155.13",
+    "drive.current_kp_v_a = 40.0",
+    "drive.current_tn_s = 0.0025",
+    "drive.encoder_counts_per_rev = 1048576.0",
+    "drive.encoder_noise_counts = 1.0",
+    "drive.max_speed_rad_s = 420.0",
+    "drive.no_load_speed_rad_s = 420.0",
+    "drive.peak_torque_nm = 3.8",
+    "drive.rated_speed_rad_s = 314.0",
+    "gearbox.backlash_rad = 0.00087",
+    "gearbox.efficiency = 0.95",
+    "gearbox.efficiency_torque_nm = 195.0",
+    "gearbox.inertia_at_input_kgm2 = 0.0",
+    "gearbox.no_load_torque_nm = 0.125",
+    "gearbox.stiffness_k2_nm_rad = 10000.0",
+    "gearbox.stiffness_k3_nm_rad = 10000.0",
+    "gearbox.stiffness_nm_rad = 10000.0",
+    "gearbox.stiffness_t1_nm = 195.0",
+    "gearbox.stiffness_t2_nm = 195.0",
+    "motor.brake_torque_nm = 1.0",
+    "motor.d_inductance_h = 0.01",
+    "motor.friction_breakaway_nm = 0.03",
+    "motor.friction_coulomb_nm = 0.02",
+    "motor.inductance_h = 0.01",
+    "motor.max_current_a = 9.5",
+    "motor.rated_current_a = 2.822",
+    "motor.resistance_ohm = 4.0",
+    "motor.rotor_inertia_kgm2 = 3e-05",
+    "motor.stall_current_a = 2.822",
+    "motor.thermal_time_constant_s = 1800.0",
+    "motor.torque_constant_at_max_current_nm_a = 0.4",
+    "motor.torque_constant_nm_a = 0.45",
+    "pulley.inertia_kgm2 = 0.0001",
+    "ratings.braking_resistor_continuous_w = 20.0",
+    "ratings.braking_resistor_peak_w = 500.0",
+    "ratings.braking_threshold_v = 224.65",
+    "ratings.dc_link_capacitance_uf = 470.0",
+    "ratings.dc_link_overvoltage_v = 257.6",
+    "ratings.drive_base_load_current_a = 2.55",
+    "ratings.drive_max_current_a = 10.9",
+    "ratings.drive_rated_current_a = 3.0",
+    "ratings.gearbox_max_input_speed_rpm = 6500.0",
+    "ratings.gearbox_max_torque_nm = 312.0",
+    "ratings.gearbox_rated_torque_nm = 195.0",
+    "ratings.gearbox_reference_speed_rpm = 805.0",
+    "ratings.pulley_bearing_fatigue_limit_n = 193.0",
+    "ratings.pulley_bearing_load_rating_n = 8469.0",
+    "ratings.shaft_max_radial_load_n = 3800.0",
+];
+
 /// Repeatable measurement noise from a linear congruential generator: for tests, and for the drives'
 /// sensor noise, which has to be the same in every run.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

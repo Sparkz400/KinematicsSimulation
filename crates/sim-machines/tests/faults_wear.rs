@@ -2,6 +2,8 @@
 //! sets them all at once. By hand where a value has a physical reading (friction, belt tension); for every machine and every
 //! rule, that the plant the fault makes is the plant of the config with the values scaled by hand.
 
+mod hand;
+
 use sim_components::{Sim, wear};
 use sim_core::{Config, ConfigError, Machine, MachineEntry};
 use sim_machines::{MACHINES, find};
@@ -99,7 +101,7 @@ fn faults_of_one_part_and_kind_in_a_config_layer_whatever_their_order() {
 }
 
 /// A belt that lost 60 % of its pretension at severity 1 has 1 + 0.5 (0.4 - 1) = 0.7 of it at severity 0.5: the section's
-/// tension at rest on the level axis is its pretension, 300 N, and 210 N worn. (The tension a heavier load adds is not in this.)
+/// tension at rest on the level axis is its pretension, 250 N, and 175 N worn. (The tension a heavier load adds is not in this.)
 #[test]
 fn a_belt_that_lost_pretension_is_tense_by_what_is_left_of_it() {
     let entry = find("single-axis").unwrap();
@@ -110,7 +112,7 @@ fn a_belt_that_lost_pretension_is_tense_by_what_is_left_of_it() {
         signal(&sim, "belt.1.tension")
     };
     let (healthy, worn) = (rest(&[]), rest(&[fault("belt", "pretension_loss", 0.5)]));
-    assert!((healthy - 300.0).abs() < 1.0, "{healthy} N");
+    assert!((healthy - 250.0).abs() < 1.0, "{healthy} N");
     assert!((worn / healthy - 0.7).abs() < 2e-3, "{worn} N against {healthy} N");
 }
 
@@ -524,15 +526,15 @@ fn a_seized_guide_holds_the_carriage_and_the_drive_trips() {
     assert!(sim.control.fault.is_some(), "the following error trips the drive");
 }
 
-/// Over-tightened by half at severity 1 (law 1.5), a belt at severity 0.5 is 1 + 0.5 (1.5 - 1) = 1.25 times as tense: 375 N of the
-/// 300 N on the level axis at rest.
+/// Over-tightened by half at severity 1 (law 1.5), a belt at severity 0.5 is 1 + 0.5 (1.5 - 1) = 1.25 times as tense: 312.5 N of the
+/// 250 N on the level axis at rest.
 #[test]
 fn an_over_tightened_belt_is_tense_by_the_law() {
     let entry = find("single-axis").unwrap();
     let base = with(entry, &entry.config(), &["geometry.incline_deg = 0.0".into()]);
     let mut sim = Sim::new(entry, &with(entry, &base, &[fault("belt", "over_tension", 0.5)])).unwrap();
     sim.run(0.5, |_| {});
-    assert!((signal(&sim, "belt.1.tension") - 375.0).abs() < 1.0, "{} N", signal(&sim, "belt.1.tension"));
+    assert!((signal(&sim, "belt.1.tension") - 312.5).abs() < 1.0, "{} N", signal(&sim, "belt.1.tension"));
 }
 
 /// Every failure with no half (a parted belt, a seized joint, a sheared coupling) at severity 1 from the start, on every machine and
@@ -633,7 +635,7 @@ fn worn_teeth_jump_at_the_pull_the_law_leaves_them() {
             format!("mass.payload_kg = {}", share * mass - 4.0),
             fault("belt", kind, 1.0),
         ];
-        let mut sim = Sim::new(entry, &with(entry, &entry.config(), &texts)).unwrap();
+        let mut sim = Sim::new(entry, &with(entry, &hand::config(entry), &texts)).unwrap();
         let mut first = None;
         for _ in 0..16000 {
             sim.step();

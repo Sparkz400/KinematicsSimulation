@@ -1691,6 +1691,9 @@ impl Machine for Based {
         out.extend_from_slice(&state[n..n + self.springs.len()]);
         out.extend(self.stand.as_ref().map(|f| f.highest_stress(&self.full(state, false))));
     }
+    fn gear_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
+        self.inner.gear_signals(&state[..self.n()], torque, out);
+    }
     /// The machine's, with effects.base_reaction the base's energy in its `energy.*` and its damping loss last.
     fn effect_signals(&self, state: &[f64], torque: &[f64], out: &mut Vec<f64>) {
         let start = out.len();

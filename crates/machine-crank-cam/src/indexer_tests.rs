@@ -13,7 +13,7 @@ fn cam_indexer_passes_the_standard_suite() {
 /// The Geneva drive with the table shaft the hand calculations here take, 2e5 N m/rad. The shipped one has 8e5 since
 /// 13 December 2026, stiff enough that its ring stays within the tolerance and has no settling time to check.
 fn hand_geneva() -> sim_core::Config {
-    let mut cfg = sim_core::testkit::by_hand(GENEVA_DRIVE.config());
+    let mut cfg = hand_config(&GENEVA_DRIVE);
     cfg.set_text("table.stiffness_nm_rad = 200000.0").unwrap();
     cfg
 }
@@ -112,7 +112,7 @@ fn the_modified_sine_s_peak_acceleration_is_5_53_and_its_peak_speed_1_76() {
 /// 1.3496 and 1.0, over the same third of the turn.
 #[test]
 fn the_cam_indexer_s_peaks_are_the_modified_sine_s_over_its_index_angle() {
-    let ix = Indexer::from_config(&CAM_INDEXER.config(), true).unwrap();
+    let ix = Indexer::from_config(&hand_config(&CAM_INDEXER), true).unwrap();
     let (v, a) = peaks(&ix);
     assert!((v - 0.879_802).abs() < 1e-6, "{v}");
     assert!((a - 1.319_707).abs() < 1e-5, "{a}");
@@ -140,7 +140,7 @@ fn the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_inde
     // Twice as fast: four times the step, its envelope ln(4 * 5.927 / 5) / 18.605 = 83.7 ms; the twist's own last time
     // beyond the band is up to a period (10.1 ms) earlier: 81.20 ms by RK4 (`the_settling_time_is_the_twist_s_own_...`).
     assert!((wheel.settling_time(2.0 * TAU) - 0.0812).abs() < 0.003, "{}", wheel.settling_time(2.0 * TAU));
-    let cam = Indexer::from_config(&CAM_INDEXER.config(), true).unwrap();
+    let cam = Indexer::from_config(&hand_config(&CAM_INDEXER), true).unwrap();
     // Its largest twist after the index is within a half period of the ring's end: between 8.23e-6 and 8.23e-6
     // exp(-0.03 pi) = 7.50e-6 rad (7.75e-6 by RK4, `the_settling_time_is_the_twist_s_own_...`).
     let ring = cam.residual(TAU);
@@ -155,11 +155,11 @@ fn the_geneva_leaves_the_table_ringing_by_its_acceleration_step_and_the_cam_inde
 /// 593.9 / 0.81775 = 726.2 N. Without the key the force stays 593.9 N.
 #[test]
 fn the_cam_s_pressure_angle_raises_the_contact_force_by_one_over_its_cosine() {
-    let ix = Indexer::from_config(&CAM_INDEXER.config(), true).unwrap();
+    let ix = Indexer::from_config(&hand_config(&CAM_INDEXER), true).unwrap();
     assert!((ix.pressure_angle(0.0).to_degrees() - 35.1).abs() < 0.05, "{}", ix.pressure_angle(0.0).to_degrees());
     let [torque, force] = ix.loads(0.0, 0.0, 100.0);
     assert!((torque - 47.509).abs() < 0.01 && (force - 726.2).abs() < 0.5, "{torque} {force}");
-    let mut cfg = CAM_INDEXER.config();
+    let mut cfg = hand_config(&CAM_INDEXER);
     cfg.set_text("indexer.cam_radius_m = 1e9").unwrap();
     let flat = Indexer::from_config(&cfg, true).unwrap().loads(0.0, 0.0, 100.0)[1];
     assert!((flat - 593.9).abs() < 0.1, "{flat}");
@@ -184,7 +184,7 @@ fn the_cam_s_pressure_angle_raises_the_contact_force_by_one_over_its_cosine() {
 /// 0.52) = 19.35 N m s/rad, and the state has the joint's angle and speed beyond the rigid machine's.
 #[test]
 fn the_table_twist_is_a_joint_of_its_own_with_the_matrix_of_the_two_inertias() {
-    let mut cfg = CAM_INDEXER.config();
+    let mut cfg = hand_config(&CAM_INDEXER);
     cfg.set_text("effects.table_twist = true").unwrap();
     let ix = Indexer::from_config(&cfg, true).unwrap();
     let (mut mass, mut bias) = ([0.0; 4], [0.0; 2]);
@@ -197,9 +197,9 @@ fn the_table_twist_is_a_joint_of_its_own_with_the_matrix_of_the_two_inertias() {
     assert!((k - 2e5).abs() < 1e-6 && (c - 19.35).abs() < 0.01, "{k} {c}");
     // Off, the machine has no such joint; on, two more states.
     let on = (CAM_INDEXER.build)(&cfg).ok().unwrap();
-    let off = (CAM_INDEXER.build)(&CAM_INDEXER.config()).ok().unwrap();
+    let off = (CAM_INDEXER.build)(&hand_config(&CAM_INDEXER)).ok().unwrap();
     assert_eq!(on.state_len(), off.state_len() + 2);
-    assert!(Indexer::from_config(&CAM_INDEXER.config(), true).unwrap().passive_joints().is_empty());
+    assert!(Indexer::from_config(&hand_config(&CAM_INDEXER), true).unwrap().passive_joints().is_empty());
     // The cam turns the wheel alone, the shaft's k x + c x' on it: at theta'' = 100 rad/s2 with x = 1e-4, x' = 0, J_w a_w
     // - k x = 0.02 * 87.980 - 20 = -18.240 N m (J_t a_w = 47.509 N m with the twist held, as the rigid plan sees it).
     let mut out = Vec::new();
@@ -306,7 +306,7 @@ fn the_geneva_s_ring_as_a_joint_is_the_ring_worked_out_beside() {
 /// s/rad: zeta = c / (2 sqrt(k mu)) = c w / (2 k), mu = k / w^2 (reported 0 before).
 #[test]
 fn the_table_twist_is_among_the_modes_with_its_damping() {
-    let mut cfg = CAM_INDEXER.config();
+    let mut cfg = hand_config(&CAM_INDEXER);
     let off = (CAM_INDEXER.build)(&cfg).ok().unwrap().modes(&[PI]);
     cfg.set_text("effects.table_twist = true").unwrap();
     let m = (CAM_INDEXER.build)(&cfg).ok().unwrap();
@@ -337,7 +337,10 @@ fn the_frame_momentum_is_the_hand_calculated_one() {
     cfg.set_text("effects.table_twist = true").unwrap();
     let f = Indexer::from_config(&cfg, false).unwrap().frame_momentum(&[0.0, 0.0], &[2.0, 0.5], &[0.01]).unwrap();
     assert!(near(f.angular, [0.0, 1.33, 0.0]), "{f:?}");
-    let f = Indexer::from_config(&CAM_INDEXER.config(), true).unwrap().frame_momentum(&[0.0], &[2.0], &[0.01]).unwrap();
+    let f = Indexer::from_config(&hand_config(&CAM_INDEXER), true)
+        .unwrap()
+        .frame_momentum(&[0.0], &[2.0], &[0.01])
+        .unwrap();
     assert!((f.angular[1] - 0.950186).abs() < 1e-6 && (f.angular[2] - 0.034).abs() < 1e-12, "{f:?}");
     // Its first moment moves at its momentum with the twist too (`frame_momentum_moves_its_first_moment`; the standard
     // suite's runs without it).
@@ -396,7 +399,7 @@ fn the_settling_time_is_the_twist_s_own_last_time_beyond_the_tolerance() {
     ];
     let cases = geneva.map(|(z, s, t)| (false, z, s, t)).into_iter().chain([(false, 0.03, 2.0 * TAU, 81.20e-3)]);
     for (cam, zeta, speed, hand) in cases.chain([(true, 0.03, TAU, 0.0)]) {
-        let mut ix = Indexer::from_config(&if cam { CAM_INDEXER.config() } else { hand_geneva() }, cam).unwrap();
+        let mut ix = Indexer::from_config(&if cam { hand_config(&CAM_INDEXER) } else { hand_geneva() }, cam).unwrap();
         let (w, tolerance, half) = (ix.mode.0, ix.tolerance, ix.half);
         ix.mode.1 = zeta;
         let steps = (2.0 * half / speed / 2e-7).round() as usize;

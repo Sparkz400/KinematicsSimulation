@@ -203,45 +203,45 @@ sim-cli verdicts --machine-file machines/h-bot.toml
 
 ```
 check,motor,value,limit,result,unit,source,note
-motor-peak,a,0.1012,1.000,ok,1,estimate,
-motor-thermal,a,0.4478,100.0,ok,K,estimate,
-motor-s1,a,0.1001,1.270,ok,N m,estimate,
-motor-speed,a,201.5,420.0,ok,rad/s,estimate,
-drive-current,a,0.2224,3.000,ok,A,placeholder,
-drive-peak-current,a,0.8558,10.90,ok,A,placeholder,
-gearbox-radial-load,a,632.1,3800,ok,N,catalogue,
-gearbox-continuous,a,0.3850,195.0,ok,N m,catalogue,
-gearbox-input-speed,a,1924,6500,ok,rpm,catalogue,
-gearbox-peak,a,1.367,312.0,ok,N m,catalogue,
-pulley-bearing-life,a,479237,20000,ok,h,catalogue,
-gearbox-life,a,61911468414193,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,a,0.1207,1.000,ok,1,placeholder,
-dc-link-energy,a,1.081,6.205,ok,J,placeholder,
-dc-link-overvoltage,a,169.3,257.6,ok,V,estimate,
-motor-peak,b,0.08992,1.000,ok,1,estimate,
-motor-thermal,b,0.4481,100.0,ok,K,estimate,
-motor-s1,b,0.1001,1.270,ok,N m,estimate,
-motor-speed,b,201.5,420.0,ok,rad/s,estimate,
-drive-current,b,0.2225,3.000,ok,A,placeholder,
-drive-peak-current,b,0.7599,10.90,ok,A,placeholder,
-gearbox-radial-load,b,637.6,3800,ok,N,catalogue,
-gearbox-continuous,b,0.3812,195.0,ok,N m,catalogue,
-gearbox-input-speed,b,1924,6500,ok,rpm,catalogue,
-gearbox-peak,b,1.177,312.0,ok,N m,catalogue,
-pulley-bearing-life,b,478439,20000,ok,h,catalogue,
-gearbox-life,b,65345153957059,20000,ok,h,catalogue,life-above-1e6-h
-belt-tooth-load,b,0.1042,1.000,ok,1,placeholder,
-dc-link-energy,b,1.186,6.205,ok,J,placeholder,
-dc-link-overvoltage,b,170.6,257.6,ok,V,estimate,
-settling,,0.00001540,0.0001000,ok,m,fixed,
-belt-tension,,345.2,1805,ok,N,catalogue,
-belt-least-tension,,227.7,0,ok,N,chosen,
+motor-peak,a,0.1636,1.000,ok,1,derived,
+motor-thermal,a,2.749,100.0,ok,K,catalogue,
+motor-s1,a,0.2467,1.270,ok,N m,catalogue,
+motor-speed,a,201.3,542.8,ok,rad/s,derived,
+drive-current,a,0.2314,1.200,ok,A,catalogue,
+drive-peak-current,a,0.5765,4.200,ok,A,catalogue,
+gearbox-radial-load,a,532.1,1600,ok,N,catalogue,
+gearbox-continuous,a,0.3695,110.0,ok,N m,catalogue,
+gearbox-input-speed,a,1922,7000,ok,rpm,catalogue,
+gearbox-peak,a,1.291,176.0,ok,N m,catalogue,
+pulley-bearing-life,a,33534,20000,ok,h,catalogue,
+gearbox-life,a,4633494795835,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,a,0.1153,1.000,ok,1,catalogue,
+dc-link-energy,a,0.7087,11.15,ok,J,estimate,
+dc-link-overvoltage,a,557.5,820.0,ok,V,catalogue,
+motor-peak,b,0.1551,1.000,ok,1,derived,
+motor-thermal,b,2.809,100.0,ok,K,catalogue,
+motor-s1,b,0.2494,1.270,ok,N m,catalogue,
+motor-speed,b,201.3,542.8,ok,rad/s,derived,
+drive-current,b,0.2339,1.200,ok,A,catalogue,
+drive-peak-current,b,0.5465,4.200,ok,A,catalogue,
+gearbox-radial-load,b,537.4,1600,ok,N,catalogue,
+gearbox-continuous,b,0.3777,110.0,ok,N m,catalogue,
+gearbox-input-speed,b,1922,7000,ok,rpm,catalogue,
+gearbox-peak,b,1.231,176.0,ok,N m,catalogue,
+pulley-bearing-life,b,33384,20000,ok,h,catalogue,
+gearbox-life,b,4415205039262,20000,ok,h,catalogue,life-above-1e6-h
+belt-tooth-load,b,0.1137,1.000,ok,1,catalogue,
+dc-link-energy,b,0.7601,11.15,ok,J,estimate,
+dc-link-overvoltage,b,558.7,820.0,ok,V,catalogue,
+settling,,0.00002452,0.0001000,ok,m,fixed,
+belt-tension,,295.9,1805,ok,N,catalogue,
+belt-least-tension,,178.7,0,ok,N,chosen,
 guide-load,,107.9,23470,ok,N,catalogue,
-guide-life,,1380271965,20000,ok,h,catalogue,life-above-1e6-h
-thermal-warm-start,,0.000006646,0.1000,ok,K,fixed,
+guide-life,,1380148501,20000,ok,h,catalogue,life-above-1e6-h
+thermal-warm-start,,0.0001716,0.1000,ok,K,fixed,
 ```
 
-Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 0,45 gegen dessen 1,27): nichts muss
+Jede Prüfung besteht. Die Motoren bleiben kühler als beim T-Portal (`motor-thermal` 2,7 K gegen dessen 3,7 K): nichts muss
 gegen die Schwerkraft gehalten werden. Die Signale folgen den ids: `axis.y.position`, `motor.a.torque`, `belt.2.tension`, `power.guide_y`, ...
 
 ## Die Knoten
@@ -902,7 +902,7 @@ Motors und eine Umlenkrolle am fernen Ende, an ihrem Schlitten geklemmt, Z senkr
 einem Getriebe der Übersetzung 10, einem dafür eingestellten Antrieb und eigenen Grenzwerten ([oben](#motoren-die-sich-unterscheiden));
 er hält Schlitten und Nutzlast, m g r / i = 3,5 kg · 9,81 m/s² · 0,02 m / 10 = 0,0686 N m.
 
-Beide bestehen mit den Platzhalterwerten des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
+Beide bestehen mit Motor, Getriebe und Antrieb des T-Portals jedes Urteil ihres Zyklus (`sim-cli verdicts --machine-file ...`);
 keine ist eine reale Maschine.
 
 ## Netze für die 3D-Ansicht

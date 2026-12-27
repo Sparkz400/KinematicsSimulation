@@ -1,6 +1,8 @@
 //! A time-optimal plan passes the verdicts it keeps within (15 November 2026): every machine with paths, its cycle timed
 //! as fast as the motors allow (`profile.cycle_timing = "time_optimal"`), simulated with the config as shipped.
 
+mod hand;
+
 use sim_components::analysis::{analyse_cycle_with, verdicts};
 use sim_components::path::Piece;
 use sim_components::{Sim, load_config};
@@ -73,7 +75,7 @@ fn keeps_its_verdicts(entry: &'static MachineEntry) {
 #[test]
 fn a_vertical_cycle_needing_the_two_percent_allowance_passes_in_simulation() {
     let entry = sim_machines::find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("profile.cycle_timing", "time_optimal".into()).unwrap();
     cfg.set_text("geometry.incline_deg = 90.0").unwrap();
     for off in [
@@ -119,7 +121,7 @@ fn a_cycle_is_slowed_to_the_life_asked_for() {
     let mut left = Vec::new();
     for id in ["delta-linear", "hexapod", "screw-axis", "scara", "t-gantry"] {
         let entry = sim_machines::find(id).unwrap();
-        let mut cfg = entry.config();
+        let mut cfg = hand::config(entry);
         for e in ["profile.cycle_timing = \"time_optimal\"", "effects.part_heating = true"] {
             cfg.set_text(e).unwrap();
         }

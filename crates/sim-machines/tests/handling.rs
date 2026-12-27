@@ -25,6 +25,8 @@ fn axis_with(cycle: Option<&str>, more: &str, set: &[&str]) -> Config {
         text.replace_range(from..to, cycle);
     }
     let mut cfg = load_config(axis(), &format!("{text}\n{more}")).unwrap();
+    // The drive train the hand calculations are written for.
+    sim_core::testkit::HAND_DRIVE_TRAIN.iter().for_each(|v| cfg.set_text(v).unwrap());
     set.iter().for_each(|s| set_config_text(axis(), &mut cfg, s).unwrap());
     cfg
 }

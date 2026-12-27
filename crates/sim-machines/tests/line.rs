@@ -401,3 +401,17 @@ fn a_source_of_its_own_moves_the_parts_and_a_plain_one_changes_nothing() {
     let short = set_up(&source("random", "[0.0, 0.05]", zero)).err();
     assert_eq!(short, Some(sim_core::ConfigError::Invalid("conveyor.source.spread".into())));
 }
+
+/// An assignment in a cell or line file may not name a file on another computer, also where the config is one given by the
+/// caller, whose own files stay.
+#[test]
+fn an_assignment_reaches_for_no_other_computer() {
+    let entry = sim_machines::find("disc-cam").unwrap();
+    let mut cfg = entry.config();
+    cfg.set("disc.table_file", "C:/own/cam.csv".into()).unwrap();
+    let set = |cfg: &mut sim_core::Config, text: &str| {
+        sim_machines::set_beside(Path::new("."), entry, cfg, &[text.to_string()])
+    };
+    let refused = set(&mut cfg.clone(), "disc.table_file = '//elsewhere/share/cam.csv'").unwrap_err();
+    assert!(refused.contains("must be a path relative"), "{refused}");
+}

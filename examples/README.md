@@ -212,14 +212,14 @@ sim-cli fit single-axis --trace datasets/example-synthetic-belt-axis/trace.csv -
 
 ```text
 quantity,of,config,fitted,standard_error,units
-moved_mass_kg,x,6.520328e0,6.521278e0,3.118e-3,kg
-viscous_friction_n_s_m,x,2.675874e1,2.679119e1,4.207e-2,N s/m
-coulomb_friction_n,x,2.145360e1,2.141946e1,3.774e-2,N
-constant_force_n,x,-1.005943e-4,2.987453e-3,1.134e-2,N
-presliding_stiffness_n_m,x,3.294991e5,3.288194e5,9.613e4,
+moved_mass_kg,x,9.685407e0,9.686350e0,3.128e-3,kg
+viscous_friction_n_s_m,x,7.594324e1,7.597287e1,4.209e-2,N s/m
+coulomb_friction_n,x,3.303061e1,3.299921e1,3.774e-2,N
+constant_force_n,x,-1.426066e-4,3.323101e-3,1.138e-2,N
+presliding_stiffness_n_m,x,7.583133e5,7.952970e5,1.489e5,
 Moved mass, axis x: +0.001 kg ± 0.003. Add this to the masses that move with the axis. The trace cannot tell load mass from rotor and pulley inertia.
-Viscous friction, axis x: × 1.001 ± 0.002. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
-Coulomb friction, axis x: × 0.998 ± 0.002. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Viscous friction, axis x: × 1.000 ± 0.001. Scale the viscous friction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
+Coulomb friction, axis x: × 0.999 ± 0.001. Scale the Coulomb friction and stiction of the axis's guide and of the motor shafts by this factor; the trace cannot tell the two apart.
 Constant force, axis x: +0.003 N ± 0.011. The measured axis needs this much more than the config gives: a weight, an incline or a cable pull the config lacks.
 ```
 

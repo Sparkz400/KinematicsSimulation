@@ -675,10 +675,7 @@ fn given_or_beside(
     let given = given.filter(|_| c.is_none() && (folder.is_some() || s.is_empty()));
     if let Some((_, entry, cfg)) = given {
         let mut cfg = cfg.clone();
-        for assignment in s {
-            sim_components::set_config_text(entry, &mut cfg, assignment)
-                .map_err(|e| format!("{}: {}", e.key(), e.detail()))?;
-        }
+        sim_machines::set_beside(std::path::Path::new(folder.unwrap_or("")), entry, &mut cfg, s)?;
         return Ok((*entry, cfg));
     }
     match folder {

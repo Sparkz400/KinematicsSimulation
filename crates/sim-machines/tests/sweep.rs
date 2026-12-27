@@ -68,6 +68,25 @@ fn the_sweep_fit_compares_like_modes_over_the_default_sweep() {
     }
 }
 
+/// A mode whose dip lies outside the measured range cannot be fitted, and no other mode's dip is taken for it: with the belt
+/// 2.5 times as stiff the T-gantry's dip is at 123 Hz, where a sweep up to 130 Hz misses its upper flank, and the fit read
+/// × 0.839 ± 0.021 off a dip at 73.5 Hz. Twice as stiff (112 Hz) it is inside and read.
+#[test]
+fn a_dip_at_the_edge_of_the_range_is_not_taken_for_another() {
+    let entry = sim_machines::find("t-gantry").unwrap();
+    let cfg = entry.config();
+    let fit = |factor: f64| {
+        let mut stiffer = cfg.clone();
+        let ea = factor * cfg.f64("belt.stiffness_ea_n").unwrap();
+        stiffer.set_text(&format!("belt.stiffness_ea_n = {ea:?}")).unwrap();
+        let measured = frequency_sweep(entry, &stiffer, 0, &log_spaced(50.0, 130.0, 40), 1.5).unwrap();
+        sim_components::identify::fit_sweep(entry, &cfg, 0, &measured, 1.5).unwrap()
+    };
+    assert!(fit(2.5).is_none());
+    let (read, error) = fit(2.0).unwrap().stiffness();
+    assert!((read - 2.0).abs() <= error, "{read} +- {error}");
+}
+
 /// The sweep fit tells the measured mode by how the config's dips move with the belt's stiffness
 /// (`identify::fit_sweep`): on the T-gantry swept from 30 to 200 Hz, "measured" on the config with its belt 0.5, 1.8 and
 /// 2.5 times as stiff, it sets a belt mode of the config against the measured dip of the same mode, never the measured

@@ -125,7 +125,11 @@ pub fn parts_list(entry: &MachineEntry, named: &Config, resolved: &Config) -> Re
             None => {
                 let (table, own) = table_of(kind, name, supply);
                 let estimated = match kind {
-                    "motor" => super::estimated_data(name, supply, ""),
+                    "motor" => {
+                        let mut out = super::estimated_data(name, supply, "");
+                        out.extend(super::brake_unknown(resolved, name, supply).then_some("motor-brake"));
+                        out
+                    }
                     "drive" => super::estimated_data("", supply, name),
                     "gearbox" => super::estimated_gearbox_data(resolved, name),
                     "axis" => estimated_axis_data(name),

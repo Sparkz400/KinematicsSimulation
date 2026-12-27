@@ -1,5 +1,7 @@
 //! The mechanics as a linear model (`sim_components::linear`).
 
+mod hand;
+
 use sim_components::analysis::frequency_sweep;
 use sim_components::linear::{Friction, Linear, linearise};
 use sim_core::{AxisInfo, Config, Machine, MachineEntry, MotorInfo, Scene, SignalInfo};
@@ -7,7 +9,7 @@ use sim_machines::{LANGUAGES, MACHINES, find, translations};
 
 /// The belt axis with its belt's stretch and damping and nothing else.
 fn two_masses() -> Config {
-    let mut cfg = find("single-axis").unwrap().config();
+    let mut cfg = hand::config(find("single-axis").unwrap());
     let effects: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
     for name in effects {
         cfg.set(
@@ -125,7 +127,7 @@ fn the_response_and_the_files_are_those_of_the_matrices() {
 
 /// The belt axis without friction: the carriage, the pulley and the rotor, a place and a rate each; the seventh number the
 /// machine integrates, the guide's bristles, is joined to nothing and left out. Stuck it is there. The torque turns the
-/// rotor alone, B = 1 / 0.3e-4 kg m^2.
+/// rotor and the gearbox's input alone, B = 1 / (4.3e-5 + 4.23e-5) kg m^2.
 #[test]
 fn a_state_joined_to_nothing_is_left_out() {
     let entry = find("single-axis").unwrap();
@@ -134,7 +136,7 @@ fn a_state_joined_to_nothing_is_left_out() {
     let six = ["tool.x.place", "inner.2", "motor.m.angle", "tool.x.rate", "inner.5", "motor.m.speed"];
     assert_eq!(free.states, six);
     assert_eq!((&stuck.states[..6], &stuck.states[6..]), (&six.map(String::from)[..], &["inner.7".to_string()][..]));
-    assert!(free.b[..5].iter().all(|b| *b == 0.0) && (free.b[5] * 0.3e-4 - 1.0).abs() < 1e-6, "{:?}", free.b);
+    assert!(free.b[..5].iter().all(|b| *b == 0.0) && (free.b[5] * 8.53e-5 - 1.0).abs() < 1e-6, "{:?}", free.b);
 }
 
 /// Every shipped machine gives a model of finite numbers whose widths fit and whose names are each there once.

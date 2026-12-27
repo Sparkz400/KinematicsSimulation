@@ -2,6 +2,8 @@
 //! and the cabinet's cooling, against hand values. Written for what the mutation run of 24 December 2026 found that no test
 //! noticed; the motors' cables are in `practice.rs`, the tables beside the code.
 
+mod hand;
+
 use sim_components::finding::{Finding, Findings};
 use sim_components::{electrics, set_config_text};
 use sim_core::{Config, ConfigError};
@@ -10,7 +12,7 @@ use sim_machines::find;
 /// The single axis' study with these settings, without the runs that settle its warmth; `drive` names its drive.
 fn study(settings: &[&str], drive: &str) -> Result<Findings, ConfigError> {
     let entry = find("single-axis").unwrap();
-    let mut cfg: Config = entry.config();
+    let mut cfg: Config = hand::config(entry);
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     settings.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
     let mut named = cfg.clone();
@@ -131,7 +133,7 @@ fn a_named_drive_is_judged_by_its_maker_s_figures() {
 fn thin_air_takes_from_the_continuous_torque() {
     let entry = find("single-axis").unwrap();
     let load = ["mass.payload_kg = 27.0", "geometry.incline_deg = 90.0", "wiring.motor_cable_length_m = 0.0"];
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     load.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
     let judged = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
@@ -167,7 +169,7 @@ fn the_highest_current_is_of_a_millisecond_and_has_the_drives_loss_in_it() {
     let peak = |f: &Findings| row(f, "supply_current_peak").value;
     assert!((peak(&much) - peak(&little) - 2.2206).abs() < 1e-4, "{} {}", peak(&much), peak(&little));
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
     assert_eq!(sim.dt, 1.0 / 16000.0);
@@ -198,7 +200,7 @@ fn the_study_s_plain_figures_by_hand() {
     ];
     let found = study(&brakes, "").unwrap();
     let entry = find("single-axis").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     brakes.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
     let load = sim_components::analysis::analyse_cycle(&mut sim_components::Sim::new(entry, &cfg).unwrap()).unwrap();
@@ -295,7 +297,7 @@ fn what_is_fed_back_is_not_drawn() {
     let entry = find("single-axis").unwrap();
     let load = ["effects.regenerative_supply = true", "geometry.incline_deg = 90.0", "mass.payload_kg = 6.0"];
     let found = study(&[load[0], load[1], load[2], "wiring.motor_cable_length_m = 0.0"], "").unwrap();
-    let mut cfg = entry.config();
+    let mut cfg = hand::config(entry);
     cfg.set("effects.thermal_warm_start", false.into()).unwrap();
     load.iter().for_each(|text| set_config_text(entry, &mut cfg, text).unwrap());
     let mut sim = sim_components::Sim::new(entry, &cfg).unwrap();
@@ -339,7 +341,7 @@ fn the_supply_is_that_of_a_pass_that_repeats() {
 fn every_rectifier_charges_at_once() {
     let entry = find("delta-d2").unwrap();
     for (link, shared, hand) in [(true, true, 11.314), (true, false, 22.627), (false, true, 22.627)] {
-        let mut cfg = entry.config();
+        let mut cfg = hand::config(entry);
         cfg.set("effects.dc_link", link.into()).unwrap();
         cfg.set("effects.shared_dc_link", shared.into()).unwrap();
         let found = electrics::study(entry, &cfg, &sim_components::catalog::resolve(entry, &cfg).unwrap()).unwrap();

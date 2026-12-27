@@ -13,10 +13,7 @@ synthetic = true
 # The simulator's machine the recordings are replayed on (`sim-cli fit --dataset`).
 simulator = "single-axis"
 # What the recording was made with beyond the default config (its notes below).
-# Recorded before the gearbox's drag and lost motion and the shaft's breaking away were on by default (24 December 2026):
-# the trace has none.
-set = ["effects.payload = false", "effects.gearbox_drag = false", "effects.gearbox_lost_motion = false",
-       "effects.motor_stiction = false"]
+set = ["effects.payload = false"]
 kind = "single belt axis"
 transmission = "toothed belt, pulley radius 0.0199 m, planetary gearbox"
 mounting = "horizontal"
@@ -33,7 +30,7 @@ position_cycle_s = 1e-3
 [motor]
 family = "1FK2 model of the simulator"
 rated_torque_nm = 1.27
-rotor_inertia_kg_m2 = 0.3e-4
+rotor_inertia_kg_m2 = 0.43e-4
 encoder_counts_per_rev = 1048576
 
 [[recording]]

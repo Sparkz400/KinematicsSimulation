@@ -2461,7 +2461,7 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
     );
     assert!(shorter < 0.95 * given, "{}: {shorter} s with transition curves, {given} s without", entry.id);
     // A program with a feed reports its deviation per run: the first run is planned from the setpoint as the path
-    // above, so its deviation is the library's for the same pieces (one value per run).
+    // above, so its deviation is at most the library's for the same pieces (one value per run).
     let run = |pieces: &str| sim_components::program::Run {
         feed: Some(0.05),
         caps: Vec::new(),
@@ -2471,7 +2471,8 @@ fn a_path_is_planned_run_and_analysed_in_the_app(entry: &'static MachineEntry) {
     };
     let per_run =
         sim_components::Sim::new(entry, &blended).unwrap().program_deviations(&[run(&pieces)], false).unwrap();
-    assert!(per_run.len() == 1 && (per_run[0] - reported).abs() < 1e-9, "{}: {per_run:?} against {reported}", entry.id);
+    // At this feed the path as given may be as quick (the planar delta's), and is then taken.
+    assert!(per_run.len() == 1 && per_run[0] < reported + 1e-9, "{}: {per_run:?} against {reported}", entry.id);
 }
 per_machine!(a_path_is_planned_run_and_analysed_in_the_app);
 
@@ -2776,12 +2777,19 @@ per_machine!(a_trace_is_replayed_and_fitted_in_the_app);
 /// The DC link here has a hundredth of its capacitors and a resistor that takes 5 W, so the first hard
 /// braking is too much for it.
 fn a_drive_that_trips_is_reported(entry: &'static MachineEntry) {
-    let weak = [("ratings.dc_link_capacitance_uf", 4.7), ("ratings.braking_resistor_peak_w", 5.0)];
     let trips = |events: &[Event]| events.iter().filter(|e| matches!(e, Event::Refused("ui-drive-tripped", _))).count();
     let mut cfg = entry.config();
     // A drive named per motor brings its own DC link and resistor from the catalogue: the weak link is had without it.
     let named = named_per_motor(&cfg, "drive");
     named.iter().for_each(|path| cfg.set_text(&format!("{path} = \"\"")).unwrap());
+    // Of every drive: one of another size than the shared one has its own capacitors in [ratings.<motor>].
+    let small = |path: &str| match path.rsplit('.').next() {
+        Some("dc_link_capacitance_uf") => Some(1.4),
+        Some("braking_resistor_peak_w") => Some(5.0),
+        _ => None,
+    };
+    let ratings = cfg.leaves().into_iter().filter(|(path, _)| path.starts_with("ratings."));
+    let weak: Vec<(String, f64)> = ratings.filter_map(|(path, _)| Some((path.clone(), small(&path)?))).collect();
     weak.iter().for_each(|(path, value)| cfg.set_text(&format!("{path} = {value:?}")).unwrap());
     let mut runner = Runner::new(entry, &cfg).unwrap();
     let mut events = Vec::new();
@@ -4871,9 +4879,9 @@ fn the_vendor_filter_keeps_only_that_makers_supplies() {
 }
 
 /// The ratio sweep of the search tab finds the classic optimum of a pure inertia: the second machine without its cable
-/// chain turns J_L = 0.00255705 kg m^2 at the pulley (carriage and payload 6 kg and the belt's 2.6 m of 0.08 kg/m, 0.208 kg,
-/// at r = 25 teeth * 5 mm / 2 pi = 19.8944 mm: 6.208 * 3.957872e-4; the pulley 1e-4) with a rotor of J_m = 0.3e-4 kg m^2, so
-/// the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m) = sqrt(85.2349) = 9.2323.
+/// chain turns J_L = 0.00247705 kg m^2 at the pulley (carriage and payload 6 kg and the belt's 2.6 m of 0.08 kg/m, 0.208 kg,
+/// at r = 25 teeth * 5 mm / 2 pi = 19.8944 mm: 6.208 * 3.957872e-4; the pulley 2e-5) with a rotor and gearbox input of J_m = 0.43e-4 + 0.423e-4 kg m^2, so
+/// the torque J_m i a + J_L a / i is least at i = sqrt(J_L / J_m) = sqrt(29.0393) = 5.3888.
 #[test]
 fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     let entry = sim_machines::MACHINES[1];
@@ -4885,8 +4893,8 @@ fn the_ratio_sweep_finds_the_root_of_the_inertia_ratio() {
     model.views.start(sim_app::search_views::ViewJob::Sweep, entry, &model.config, &model.inputs);
     wait_for_analysis(&mut model);
     let (_, sweep) = model.views.sweep.as_ref().unwrap();
-    let by_hand = ((6.208 * 0.0198944f64.powi(2) + 1e-4) / 0.3e-4).sqrt();
-    assert!((by_hand - 9.2323).abs() < 1e-4);
+    let by_hand = ((6.208 * 0.0198944f64.powi(2) + 2e-5) / 0.853e-4).sqrt();
+    assert!((by_hand - 5.3888).abs() < 1e-4);
     assert!((sweep.classic / by_hand - 1.0).abs() < 1e-5, "{} against {by_hand}", sweep.classic);
     assert_eq!(sweep.rows.len(), 4);
     // The inertia ratio J_L / (i^2 J_m) falls as the ratio grows.
@@ -5283,7 +5291,9 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
     model.set_param("effects.thermal_warm_start", toml::Value::Boolean(false));
     let all = bounds(&model.config).unwrap();
     let key = payload_key(&model.config);
-    let kept = all.iter().find(|(path, ..)| path == key).unwrap_or(&all[0]).clone();
+    // Where the payload is a choice without a band, a moved mass or the motor's friction, which the torque follows too.
+    let of = |key: &str| all.iter().find(|(path, ..)| path == key);
+    let kept = [key, "mass.carriage_kg", "motor.friction_coulomb_nm"].into_iter().find_map(of).unwrap().clone();
     for (path, ..) in all.iter().filter(|(path, ..)| *path != kept.0) {
         let value = model.config.f64(path).unwrap();
         model.set_param(&format!("bounds.{path}"), toml::Value::Array(vec![value.into(), value.into()]));
@@ -5319,7 +5329,7 @@ fn the_band_over_a_trace_is_the_lowest_and_highest_of_the_bounds_runs() {
         );
     }
     assert!(torque.nominal == nominal.iter().map(|row| row[i]).collect::<Vec<_>>());
-    // The payload's bound moves the torque: the band has a width.
+    // The kept bound moves the torque: the band has a width.
     assert!((0..n).any(|k| torque.high[k] > torque.low[k] + 0.01), "{}", kept.0);
     // The plots in at most `BAND_BUCKETS` stretches, each holding what its samples span; the cloud of operating points.
     let plots = model.band_plots();

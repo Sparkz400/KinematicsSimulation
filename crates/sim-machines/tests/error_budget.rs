@@ -1,5 +1,7 @@
 //! Where the tool's error comes from (`sim_components::error_budget`), against hand calculations.
 
+mod hand;
+
 use sim_components::error_budget::{Bar, Budget, Moment, budget};
 use sim_components::{Sim, load_config};
 use sim_core::Config;
@@ -11,7 +13,7 @@ fn only(effects: &[&str]) -> Config {
 }
 
 fn only_of(id: &str, effects: &[&str]) -> Config {
-    let mut cfg = find(id).unwrap().config();
+    let mut cfg = hand::config(find(id).unwrap());
     let all: Vec<String> = cfg.get("effects").unwrap().as_table().unwrap().keys().cloned().collect();
     for name in all {
         let kept = ["velocity_feedforward", "torque_feedforward", "fine_interpolation", "payload", "belt_damping"];

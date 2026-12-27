@@ -10,6 +10,8 @@
 //! axis, each loss-free and as shipped; the single axis also behind a gearbox of efficiency 0.9 braking, with a rotor
 //! whose inertia outweighs the load's and on an incline.
 
+mod hand;
+
 use sim_components::path::{Piece, PlanLimits};
 use sim_components::{Sim, load_config};
 use sim_core::{Config, MachineEntry};
@@ -427,10 +429,11 @@ const SPEEDS: [f64; 12] = [380.0, 385.0, 390.0, 395.0, 399.1596, 400.0, 403.0, 4
 #[test]
 fn the_single_axis_keeps_its_limits_braking_through_a_lossy_gearbox() {
     let entry = &machine_single_axis::ENTRY;
-    let mut failed = check_machine(entry, both(entry.config(), &machine_single_axis::lossless_config()), single_cases);
+    let mut failed =
+        check_machine(entry, both(hand::config(entry), &machine_single_axis::lossless_config()), single_cases);
     // The torque binds, not the jerk: 0.5 N m peak, jerk 1e5 m/s^3.
     let lossy = |extra: &[&str]| {
-        let mut cfg = entry.config();
+        let mut cfg = hand::config(entry);
         let base = [
             "effects.gearbox_efficiency = true",
             "gearbox.efficiency = 0.9",
