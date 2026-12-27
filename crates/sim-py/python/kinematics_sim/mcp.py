@@ -1236,8 +1236,9 @@ async def performance_level(session: str) -> dict[str, Any]:
 async def contact_limits(session: str, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
     """How fast the tool may hit each region of a person's body along the cycle (ISO/TS 15066, transient contact), where the
     cycle is faster, and how long it takes held to it (contact_held_time). Settings: [body_contact] (area_m2, 0: the pressure is
-    not judged; mass "inertia" or "half" with moving_mass_kg and tool_mass_kg). An estimate at the tool point that replaces
-    no measurement of force and pressure; say so. Ask the user for the contact area, do not invent it."""
+    not judged; mass "inertia" or "half" with moving_mass_kg and tool_mass_kg). contact_part_speed judges the links and
+    elbows, by the force alone. An estimate that replaces no measurement of force and pressure; say so. Ask the user for the
+    contact area, do not invent it."""
     _at_most("bands", bands, MAX_BANDS)
     r = await _call(ctx, "contact_limits", ks.contact_limits, _config(session), bands=bands)
     return _findings(r)

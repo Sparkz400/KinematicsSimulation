@@ -85,7 +85,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   9800X3D: hexapod 0.47 s, hexapod on cranks 0.50 s, six-axis arm 0.70 s, spatial cable robot 0.73 s, palletiser 0.88 s, arm
   on a track 0.92 s, two SCARA arms 1.2 s, stacker crane 1.5 s, the slowest. The CI job
   `work` counts the work of a simulated second and fails when it grows by a tenth.
-- `contact` judges the tool point only, not the arm's links, and no clamping; its figures do not replace the measurement
+- `contact` judges the tool and the machine's parts at their ends, middles and corners, the parts by the force alone, and no
+  clamping; its figures do not replace the measurement
   ISO/TS 15066 asks for. `cell` runs from the command line, Python and MCP; the app shows one machine at a time.
 - Paths: with a process force, the time-optimal plan of a program that mixes feeds and rapids does not count the force when
   it shares out the motors' reserve; the run afterwards does and judges it. KRL and RAPID corners take the config's

@@ -118,6 +118,7 @@ pub(super) fn geometry_fed(
     let turning = in_tool_space(axes).then(|| axes.len() - 3);
     // A line or an arc cut into pieces is one: before the shaping, which goes by a piece's length.
     let (geo, caps) = merged(geo, caps, turning);
+    let (geo, caps, moved_start) = straight_from_rest(geo, caps, turning, slack);
     let (mut out, mut shaped, mut moved, mut at) = (Vec::new(), Vec::new(), 0.0f64, 0);
     while at < geo.len() {
         let cap = caps[at];
@@ -129,7 +130,7 @@ pub(super) fn geometry_fed(
         moved = moved.max(deviation);
         at = end;
     }
-    Ok((out, off + moved, shaped))
+    Ok((out, off.max(moved_start) + moved, shaped))
 }
 
 /// Whether the axes are a tool's place and orientation: x, y, z, rx, ry, rz, or with an axis before them (an arm on a

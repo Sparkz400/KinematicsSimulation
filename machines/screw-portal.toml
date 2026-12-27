@@ -382,7 +382,7 @@ nominal_diameter_m = 0.015
 root_diameter_m = 0.012869
 # Between the bearings: the stroke, the nut and the run-outs.
 length_m = 0.45 # [chosen]
-mounting = "fixed-supported"
+mounting = "fixed-supported" # [chosen]
 # [estimate] The fixed bearing at the motor above the stroke, 0.075 m over the nut at its top (z = 0.3): half the
 # run-out of the 0.45 m shaft beyond the 0.3 m stroke. With effects.screw_stiffness_with_position.
 fixed_bearing_at_m = 0.375 # [chosen]

@@ -380,7 +380,7 @@ fit-no-effect = Ohne Wirkung auf die Motormomente, daher nicht angepasst: { $arg
 fit-move-not-excited = Keine Steifigkeit aus dieser Aufzeichnung: Ihre Bewegungen regen die Last auf ihren Federn gegen das Rauschen nicht genug an (bester Faktor { $arg }; abgelehnt wird ein Standardfehler über einem Zehntel des Faktors, ein Faktor am Rand von 0,25 bis 4 oder eine Schwingleistung unter dem 1,25-Fachen dessen, was die angepasste Nachrechnung übrig lässt). Bewegungen mit steileren Beschleunigungsrampen, schnellere oder ein Frequenzgang tun es.
 fit-move-stiffness = Steifigkeit zwischen Motor und Last, aus den Bewegungen: { $arg }. Die nachgefahrene Steifigkeit (die der Riemen, wenn --stiffness-key keine andere nennt) ist mit diesem Faktor zu multiplizieren. Das gilt erst, wenn die Massen stimmen: diese zuerst berichtigen und erneut anpassen.
 fit-move-no-key = Keine Steifigkeit aus dieser Aufzeichnung: Die Konfiguration hat keine Zahl unter { $arg }. Die Feder zwischen Motor und Last ist mit --stiffness-key zu nennen.
-path-deviation = Die geplante Bahn liegt bis zu { $arg } mm neben den vorgegebenen Geraden und Kreisbögen (Übergangsbögen und Kreisbögen, die neben ihrem angegebenen Ende enden).
+path-deviation = Die geplante Bahn liegt bis zu { $arg } mm neben den vorgegebenen Geraden und Kreisbögen (Übergangsbögen, Kreisbögen, die neben ihrem angegebenen Ende enden, und eine erste Gerade, die von der Ruhelage der Maschine aus gerade gelegt ist).
 effect-cable_chain = Energiekette
 group-cable_chain = Energiekette
 param-length_at_zero_m = Mitbewegte Kettenlänge bei x = 0 [m]
@@ -887,6 +887,7 @@ program-note-frame = Das Programm nennt einen Werkstückrahmen, dessen Lage nich
 program-note-contours = Konturen in der Zeichnung: { $arg }
 program-note-open = Konturen, die sich nicht schließen, mit ihren beiden Enden [mm]: { $arg }
 program-note-skipped = In der Zeichnung nicht gelesen: { $arg }
+program-note-force = Die Prozesskraft wirkt nur auf Bewegungen mit Vorschub, und keine Bewegung dieser Bahn hat einen: Das Ergebnis ist ohne die Kraft. Einen Vorschub gibt ein Programm (G1 mit F, eine Roboterbewegung mit ihrer Geschwindigkeit), einer Zeichnung program.dxf_speed_m_s.
 program-note-settings = Das Programm setzt Beschleunigungen, Achsgeschwindigkeiten oder Überschleifen; an ihrer Stelle gelten die Werte der Konfiguration: { $arg }
 
 # Motor electrical and thermal model (14 November 2026)
@@ -2287,6 +2288,7 @@ finding-contact-held-time = Dauer des Durchlaufs mit der zulässigen Geschwindig
 finding-contact-least-mass = Kleinste Masse, mit der das Werkzeug trifft
 finding-contact-largest-mass = Größte Masse, mit der das Werkzeug trifft
 finding-contact-speed = Geschwindigkeit, wo sie der zulässigen am nächsten kommt oder sie am weitesten überschreitet
+finding-contact-part-speed = Dasselbe für die übrigen Teile der Maschine: Glieder, Ellbogen, ein drehendes Werkzeug, nur nach der Kraft
 finding-contact-least-speed = Kleinste zulässige Geschwindigkeit im Durchlauf
 finding-contact-time-over = Zeit über der zulässigen Geschwindigkeit
 contact-line-speed = Geschwindigkeit des Werkzeugs
@@ -2294,6 +2296,8 @@ contact-line-permitted = Zulässig für den empfindlichsten beurteilten Bereich
 contact-where = Der am stärksten begrenzende Bereich und wann die Geschwindigkeit über der zulässigen liegt: { $arg }
 contact-estimate = Eine Schätzung für die Auslegung, kein Ersatz für die Messung von Kraft und Druck an der fertigen Maschine und kein Sicherheitsnachweis. Berechnet ist der freie Stoß gegen einen Menschen, der steht; wer auf das Werkzeug zugeht, bringt seine eigene Geschwindigkeit dazu. Klemmen ist nicht beurteilt.
 contact-head = Nicht beurteilt: Schädel, Stirn und Gesicht. Die Tabelle gibt ihnen keinen höheren Wert für den freien Stoß; ein Kontakt mit ihnen muss ausgeschlossen sein.
+contact-part-where = Wo ein Teil der Maschine dem Zulässigen einer Region am nächsten kommt, in den Koordinaten der 3D-Ansicht: { $arg }
+contact-parts = Die Teile der Maschine sind an den Enden und in der Mitte von Gliedern und Kästen und an den Ecken der Kästen beurteilt, nur nach der Kraft: Wie viel von einem Glied berührt, ist nicht bekannt. Eine Kante drückt stärker auf die Haut. Einklemmen zwischen zwei Teilen ist nicht beurteilt.
 contact-tool-point = Nur am Werkzeugpunkt beurteilt. Glieder, Ellbogen und ein drehendes Werkzeug können schneller oder schwerer treffen.
 contact-pressure-not-judged = Der Druck auf die Haut ist nicht beurteilt, weil Kontaktfläche oder zulässiger Druck fehlen: { $arg }
 contact-source = Zulässige Kräfte und Drücke: DGUV-Information FB HM-080 (08/2017), Tabelle A.2, freier Stoß das Doppelte des quasistatischen Kontakts. Massen und Federkonstanten der Bereiche: arXiv 2311.13814, Tabelle 1. Vergleichen Sie sie mit der Ausgabe der Norm, die für Sie gilt.
