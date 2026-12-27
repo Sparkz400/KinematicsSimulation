@@ -282,7 +282,9 @@ fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
     healthy.run(1.0, |_| {});
     assert!(healthy.control.drives[0].torque.abs() < 0.02 * amplitude);
 
-    let mut sim = sim(&[], Some(&fault("eccentric_load", 1.0)));
+    // No loss is on, so the gearbox knocks through its play undamped, and at the shipped tolerance the integration loses some
+    // uJ at every flank: 7.1 mJ of 2.44 J here (0.29 %; 0.31 % on macOS), 0.07 mJ at this one.
+    let mut sim = sim(&["sim.step_tolerance = 1e-9"], Some(&fault("eccentric_load", 1.0)));
     let theta0 = motor_angle(&sim);
     let target = vec![sim.control.set_pos[0] + 0.05];
     let points = sim.plan_path(&[sim_components::path::Piece::Line(target)], false).unwrap();
@@ -295,7 +297,7 @@ fn a_once_per_revolution_load_is_held_against_and_its_work_is_the_fault_row() {
         "{} J booked, by hand {by_hand} J",
         sim.fault_energy
     );
-    assert!(budget.unaccounted().abs() < 0.003 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
+    assert!(budget.unaccounted().abs() < 1e-4 * budget.supply, "{} of {}", budget.unaccounted(), budget.supply);
 }
 
 /// A gear's tooth skip (`gearbox`/`tooth_skip`), by hand: at rest the input jumps by one tooth, 0.314 rad, ahead of the flanks. The springs
