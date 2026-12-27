@@ -65,6 +65,72 @@ fn a_gantrys_mujoco_model_is_its_hand_calculation() {
     near(attr(&model, "<option", "gravity")[2], -9.80665, 1e-9);
 }
 
+/// The machine files whose axes stand on each other, as bodies on slides (refused before): what the file's bodies, joint
+/// inertias and motors ask for at an acceleration is what the machine's own motors give. Half the difference of the
+/// torques at +a and -a, from rest and with lossless gears, is M a alone. The portal's Y carriage rides on its bridge
+/// and carries the Z slide.
+#[test]
+fn a_machine_file_of_stacked_axes_is_written_as_its_bodies() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../machines");
+    for name in ["xyz-portal", "gripper-portal", "screw-portal", "rack-gantry", "h-bot", "t-gantry", "induction-lift"] {
+        let entry = sim_machines::load_file(&folder.join(format!("{name}.toml"))).unwrap();
+        let mut cfg = entry.config();
+        cfg.set_text("effects.gearbox_efficiency = false").unwrap();
+        let mut machine = (entry.build)(&cfg).unwrap();
+        machine.set_payload_attached(true);
+        let model = machine.rigid_model().unwrap();
+        let (n, axes) = (machine.axes().len(), machine.axes().to_vec());
+        let on = |mut k: usize| {
+            let mut path = vec![k];
+            while let Some(up) = model.bodies[k].parent {
+                path.push(up);
+                k = up;
+            }
+            path
+        };
+        let armatures = model.armatures().unwrap();
+        let middle: Vec<f64> = axes.iter().map(|a| 0.5 * (a.min + a.max)).collect();
+        let torques = |acc: &[f64]| {
+            let mut out = vec![0.0; model.motors.len()];
+            machine.feedforward_torque_moving(&middle, &vec![0.0; n], acc, &mut out);
+            out
+        };
+        for j in 0..n {
+            let mut acc = vec![0.0; n];
+            acc[j] = 1.0;
+            let up = torques(&acc);
+            acc[j] = -1.0;
+            let down = torques(&acc);
+            for (k, body) in model.bodies.iter().enumerate() {
+                let Some(joint) = body.axis_joint() else { continue };
+                let force: f64 = model
+                    .motors
+                    .iter()
+                    .zip(up.iter().zip(&down))
+                    .map(|(m, (u, d))| {
+                        let per: f64 = m.per.iter().filter(|(b, _)| *b == k).map(|(_, per)| per).sum();
+                        per * 0.5 * (u - d)
+                    })
+                    .sum();
+                let other = model.bodies.iter().position(|b| b.axis_joint().is_some_and(|a| a.machine_axis == Some(j)));
+                let other = other.unwrap();
+                let along: f64 =
+                    (0..3).map(|i| joint.axis[i] * model.bodies[other].axis_joint().unwrap().axis[i]).sum();
+                let both = (0..model.bodies.len()).filter(|b| on(*b).contains(&k) && on(*b).contains(&other));
+                let mass = along * both.map(|b| model.bodies[b].mass).sum::<f64>()
+                    + if k == other { armatures[k] } else { 0.0 };
+                assert!((force - mass).abs() < 1e-6 * mass.abs().max(1.0), "{name} {k} {j}: {force} N, {mass} kg");
+            }
+        }
+        if name == "xyz-portal" {
+            let parents: Vec<_> = model.bodies.iter().map(|b| (b.name.as_str(), b.parent)).collect();
+            let chain =
+                [("carriage-x", None), ("carriage-y", Some(0)), ("carriage-z", Some(1)), ("carried-payload", Some(2))];
+            assert_eq!(parents, chain);
+        }
+    }
+}
+
 /// The URDF of an arm read by `Chain::from_urdf`: the torques at rest are the machine's own seen through the gears, and the
 /// limits are the axes'.
 #[test]

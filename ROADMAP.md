@@ -104,8 +104,8 @@ No dates. What to verify before the release is in [TODO.md](docs/development/TOD
   were looked at in single pictures, how the motion looks over time not watched.
 - App: smoothing over several pictures (TAA) is off at first, because it makes thin moving ropes paler. Ray tracing while
   the machine moves is experimental and needs a card that can.
-- Exports (MuJoCo, URDF and ROS 2, 3MF, KRL, RAPID, G-code): checked by this repository's own tests, not
-  opened in ROS 2, a slicer or a robot controller. SpaceMouse and touch are written and not tried on the devices.
+- Exports (MuJoCo, URDF and ROS 2, 3MF, KRL, RAPID, G-code): checked by this repository's own tests and
+  opened in MuJoCo, yourdfpy and lib3mf, not in ROS 2, a slicer or a robot controller. SpaceMouse and touch are written and not tried on the devices.
 - Costs and CO2 come from the user's own price list; `offer` does not list CO2.
 - FMI: asynchronous steps; the darwin64 binary in the shipped FMUs is built but run nowhere; import tested in Simulink or
   Dymola (checked with fmpy in CI, run in OpenModelica 1.27.1 through OMSimulator); the Modelica Association's `fmusim` and the FMU Compliance

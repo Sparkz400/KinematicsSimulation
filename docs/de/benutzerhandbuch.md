@@ -931,11 +931,14 @@ Was Sie vorher wissen sollten:
   Punkte und Geschwindigkeiten erreicht, ist nicht geprüft: Eine KUKA hält bei einem `$VEL.CP` über ihrem eigenen `$VEL_MA.CP` an.
 - MuJoCo und ROS bekommen starre Körper. Nachgiebigkeit von Riemen und Getriebe, Spiel, Regelkreise und Versorgung bleiben hier.
 - Ein Delta hat geschlossene Ketten. MuJoCo bekommt sie als `equality`-Bedingungen; ein URDF ist ein Baum und fasst sie nicht, daher wird es
-  abgelehnt. Jede Maschine ohne starres Modell ihrer Körper (Hexapod, Tripod, Seilroboter und andere) lehnen beide ab.
+  abgelehnt. Jede Maschine ohne starres Modell ihrer Körper (Hexapod, Tripod, Seilroboter und andere) lehnen beide ab. Eine
+  Maschinendatei wird geschrieben, wenn ihre Achsen aufeinander stehen (die Portale, ein H-Bot, einzelne Achsen); eine mit Drehachsen,
+  gierender Brücke, Gegengewicht oder Umlenkrollen, die zwei Achsen koppeln (der CoreXY), wird abgelehnt.
 - Ein Roboterprogramm braucht ein Werkzeug, das in x, y, z fährt. Aufträge mit Bandverfolgung, Kurvenscheiben, Splines, Pressen oder
   Warten auf Signale werden abgelehnt.
-- Die MuJoCo-Dateien haben wir in MuJoCo geladen, die Arbeitsmappen in openpyxl. In Excel, ROS 2, einer KUKA-, ABB- oder CNC-Steuerung haben
-  wir die Dateien nicht geöffnet.
+- Am 27. Dezember 2026 haben wir jede Datei der mitgelieferten Maschinen geöffnet: MJCF und URDF in MuJoCo 4.2, das URDF auch in yourdfpy,
+  3MF in lib3mf im strengen Modus, die Arbeitsmappen in openpyxl, alles ohne Warnung. In Excel, ROS 2, einem Slicer, einer KUKA-, ABB- oder
+  CNC-Steuerung haben wir die Dateien nicht geöffnet.
 
 ### Die Maschine als Verwaltungsschale
 

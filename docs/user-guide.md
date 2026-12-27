@@ -913,10 +913,13 @@ What to know before you use them:
   the points or the speeds: a KUKA stops at a `$VEL.CP` above its own `$VEL_MA.CP`.
 - MuJoCo and ROS get rigid bodies. Belt and gearbox elasticity, backlash, the control loops and the supply stay here.
 - A delta has closed chains. MuJoCo gets them as `equality` constraints; a URDF is a tree and cannot hold them, so it is refused. Every
-  machine without a rigid model of its bodies (hexapod, tripod, cable robot and others) is refused by both.
+  machine without a rigid model of its bodies (hexapod, tripod, cable robot and others) is refused by both. A machine file is written
+  where its axes stand on each other (the portals, an H-bot, single axes); one with turning axes, a yawing bridge, a counterweight or
+  idlers that couple two axes (the CoreXY) is refused.
 - A robot program needs a tool moved in x, y, z. Jobs with conveyor tracking, cams, splines, pressing or signals to wait for are refused.
-- We have loaded the MuJoCo files in MuJoCo and the workbooks in openpyxl. We have not opened the files in Excel, ROS 2, a KUKA, an ABB or a
-  CNC control.
+- On 27 December 2026 we opened every file the shipped machines give: MJCF and URDF in MuJoCo 4.2, the URDF in yourdfpy too, 3MF in lib3mf
+  in strict mode, the workbooks in openpyxl, all without a warning. We have not opened the files in Excel, ROS 2, a slicer, a KUKA, an ABB
+  or a CNC control.
 
 ### The machine as an Asset Administration Shell
 
