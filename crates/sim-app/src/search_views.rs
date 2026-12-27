@@ -559,6 +559,7 @@ pub enum ViewJob {
     Networks,
     Accuracy,
     Performance,
+    Contact,
     Measure,
     Calibrate,
     CoupledMargins,
@@ -686,6 +687,7 @@ impl Views {
             | ViewJob::Networks
             | ViewJob::Accuracy
             | ViewJob::Performance
+            | ViewJob::Contact
             | ViewJob::Measure
             | ViewJob::Calibrate
             | ViewJob::CoupledMargins
@@ -843,6 +845,7 @@ mod tests {
             ViewJob::Networks => "`networks`",
             ViewJob::Accuracy => "`accuracy`",
             ViewJob::Performance => "`performance`",
+            ViewJob::Contact => "`contact`",
             ViewJob::Measure => "`measure`",
             ViewJob::Calibrate => "`calibrate`",
             ViewJob::CoupledMargins => "`coupled-margins`",
@@ -874,6 +877,7 @@ mod tests {
             ViewJob::Networks,
             ViewJob::Accuracy,
             ViewJob::Performance,
+            ViewJob::Contact,
             ViewJob::Measure,
             ViewJob::Calibrate,
             ViewJob::CoupledMargins,

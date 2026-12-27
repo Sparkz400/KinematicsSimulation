@@ -777,7 +777,11 @@ pub fn compare_configs(entry: &MachineEntry, on: &Config, off: &Config) -> Resul
 /// The cycle of `cfg` with `effects.<effect>` on and with it off, whatever the config has it at.
 pub fn compare_effect(entry: &MachineEntry, cfg: &Config, effect: &str) -> Result<Comparison, ConfigError> {
     let path = format!("effects.{effect}");
-    cfg.bool(&path)?;
+    if cfg.bool(&path).is_err() {
+        let all = cfg.get("effects")?.as_table().into_iter().flatten();
+        let names: Vec<&str> = all.filter(|(_, v)| v.is_bool()).map(|(name, _)| name.as_str()).collect();
+        return Err(ConfigError::Part("error-effect-unknown", format!("{effect} ({})", names.join(", "))));
+    }
     let (mut on, mut off) = (cfg.clone(), cfg.clone());
     on.set_text(&format!("{path} = true"))?;
     off.set_text(&format!("{path} = false"))?;

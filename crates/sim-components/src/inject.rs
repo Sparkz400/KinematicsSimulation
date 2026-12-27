@@ -781,7 +781,9 @@ impl Injection {
             // A part may be listed more than once, its kinds needing different effects.
             let has = |p: &&FaultPart| p.id == part && p.kinds.contains(&kind.as_str());
             let Some(listed) = parts.iter().find(has).or_else(|| parts.iter().find(|p| p.id == part)) else {
-                return Err(ConfigError::Part("error-fault-unknown-part", part));
+                let mut all: Vec<&str> = parts.iter().map(|p| p.id.as_str()).collect();
+                all.dedup();
+                return Err(ConfigError::Part("error-fault-unknown-part", format!("{part} ({})", all.join(", "))));
             };
             if !has(&listed) {
                 let key = if BREAKS.contains(&kind.as_str()) {
@@ -789,7 +791,9 @@ impl Injection {
                 } else {
                     "error-fault-unknown-kind"
                 };
-                return Err(ConfigError::Part(key, format!("{part}: {kind}")));
+                let kinds = parts.iter().filter(|p| p.id == part).flat_map(|p| &p.kinds).copied();
+                let kinds: Vec<&str> = kinds.collect();
+                return Err(ConfigError::Part(key, format!("{part}: {kind} ({})", kinds.join(", "))));
             }
             // A controller told of a broken machine would have to plan with one that no longer reaches its poses. (A crack breaks
             // through under load.)

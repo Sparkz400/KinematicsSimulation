@@ -72,7 +72,7 @@ impl Studied {
             ViewJob::Safety | ViewJob::Stop => {
                 PracticeForm { stops: f.stops, worst: f.worst, samples: f.samples, ..PracticeForm::default() }
             }
-            ViewJob::Electrics | ViewJob::Networks | ViewJob::Accuracy => {
+            ViewJob::Electrics | ViewJob::Networks | ViewJob::Accuracy | ViewJob::Contact => {
                 PracticeForm { samples: f.samples, ..PracticeForm::default() }
             }
             ViewJob::Performance
@@ -130,6 +130,7 @@ pub fn study(
         ViewJob::Networks => Some(Study::Networks),
         ViewJob::Accuracy => Some(Study::Accuracy(accuracy::Settings::default())),
         ViewJob::Performance => Some(Study::Performance),
+        ViewJob::Contact => Some(Study::Contact),
         _ => None,
     };
     if let Some(what) = what {

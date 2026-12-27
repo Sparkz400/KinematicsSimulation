@@ -87,11 +87,13 @@ environment) and no `args` does the same.
 | `best_order_and_place` | The jobs in the order with the shortest ways, or the best place of the whole task for time, energy or reserve |
 | `design_machine` | A machine for a task: dimensions, place, pace and motors searched together, three proposals to keep as sessions |
 | `line_of_machines` | Several machines at the same belts, from sessions: parts nobody takes, picks a minute, how busy each is; `size` finds how many are needed, `full_s` simulates them in full |
+| `cell_of_robots` | Several robots in one space, from sessions: the smallest distance between two of them with the time and the bodies, and how long each waits for a shared zone |
 | `check_project` | A customer's project: every variant held to every requirement, and with `offer` its offer written to the output folder |
 | `safety_distance` | How far a light curtain, scanner, two-hand control or guard has to stand from the machine, from its longest stop within the bounds (ISO 13855, edition 2010 or 2024); no safety proof |
 | `tolerances` | How far the tool stands off by manufacturing and assembly tolerances, per pose and over the workspace, and which tolerance matters most |
 | `stopping_time` | Time and way of a stop, as configured and at the worst within the bounds |
 | `performance_level` | The performance level the stop function needs and reaches (ISO 13849-1:2023); no safety proof |
+| `contact_limits` | How fast the tool may hit a person per body region, where the cycle is faster, and the time it would take held to it; an estimate, no replacement for the measurement |
 | `cables_and_cabinet` | Motor cables, voltage drop, supply, breaker, short circuit, harmonics and the cabinet's warmth from the cycle's currents |
 | `supply_networks` | The mains and the 24 V network over time: dip, outage, all axes at once, supply, fuses, cables, short circuits and whether the brakes open |
 | `strength_of_parts` | Buckling of struts, fatigue of welds, bolted joints and the stand's members on the cycle's forces, each as the share of what it bears; the parts are the config's `[strength]` |

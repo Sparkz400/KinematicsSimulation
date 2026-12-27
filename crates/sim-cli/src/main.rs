@@ -157,8 +157,8 @@ const PART_OPTIONS: [(&str, &str); 24] = [
     ("safety_relay", "--safety-relay"),
 ];
 /// The commands whose word is a file or folder and not a machine.
-const TAKES_FILE: [&str; 8] =
-    ["check-dataset", "compare-kinematics", "design", "from-cad", "line", "rerun", "upgrade", "urdf"];
+const TAKES_FILE: [&str; 9] =
+    ["cell", "check-dataset", "compare-kinematics", "design", "from-cad", "line", "rerun", "upgrade", "urdf"];
 /// The ways to say what the machine should do: one at most.
 const MOTIONS: [&str; 4] = ["--cycle", "--move", "--trajectory", "--path"];
 
@@ -355,6 +355,13 @@ fn main() {
     let tr = texts(lang, entry);
     if let Some(arg) = bad_word {
         eprintln!("{}", tr.tr_arg("cli-error-bad-argument", &arg));
+        // What there is to name, of the machine meant.
+        if let Ok((entry, cfg)) = machine_and_config(&args)
+            && let Ok(rows) = sim_components::inject::fault_table(entry, &cfg)
+        {
+            let all: Vec<String> = rows.iter().map(|r| format!("{}:{}", r.part, r.kind)).collect();
+            eprintln!("{}", tr.tr_arg("cli-hint-faults", &all.join(", ")));
+        }
         std::process::exit(2);
     }
     let done = dispatch(&args, &tr).and_then(|()| made_with(&args));
@@ -645,13 +652,14 @@ fn command_options(command: Option<&str>) -> &'static [&'static str] {
         Some("error-budget") => &[],
         Some("tolerances") => &["--poses", "--samples", "--seed", "--report"],
         Some("safety") => &["--points", "--nominal", "--bands", "--samples", "--seed", "--report"],
-        Some("electrics" | "networks") => &["--bands", "--samples", "--seed", "--report"],
+        Some("electrics" | "networks" | "contact") => &["--bands", "--samples", "--seed", "--report"],
         Some("performance") => &["--report"],
         Some("coupled-margins" | "strength" | "full-physics") => &["--report"],
         Some("calibrate") => &["--plan", "--poses", "--known-frame", "--report", "--write"],
         Some("measure") => &["--plan", "--trace", "--map", "--check", "--report", "--write"],
         Some("from-cad") => &["--faces", "--plan", "--mates-m", "--connections-m"],
         Some("learn") => &["--source", "--gain", "--cutoff-hz", "--passes", "--curve", "--table"],
+        Some("cell") => &["--time", "--report"],
         Some("line") => &["--repeats", "--time", "--full", "--size", "--write"],
         Some("design") => &[
             "--machines",
@@ -883,12 +891,14 @@ fn dispatch(args: &Args, tr: &Translations) -> Result<(), Failure> {
         Some("electrics") => practice::study(args, Study::Electrics, tr),
         Some("networks") => practice::study(args, Study::Networks, tr),
         Some("performance") => practice::study(args, Study::Performance, tr),
+        Some("contact") => practice::study(args, Study::Contact, tr),
         Some("coupled-margins") => practice::coupled_margins(args, tr),
         Some("strength") => practice::strength(args, tr),
         Some("full-physics") => practice::full_physics(args, tr),
         Some("calibrate") => practice::calibrate(args, tr),
         Some("measure") => practice::measure(args, tr),
         Some("line") => line::line(args, tr),
+        Some("cell") => line::cell(args, tr),
         Some("project") => project::project(args, tr),
         Some("design") => design::design(args),
         Some("stop") => stop(args, tr),

@@ -420,6 +420,7 @@ fn section(check: &str) -> &'static str {
         "collision" | "self-collision" | "fits-space" => "obstacles-and-crash",
         "press-force" | "press-overshoot" | "press-travel" | "press-margin" => "pressing-and-fixed-stops",
         "liquid-spill" => "liquids",
+        "tool-coupling-force" | "tool-coupling-moment" => "a-tool-changer",
         "part-slip" | "part-placed" => "the-gripper-as-a-moving-body",
         "product-tip" | "product-slip" | "gripper-hold" => "a-product-that-tips-or-slips",
         "balancer-stroke" | "balancer-rope" | "brake-holds-alone" => "weight-balancers",

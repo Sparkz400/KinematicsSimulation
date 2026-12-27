@@ -1,4 +1,4 @@
-# What `tolerances`, `safety`, `stop`, `electrics` and `performance` take where a config does not say. A config may set
+# What `tolerances`, `safety`, `stop`, `electrics`, `performance` and `contact` take where a config does not say. A config may set
 # every key (a study names those it took from here); docs/config-reference.md says what each means.
 
 format_version = 1
@@ -236,6 +236,17 @@ ccf_points = 65
 test_channel_mttfd_years = 0.0
 tests_per_demand = 100.0
 fault_exclusion = false
+
+[body_contact]
+# What of the tool touches a person first; 0 for none given: the pressure on the skin is then not judged.
+area_m2 = 0.0 # [placeholder]
+# [chosen] What the machine weighs in a contact: "inertia", from its own masses at each pose, or "half", half of
+# moving_mass_kg and the load, as ISO/TS 15066 simplifies it.
+mass = "inertia"
+# With "half": all that moves of the machine without its load; 0 for none given, which refuses the study.
+moving_mass_kg = 0.0 # [placeholder]
+# With "half": the tool on the flange, a part of the load.
+tool_mass_kg = 0.0 # [placeholder]
 
 [bounds]
 safety.device_response_s = [0.01, 0.03]

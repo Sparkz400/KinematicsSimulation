@@ -387,7 +387,7 @@ impl Read<'_> {
         self.table.get(key).and_then(numbers).ok_or(format!("{}.{key}: a list of numbers", self.name))
     }
 
-    fn point(&self, key: &str) -> Result<[f64; 3], String> {
+    pub(crate) fn point(&self, key: &str) -> Result<[f64; 3], String> {
         self.list(key)?.try_into().map_err(|_| format!("{}.{key}: three numbers x, y, z", self.name))
     }
 

@@ -321,6 +321,9 @@ pub struct CycleLoad {
     /// With effects.gripper_dynamics: how far the part slipped in the grip and how far off its place it was put down, at
     /// most, m ("part-slip", "part-placed"; `gripper::LIFTED` where it was lost). `None` where the gripper never held it.
     pub grip: Option<[f64; 2]>,
+    /// With `[tool_changer]`: the most its coupling had to hold with a tool on it, N and N m ("tool-coupling-force",
+    /// "tool-coupling-moment").
+    pub tool_coupling: Option<[f64; 2]>,
 }
 
 impl CycleLoad {

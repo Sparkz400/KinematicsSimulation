@@ -168,6 +168,7 @@ pub struct Tally {
     held: Vec<crate::gripper::Held>,
     liquid: Option<crate::liquid::Watch>,
     grip: Option<[f64; 2]>,
+    changer: crate::tool_changer::Watch,
     /// With `limit_plots`: what the held part is judged by, and per check the sample that has asked most so far; `held`
     /// then gets those alone.
     worst_hold: Option<(crate::gripper::Handling, [Option<(f64, crate::gripper::Held)>; 3])>,
@@ -416,6 +417,7 @@ impl Tally {
             held_motion: crate::gripper::HeldMotion::new(sim.machine.axes()),
             held: Vec::new(),
             grip: None,
+            changer: crate::tool_changer::Watch::new(sim.machine.axes()),
             liquid: sim.control.liquid.map(|l| crate::liquid::Watch::new(l, sim.machine.axes())),
             worst_hold: None,
             plot_limit: usize::MAX,
@@ -538,6 +540,9 @@ impl Tally {
             let held = sim.control.payload_attached && !sim.control.gripper_acting();
             if let Some(liquid) = &mut self.liquid {
                 liquid.sample(&tool, &rate, held, self.every as f64 * self.dt);
+            }
+            if let Some((changer, load)) = sim.on_changer() {
+                self.changer.sample(changer, load, &tool, &rate, self.every as f64 * self.dt);
             }
             if let Some(grasp) = sim.grasp.as_ref().filter(|_| held) {
                 let [slip, placed] = self.grip.unwrap_or_default();
@@ -889,6 +894,7 @@ impl Tally {
             }),
             liquid_wave: self.liquid.and_then(|l| l.highest(self.every as f64 * self.dt)),
             grip: self.grip,
+            tool_coupling: self.changer.most,
             held_accelerations: match self.worst_hold {
                 Some((_, worst)) => worst.into_iter().flatten().map(|(_, held)| held).collect(),
                 None => self.held,

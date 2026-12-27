@@ -278,6 +278,9 @@ pub struct Sim {
     pub fault_energy: f64,
     /// With a mass fault: what the plant is rebuilt from (`Sim::sync_plant`).
     rebuild: Option<Rebuild>,
+    /// `[tool_changer]`, and what is on it (`None` before the first step).
+    changer: Option<crate::tool_changer::Changer>,
+    load: Option<crate::tool_changer::Load>,
     /// The config without its faults (`sound`), to tell a fault set from any other change (`reconfigure`).
     sound: Config,
     /// What the drawn rods and ropes carry their force over.
@@ -432,6 +435,8 @@ pub struct Snapshot {
     payload_attached: bool,
     #[serde(default)]
     payload_share: Option<f64>,
+    #[serde(default)]
+    load: Option<crate::tool_changer::Load>,
     payload_energy: f64,
     crash_energy: f64,
     #[serde(default)]
@@ -712,9 +717,15 @@ fn sound(cfg: &Config) -> Config {
     cfg.without(&["fault", "fault_law", "fault_options", "maintenance"])
 }
 
-fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Injection) -> Option<Rebuild> {
-    let edits = plant_edits(injection, cfg);
-    (!edits.is_empty()).then(|| Rebuild {
+fn rebuild_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    injection: &crate::inject::Injection,
+    load: Option<Vec<(String, Vec<f64>)>>,
+) -> Option<Rebuild> {
+    let changes = load.is_some();
+    let edits = plant_edits(injection, cfg, load.unwrap_or_default());
+    (changes || !edits.is_empty()).then(|| Rebuild {
         build: entry.build,
         cfg: cfg.clone(),
         last: edits,
@@ -724,9 +735,13 @@ fn rebuild_of(entry: &MachineEntry, cfg: &Config, injection: &crate::inject::Inj
 
 /// The config values the plant has with the faults as they are set (`Injection::applied`, in steps of 0.05 so that a ramp
 /// rebuilds the machine at most 20 times): the payload's mass times 1 + severity × the law's share, the ambient temperature
-/// plus severity × the law's rise. Where the config has no such value, the fault has none to change.
-fn plant_edits(injection: &crate::inject::Injection, cfg: &Config) -> Vec<(String, Vec<f64>)> {
-    let mut edits: Vec<(String, Vec<f64>)> = Vec::new();
+/// plus severity × the law's rise. Where the config has no such value, the fault has none to change. All of it on top of
+/// `edits`, what hangs on the tool changer.
+fn plant_edits(
+    injection: &crate::inject::Injection,
+    cfg: &Config,
+    mut edits: Vec<(String, Vec<f64>)>,
+) -> Vec<(String, Vec<f64>)> {
     for (fault, &severity) in injection.faults.iter().zip(&injection.applied) {
         let stepped = (severity * 20.0).round() / 20.0;
         let share = fault.full * stepped;
@@ -860,6 +875,23 @@ fn taken_over(machine: &mut dyn Machine, memory: &[f64], old: &dyn Machine, stat
     machine.adopt_state(old, state)
 }
 
+/// `[tool_changer]`, once the machine can be built with everything that may hang on it: `sync_plant` would leave the plant
+/// as it was without a word.
+fn changer_of(
+    entry: &MachineEntry,
+    cfg: &Config,
+    machine: &dyn Machine,
+) -> Result<Option<crate::tool_changer::Changer>, ConfigError> {
+    let Some(changer) = crate::tool_changer::Changer::from_config(cfg)? else { return Ok(None) };
+    for load in changer.whole_loads() {
+        let built = (entry.build)(&edited(cfg, &changer.edits(load))?)?;
+        if built.state_len() != machine.state_len() {
+            return Err(ConfigError::Part("tool-changer-not-with", entry.id.into()));
+        }
+    }
+    Ok(Some(changer))
+}
+
 fn injection_of(
     entry: &MachineEntry,
     cfg: &Config,
@@ -879,7 +911,7 @@ fn injection_of(
     // The plant the faults make at their full severity has to be one: `sync_plant` would leave the healthy one without a word.
     let mut grown = injection.clone();
     grown.applied = grown.faults.iter().map(|f| f.severity).collect();
-    if let Some(grown) = rebuild_of(entry, cfg, &grown) {
+    if let Some(grown) = rebuild_of(entry, cfg, &grown, None) {
         let plant = edited(cfg, &grown.last).and_then(|cfg| (entry.build)(&cfg));
         let keys: Vec<&str> = grown.last.iter().map(|(key, _)| key.as_str()).collect();
         // (And with another ratio the same motor angles have to be another pose: an arm takes one joint's ratio from its list, not from
@@ -936,7 +968,8 @@ impl Sim {
         let (resolved, mut machine) = crate::catalog::build_resolved(entry, cfg)?;
         let cfg = &resolved;
         let (injection, mut model) = injection_of(entry, cfg, machine.as_ref())?;
-        let rebuild = rebuild_of(entry, cfg, &injection);
+        let changer = changer_of(entry, cfg, machine.as_ref())?;
+        let rebuild = rebuild_of(entry, cfg, &injection, changer.as_ref().map(|_| Vec::new()));
         let (dt, substeps, step_tolerance) = timing(cfg)?;
         let start = start_pose(cfg, machine.as_ref())?;
         let min_clearance = cfg.non_negative("profile.min_clearance_m")?;
@@ -997,6 +1030,8 @@ impl Sim {
             injection,
             fault_energy: 0.0,
             rebuild,
+            changer,
+            load: None,
             sound: sound(cfg),
             sections: crate::carried::Sections::new(cfg)?,
             paths: vec![],
@@ -1181,12 +1216,19 @@ impl Sim {
         let now = self.time();
         let mut grown = injection.clone();
         grown.applied = (0..grown.faults.len()).map(|i| injection.severity_at(i, now)).collect();
-        let (mut rebuild, mut plant) = (rebuild_of(entry, cfg, &grown), None);
+        let changer = changer_of(entry, cfg, machine.as_ref())?;
+        let load = self.load.filter(|_| changer.is_some());
+        let hangs = || changer.as_ref().map(|c| load.map_or_else(Vec::new, |l| c.edits(l)));
+        let carried = match (&changer, load) {
+            (Some(changer), Some(load)) => changer.carried(load),
+            _ => (self.payload_attached, self.payload_share),
+        };
+        let (mut rebuild, mut plant) = (rebuild_of(entry, cfg, &grown, hangs()), None);
         if let Some(r) = &mut rebuild {
             match edited(cfg, &r.last).and_then(|cfg| (entry.build)(&cfg)) {
                 Ok(built) if built.state_len() == machine.state_len() => plant = Some(built),
                 // Not one that can be built on the way there: the config's, until `sync_plant` has one.
-                _ => *r = rebuild_of(entry, cfg, &injection).expect("the same faults"),
+                _ => *r = rebuild_of(entry, cfg, &injection, hangs()).expect("the same faults"),
             }
         }
         let fitted = |r: &Option<Rebuild>| r.as_ref().filter(|r| r.regeared()).map(|r| ratios(&r.last));
@@ -1194,7 +1236,7 @@ impl Sim {
         // The same machine but for its faults goes on with what it keeps between steps (friction's anchors, teeth skipped).
         let same = sound == self.sound && !geared;
         let taking = plant.as_mut().unwrap_or(&mut machine).as_mut();
-        hand_payload(taking, self.payload_attached, self.payload_share);
+        hand_payload(taking, carried.0, carried.1);
         hand_slipped(taking, &slipped(self.machine.as_ref()));
         let (motors, memory) = (taking.motors().len(), self.machine.memory());
         let (mut before, mut after, mut speed) = (vec![0.0; motors], vec![0.0; motors], vec![0.0; motors]);
@@ -1230,7 +1272,7 @@ impl Sim {
         own_parts.own = self.own_parts.own.take();
         self.own_parts = own_parts;
         let mut machine = plant.unwrap_or(machine);
-        hand_payload(machine.as_mut(), self.payload_attached, self.payload_share);
+        hand_payload(machine.as_mut(), carried.0, carried.1);
         let mut model = model;
         if let Some(model) = &mut model {
             hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
@@ -1292,6 +1334,7 @@ impl Sim {
         let old = std::mem::replace(&mut self.injection, injection);
         self.model = model;
         self.rebuild = rebuild;
+        (self.changer, self.load) = (changer, load);
         self.apply_faults_after(false, Some(&old));
         self.machine.set_breakage(&breakage);
         // What the new config has just broken off is not among the pieces kept (a break's event only adds what is missing).
@@ -1316,6 +1359,10 @@ impl Sim {
 
     /// The payload as the plant has it (attached, share): as the controller holds it, unless a fault dropped it or keeps it.
     fn plant_payload(&self) -> (bool, f64) {
+        // With a tool changer the plant's payload is all that hangs on it, whole.
+        if let (Some(changer), Some(load)) = (&self.changer, self.load) {
+            return changer.carried(load);
+        }
         match &self.letting_go {
             _ if self.injection.dropped() => (false, 0.0),
             Some(l) => l.carried(self.payload_attached, self.payload_share),
@@ -1332,6 +1379,30 @@ impl Sim {
     fn hand_plant_payload(&mut self) {
         let (attached, share) = self.plant_payload();
         hand_payload(self.machine.as_mut(), attached, share);
+    }
+
+    /// `[tool_changer]` and what is on it now.
+    pub fn on_changer(&self) -> Option<(&crate::tool_changer::Changer, Option<crate::tool_changer::Load>)> {
+        self.changer.as_ref().map(|c| (c, self.load))
+    }
+
+    /// Puts on the plant what the controller has on the tool changer: a rebuild with another payload (`sync_plant`), whose
+    /// change of energy is the payload's.
+    fn sync_load(&mut self) {
+        if self.changer.is_none() {
+            return;
+        }
+        let twentieths = |share: f64| (20.0 * share).round() as i64;
+        let (tool, on) = self.control.tool_on();
+        let coupled = if tool == 0 { 0 } else { twentieths(on) };
+        let load = Some([tool as i64, coupled, twentieths(self.payload_share)]);
+        if load != self.load {
+            self.load = load;
+            let before = self.machine.energy(&self.state);
+            self.sync_plant(false);
+            self.hand_plant_payload();
+            self.payload_energy += self.machine.energy(&self.state) - before;
+        }
     }
 
     /// The part in a faulty gripper over the step that has ended (`letting_go`); what the machine loses with it is the fault's.
@@ -1357,6 +1428,7 @@ impl Sim {
             step: self.step,
             payload_attached: self.payload_attached,
             payload_share: Some(self.payload_share),
+            load: self.load,
             payload_energy: self.payload_energy,
             crash_energy: self.crash_energy,
             obstacle_energy: self.obstacle_energy,
@@ -1421,6 +1493,7 @@ impl Sim {
                 *now = *was;
             }
         }
+        self.load = s.load.filter(|_| self.changer.is_some());
         // The plant as the snapshot's faults made it (its payload's mass, its air), before the next step would.
         self.sync_plant(false);
         // (The state and the controller are the snapshot's plant's already: nothing to carry over from the machine before.)
@@ -1799,6 +1872,7 @@ impl Sim {
                 hand_payload(model.as_mut(), self.payload_attached, self.payload_share);
             }
         }
+        self.sync_load();
         self.machine.set_dwelling(self.control.dwell_progress().is_some());
         let fed = self.feed_force();
         self.machine.set_feed_force(fed.as_deref());
@@ -2411,11 +2485,13 @@ impl Sim {
     /// payload puts into the belt's stretch is not there at the instant: it comes as the belt gives, with the work of gravity.
     fn sync_plant(&mut self, book: bool) {
         let Some(r) = &mut self.rebuild else { return };
-        let moved = steps(&self.injection);
+        let mut moved = steps(&self.injection);
+        moved.extend(self.load.iter().flatten());
         if moved == r.steps_of {
             return;
         }
-        let edits = plant_edits(&self.injection, &r.cfg);
+        let load = self.changer.as_ref().zip(self.load).map_or_else(Vec::new, |(c, load)| c.edits(load));
+        let edits = plant_edits(&self.injection, &r.cfg, load);
         if edits == r.last {
             r.steps_of = moved;
             return;

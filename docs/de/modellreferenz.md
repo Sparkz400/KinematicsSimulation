@@ -4065,6 +4065,34 @@ verlorenes Teil.
 Weggelassen: die Nachgiebigkeit des Teils selbst, die Verschiebung seines Gewichts quer zum Griff im Moment am Werkzeug (m g u), Backen, die
 ungleichmäßig schließen, Backen, die in die Lücke eines verlorenen Teils weiterlaufen, und die Energie, die den Greifer bewegt (Druckluft, sein Antrieb).
 
+## Ein Werkzeugwechsler
+
+Quelle: [`tool_changer.rs`](../../crates/sim-components/src/tool_changer.rs). Mit `[tool_changer]` ist die Nutzlast der Strecke und der
+Vorsteuerung das, was an der Kupplung hängt: das Werkzeug und das Teil darin, als ein Körper. Mit m_i, r_i und J_i der
+Masse, dem Schwerpunkt ab Mitte der Kupplung und dem Trägheitstensor um diesen Schwerpunkt:
+
+```text
+m = Σ m_i,   r = Σ m_i r_i / m,   J = Σ (J_i + m_i (|d_i|² E − d_i d_iᵀ)),   d_i = r_i − r
+```
+
+Das geht in die eigenen Nutzlastwerte der Maschine. Hat sie nur einen Wert für das Trägheitsmoment, um die Drehachse, bekommt sie
+es um diese Achse; hat sie drei, fehlen die Deviationsmomente. Während der Wechsler kuppelt, kommt das Werkzeug gleichmäßig in
+Zwanzigsteln dazu, wie das Teil, während der Greifer schließt.
+
+**Was die Kupplung hält**, im Koordinatensystem des Werkzeugs, mit a der Beschleunigung ihrer Mitte, g nach oben, ω und α der
+Drehgeschwindigkeit und Drehbeschleunigung des Werkzeugs:
+
+```text
+F = m (a + g + α × r + ω × (ω × r)),   M = r × F + J α + ω × (J ω)
+```
+
+`tool-coupling-force` und `tool-coupling-moment` halten das größte |F| und |M| des Zyklus gegen `max_force_n` und
+`max_moment_nm`. Die Beschleunigung ist die des simulierten Werkzeugs. Nennt der Hersteller Biege- und Drehmoment getrennt, folgt das
+Modell dem nicht: |M| gegen das kleinere der beiden liegt auf der sicheren Seite. Von Hand: 5 kg bei 10 m/s² quer und 1 g sind 70,0 N
+(`a_tool_taken_in_the_cycle_weighs_and_costs_time`).
+
+Nicht enthalten: das Spiel der Kupplung, der Stoß beim Kuppeln, ihre Luft- und Stromleitungen.
+
 ## Ein Produkt, das kippt oder rutscht
 
 `[payload.product]` (`gripper.rs`): mit F der Kraft, die die Masse des Produkts in dessen eigenem Koordinatensystem verlangt, kippt ein stehendes, wenn

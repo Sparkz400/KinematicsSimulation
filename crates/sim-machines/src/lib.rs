@@ -186,6 +186,14 @@ pub fn load_line(path: &Path) -> Result<sim_components::line::Line, String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// A cell file (`sim_components::cell::Cell::parse`), the files it names beside it.
+pub fn load_cell(path: &Path) -> Result<sim_components::cell::Cell, String> {
+    let text = files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let folder = path.parent().unwrap_or(Path::new("."));
+    sim_components::cell::Cell::parse(&text, &|m, c, s| line_parts(folder, m, c, s))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// A project file's text (`sim_components::project::Project::parse`), the files it names in `folder`.
 pub fn project_file(text: &str, folder: &Path) -> Result<sim_components::project::Project, String> {
     let file = |name: &str| files::read(beside(folder, name)?).map_err(|e| format!("{name}: {e}"));

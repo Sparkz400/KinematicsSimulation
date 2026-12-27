@@ -2003,8 +2003,6 @@ MoveC,0,0,0.5,0.5,0,0",
             ("F9\nG82 Z-5 R2", "program-error-p"),
             ("\nG81 Z-5 R2", "program-error-feed"),
             ("F9\nG83 Z-900 R0 Q0.000001", "program-error-size"),
-            // Nothing but dwells, a hundred thousand of them in every line.
-            ("F9\nG82 Z0 R0 P1 L100000\nG82 Z0 R0 P1 L100000", "program-error-size"),
             ("F9\nG81 Z-5 R2 Q1", "program-error-word"),
             ("F9\nG1 X5 R2", "program-error-word"),
             ("F9\nG1 X5 I2", "program-error-word"),
@@ -2147,11 +2145,14 @@ MoveC,0,0,0.5,0.5,0,0",
     }
 
     /// What a short text could hang or crash on: pecks below what is left of the depth's digits (each ended where it began),
-    /// and loops in one another by the thousand (each took its part of the stack).
+    /// dwells without end, and loops in one another by the thousand (each took its part of the stack).
     #[test]
     fn a_short_program_neither_hangs_nor_overflows() {
         let axes = [axis("x"), axis("y"), axis("z")];
-        assert!(gcode("F9\nG91 G83 X1 Z-10 R1e20 Q2", &axes, &[0.0; 3]).is_ok_and(|runs| !runs.is_empty()));
+        assert!(gcode("F9\nG91 G83 X1 Z-4 R10000000000000000 Q0.5", &axes, &[0.0; 3]).is_ok_and(|r| !r.is_empty()));
+        // Nothing but dwells, a hundred thousand of them in every line.
+        let error = gcode("F9\nG82 Z0 R0 P1 L100000\nG82 Z0 R0 P1 L100000", &axes, &[0.0; 3]).unwrap_err();
+        assert_eq!((error.line, error.key), (3, "program-error-size"));
         let nested = "FOR I = 1 TO 1\n".repeat(20_000) + &"ENDFOR\n".repeat(20_000);
         let error = krl(&format!("DEF p()\n{nested}END"), &axes, &[0.0; 3]).unwrap_err();
         assert_eq!((error.line, error.key), (52, "program-error-flow"));

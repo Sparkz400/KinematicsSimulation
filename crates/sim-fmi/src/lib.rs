@@ -291,7 +291,7 @@ pub fn is_registered(entry: &MachineEntry) -> bool {
 /// The machine of an FMU's resources: from `machine.toml` where it carries a machine file, else the registered one
 /// of that id.
 pub fn machine_of(resources: &std::path::Path, id: &str) -> Result<&'static MachineEntry, ConfigError> {
-    match std::fs::read_to_string(resources.join("machine.toml")) {
+    match sim_core::files::read_to_string(resources.join("machine.toml")) {
         Ok(text) => sim_machines::load_text(&text, id),
         Err(_) => sim_machines::find(id).ok_or_else(|| ConfigError::Missing(id.into())),
     }
@@ -603,7 +603,7 @@ fn library_in(folder: &std::path::Path) -> Result<(String, Vec<u8>), String> {
     let name = format!("{}{MODEL_IDENTIFIER}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let beside = folder.join(&name);
     let path = if beside.is_file() { beside } else { built_with(folder, &name).unwrap_or(beside) };
-    std::fs::read(&path).map(|bytes| (name, bytes)).map_err(|e| format!("{}: {e}", path.display()))
+    sim_core::files::read(&path).map(|bytes| (name, bytes)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The newest library cargo built for a program in `folder`: in `build/<package>/<hash>/out`, or in `deps` before 1.100. A test's

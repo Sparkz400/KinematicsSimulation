@@ -426,3 +426,35 @@ sim-cli project offer examples/project "Belt axis" --out offer.html
 ```sh
 sim-cli aas single-axis --motor 1FK2104-5AK --shell examples/shell.toml --out axis.aasx
 ```
+
+## Two robots in one space
+
+[`cell.toml`](cell.toml): two SCARA robots that face each other and take turns at the tray between them.
+
+```bash
+sim-cli cell examples/cell.toml
+```
+
+One row per robot and zone says how long it waits; `cell_clearance` is the smallest distance between any two of their bodies.
+Without the `[[zone]]` they collide.
+
+## A task that turns its part
+
+[`turning-task.toml`](turning-task.toml): two parts that lie at 15 degrees and are placed at 90 and at 0. It runs a motor search,
+so the test only plans it.
+
+```sh
+sim-cli compare-kinematics examples/turning-task.toml --machines delta-d4,delta-d3 --series 1FK2
+```
+
+## Contact with a person, and a tool changer
+
+[`contact.toml`](contact.toml) and [`tool-changer.toml`](tool-changer.toml) are to be appended to a copy of the single axis'
+config.
+
+```sh
+cat crates/machine-single-axis/default.toml examples/contact.toml > axis-contact.toml
+sim-cli contact single-axis --config axis-contact.toml
+cat crates/machine-single-axis/default.toml examples/tool-changer.toml > axis-changer.toml
+sim-cli verdicts single-axis --config axis-changer.toml
+```

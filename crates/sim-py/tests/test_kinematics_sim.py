@@ -961,6 +961,8 @@ def test_the_safety_distance_and_the_cabinet_are_findings(tmp_path):
     assert "safety.device =" not in missing and "safety.edition =" in missing
     with pytest.raises(ValueError):
         ks.stopping(config, category=3)
+    limits = {(r["quantity"], r["of"]): r for r in ks.contact_limits(config)["rows"]}
+    assert 0 < limits["contact_least_speed", "hand"]["value"] < 2
     levels = {r["quantity"]: r for r in ks.performance_level(config)["rows"]}
     assert levels["performance_level"]["limit"] == levels["required_performance_level"]["value"]
     rows = ks.accuracy(config, points=2, repeats=2, bands=2)["findings"]["rows"]

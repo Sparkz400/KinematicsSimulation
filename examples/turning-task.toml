@@ -1,0 +1,21 @@
+# A task that turns its part: picked as it lies on the belt, placed across in a tray (docs/user-guide.md, "From a task to a
+# machine"). Positions are x, y, z in m, z up; angles about z in degrees. The tool turns while it moves, the shortest
+# way round that the turning axis allows. A machine without a turning axis is refused with the reason.
+# sim-cli compare-kinematics examples/turning-task.toml --machines delta-d4,delta-d3
+lift_m = 0.025
+dwell_s = 0.05
+payload_kg = 1.0
+payload_inertia_kgm2 = 0.004   # [estimate] of the part about the turning axis: a box of 0.2 x 0.1 m and 1 kg
+rate_per_min = 60
+
+[[job]] # [chosen] two parts, laid one along and one across
+pick = [-0.12, 0.0, 0.0]
+place = [0.12, -0.05, 0.0]
+pick_deg = 15
+place_deg = 90
+
+[[job]]
+pick = [-0.12, 0.0, 0.0]
+place = [0.12, 0.05, 0.0]
+pick_deg = 15
+place_deg = 0

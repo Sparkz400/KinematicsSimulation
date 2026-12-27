@@ -1743,6 +1743,9 @@ fn first_mistakes_are_refused_with_what_was_meant() {
     refused(&["step", id, "--axis", "foo"], &format!("--axis-index 0 = {axis}"));
     refused(&["run", id, "--set", "mass.payload_kg"], "--set mass.payload_kg=3");
     refused(&["search", id, "--rank-by", "foo"], "foo");
+    // An effect and a fault it has not got: the ones it has.
+    refused(&["compare", id, "--effect", "foo"], "guide_friction");
+    refused(&["faults", id, "--fault", "foo"], "guide:friction");
     refused(&["report", id], "--out");
     for (command, option, file) in [
         ("report", "--out", "x.docx"),
@@ -2470,9 +2473,9 @@ fn compare(entry: &'static sim_core::MachineEntry) {
         let (peak, rms) = found.difference(t);
         let written = std::fs::read_to_string(&differences).unwrap();
         assert_eq!(written.lines().nth(1).unwrap(), format!("{torque},{torque_unit},{peak:.6e},{rms:.6e}"));
-        // An effect the config does not have is refused by name.
+        // An effect the config does not have is refused by name, with those it has.
         let out = cli(&["compare", entry.id, "--effect", "no_such_effect"]);
-        assert!(!out.status.success() && text(&out.stderr).contains("effects.no_such_effect"), "{}", text(&out.stderr));
+        assert!(!out.status.success() && text(&out.stderr).contains("no_such_effect ("), "{}", text(&out.stderr));
     }
 }
 

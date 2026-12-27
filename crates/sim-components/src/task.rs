@@ -32,10 +32,14 @@ pub struct Task {
     pub pick: [f64; 3],
     pub place: [f64; 3],
     pub more: Vec<Job>,
+    /// How the part lies at the pick and at the place of each job, turned about z, rad; empty where the task says nothing.
+    pub angles: Vec<[f64; 2]>,
     pub via: Vec<[f64; 3]>,
     pub lift_m: f64,
     pub dwell_s: f64,
     pub payload_kg: Option<f64>,
+    /// The part's moment of inertia about the tool's axis.
+    pub payload_inertia_kgm2: Option<f64>,
     pub cycle_time_s: Option<f64>,
     /// How near the tool has to be to its target when a dwell starts (the check "settling").
     pub accuracy_m: Option<f64>,
@@ -55,8 +59,8 @@ pub struct Task {
 }
 
 /// Why a task cannot be mapped onto a machine: a key ("task-axis-missing": the task moves along an axis the machine has
-/// not; "task-out-of-range": a pose beyond an axis's range; "task-origin": an origin of the wrong length;
-/// "task-payload": a payload on a machine whose config has none; "task-room": a room or a box for a machine whose place
+/// not; "task-turn-missing": it turns the part on a machine without an axis for that; "task-out-of-range": a pose beyond an axis's range; "task-origin": an origin of the wrong length;
+/// "task-payload": a payload, or its inertia, on a machine whose config has none; "task-room": a room or a box for a machine whose place
 /// in the 3D view is not known; "task-set": an assignment the config refuses; or the machine's own reason from
 /// `Machine::unreachable`) and what it concerns.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,8 +97,8 @@ fn aabb(key: &str, table: &toml::Table) -> Result<Aabb, String> {
 }
 
 impl Task {
-    /// A task file (TOML): `pick = [x, y, z]`, `place = [x, y, z]`, or several `[[job]]` tables with both; optional
-    /// `via = [[x, y, z], ...]` (one job only), `lift_m`, `dwell_s`, `payload_kg`, `cycle_time_s` or `rate_per_min`
+    /// A task file (TOML): `pick = [x, y, z]`, `place = [x, y, z]`, or several `[[job]]` tables with both, each with `pick_deg` and `place_deg` where the
+    /// part lies turned about z; optional `via = [[x, y, z], ...]` (one job only), `lift_m`, `dwell_s`, `payload_kg`, `payload_inertia_kgm2`, `cycle_time_s` or `rate_per_min`
     /// (parts, not cycles, where there are several jobs), `accuracy_m`, `life_h`, `max_power_w`, `[space]` and
     /// `[[forbidden]]` (`centre_m`, `size_m`, a forbidden box a `name`), `mount = "free"` or `[mount]` with `at_m` and
     /// `turn_deg` (a quarter turn or several), `[sizes]` of a dimension's config key = its value or `[least, most]`,
@@ -112,11 +116,14 @@ impl Task {
         let known = [
             "pick",
             "place",
+            "pick_deg",
+            "place_deg",
             "job",
             "via",
             "lift_m",
             "dwell_s",
             "payload_kg",
+            "payload_inertia_kgm2",
             "cycle_time_s",
             "rate_per_min",
             "accuracy_m",
@@ -136,17 +143,27 @@ impl Task {
             None => Ok(Vec::new()),
             Some(v) => v.as_array().cloned().ok_or(format!("{key}: a list of tables")),
         };
-        let mut jobs = tables("job")?
-            .iter()
-            .map(|job| {
-                let job = only("job", job, &["pick", "place"])?;
-                Ok((point("job.pick", job.get("pick"))?, point("job.place", job.get("place"))?))
-            })
-            .collect::<Result<Vec<Job>, String>>()?;
-        match (jobs.is_empty(), table.contains_key("pick") || table.contains_key("place")) {
-            (true, _) => jobs.push((point("pick", table.get("pick"))?, point("place", table.get("place"))?)),
+        let mut angles: Vec<[f64; 2]> = Vec::new();
+        let mut job = |of: &str, job: &toml::Table| -> Result<Job, String> {
+            let turn = |key: &str| match job.get(key) {
+                None => Ok(0.0),
+                Some(v) => number(v).map(f64::to_radians).ok_or(format!("{of}{key}: a number")),
+            };
+            angles.push([turn("pick_deg")?, turn("place_deg")?]);
+            let at = |key: &str| point(&format!("{of}{key}"), job.get(key));
+            Ok((at("pick")?, at("place")?))
+        };
+        let own = ["pick", "place", "pick_deg", "place_deg"];
+        let listed = tables("job")?;
+        let mut jobs =
+            listed.iter().map(|v| job("job.", only("job", v, &own)?)).collect::<Result<Vec<Job>, String>>()?;
+        match (jobs.is_empty(), own.iter().any(|key| table.contains_key(*key))) {
+            (true, _) => jobs.push(job("", &table)?),
             (false, true) => return Err("job, pick: one of them".into()),
             _ => {}
+        }
+        if angles.iter().flatten().all(|a| *a == 0.0) {
+            angles.clear();
         }
         let (pick, place) = jobs.remove(0);
         let cycle_time_s = match (scalar("cycle_time_s")?, scalar("rate_per_min")?) {
@@ -204,10 +221,12 @@ impl Task {
             pick,
             place,
             more: jobs,
+            angles,
             via,
             lift_m: scalar("lift_m")?.unwrap_or(0.0),
             dwell_s: scalar("dwell_s")?.unwrap_or(0.0),
             payload_kg: scalar("payload_kg")?,
+            payload_inertia_kgm2: scalar("payload_inertia_kgm2")?,
             cycle_time_s,
             accuracy_m: above("accuracy_m")?,
             life_h: above("life_h")?,
@@ -268,6 +287,45 @@ fn columns(machine: &dyn Machine) -> [Option<usize>; 3] {
     ["x", "y", "z"].map(|id| machine.axes().iter().position(|a| a.id == id && a.unit == "m"))
 }
 
+/// The axis that turns the tool about z.
+fn turning(machine: &dyn Machine) -> Option<usize> {
+    machine.axes().iter().position(|a| ["c", "rz"].contains(&a.id) && a.unit == "rad")
+}
+
+/// `angles` (rad), passed one after the other and round again, each with the whole turns added that make the way shortest
+/// among those within `min` .. `max`; the one that has no such place otherwise.
+fn shortest(angles: &[f64], [min, max]: [f64; 2]) -> Result<Vec<f64>, f64> {
+    use std::f64::consts::TAU;
+    // shortcut: four whole turns either way of the axis's middle, more once a cycle winds up further than that.
+    let middle = (min.max(-1e6) + max.min(1e6)) / 2.0;
+    let places = |angle: f64| -> Vec<f64> {
+        let near = angle - ((angle - middle) / TAU).round() * TAU;
+        let all = (-4..=4).map(|k| near + f64::from(k) * TAU);
+        all.filter(|a| *a >= min - 1e-9 && *a <= max + 1e-9).map(|a| a.clamp(min, max)).collect()
+    };
+    let all: Vec<Vec<f64>> =
+        angles.iter().map(|a| Some(places(*a)).filter(|p| !p.is_empty()).ok_or(*a)).collect::<Result<_, _>>()?;
+    let Some(starts) = all.first() else { return Ok(Vec::new()) };
+    // The shortest way to each place of each angle, from one place of the first; the way back to it closes the cycle.
+    let from = |start: f64| {
+        let mut ways = vec![(0.0, vec![start])];
+        for places in &all[1..] {
+            let to = |a: &f64| {
+                let on = ways.iter().map(|(length, way)| (length + (a - way[way.len() - 1]).abs(), way));
+                let (length, way) = on.min_by(|a, b| a.0.total_cmp(&b.0)).expect("a way to every place before");
+                (length, way.iter().copied().chain([*a]).collect::<Vec<f64>>())
+            };
+            ways = places.iter().map(to).collect();
+        }
+        let closed = ways.into_iter().map(|(length, way)| (length + (start - way[way.len() - 1]).abs(), way));
+        closed.min_by(|a, b| a.0.total_cmp(&b.0)).expect("at least one way")
+    };
+    // Of ways as long, the one that starts nearest the middle of the axis.
+    let length = |w: &(f64, Vec<f64>)| w.0 + 1e-9 * (w.1[0] - middle).abs();
+    let best = starts.iter().map(|s| from(*s)).min_by(|a, b| length(a).total_cmp(&length(b)));
+    Ok(best.expect("the first angle has a place").1)
+}
+
 /// Where a task lies on a machine: `Task::mount`, a free one as `Mount::Middle`.
 pub fn placed(entry: &MachineEntry, machine: &dyn Machine, task: &Task) -> Result<Placed, Refusal> {
     let count = machine.axes().len();
@@ -289,6 +347,9 @@ pub fn placed(entry: &MachineEntry, machine: &dyn Machine, task: &Task) -> Resul
                     origin[*i] = value;
                 }
             }
+            if let Some(c) = turning(machine).filter(|_| !task.angles.is_empty()) {
+                origin[c] = 0.0;
+            }
             Placed { origin, turn: -turn }
         }
         Mount::Middle | Mount::Free => Placed { origin: middle(), turn: 0.0 },
@@ -307,7 +368,8 @@ pub fn task_config(entry: &MachineEntry, cfg: &Config, task: &Task) -> Result<Co
 /// The config `cfg` (its parts put in, `machine` built from it) with a task's cycle in it at `at`: the start above the
 /// first pick, then per job down to the pick (the gripper closes: `payload` true, the dwell), up, across through the via
 /// points to above the place, down (it opens), up, and across to above the next pick. Each task position goes to the
-/// machine's axes of id "x", "y" and "z" in m; the other axes stay at the origin. Refused (`Refusal`) where a pose moves
+/// machine's axes of id "x", "y" and "z" in m, the part's angle to "c" or "rz" on the shortest way round its limits allow;
+/// the other axes stay at the origin. Angles that are all alike are how the gripper is bolted on and turn nothing. Refused (`Refusal`) where a pose moves
 /// along an axis the machine has not, lies beyond an axis's range, or is one the machine cannot go to
 /// (`Machine::unreachable`); and the payload set where the config has `mass.payload_kg`. The room and the boxes go to
 /// `[space]` and `obstacles` in the 3D view's coordinates, what the machine has to keep to its `[ratings]`. The
@@ -322,8 +384,38 @@ pub fn task_config_at(
     let refuse = |key: &'static str, detail: String| Refusal { key, detail };
     let config_error = |e: ConfigError| refuse("task-set", format!("{}: {}", e.key(), e.detail()));
     let (axes, columns) = (machine.axes(), columns(machine));
-    let pose = |p: [f64; 3]| -> Result<Vec<f64>, Refusal> {
+    let all = task.jobs();
+    // Per job where the turning axis stands at its pick and at its place.
+    let angles: Vec<f64> =
+        (0..all.len()).flat_map(|k| task.angles.get(k).copied().unwrap_or_default()).map(|a| a + at.turn).collect();
+    let turns = angles.iter().any(|a| {
+        let off = a - angles[0];
+        (off - (off / std::f64::consts::TAU).round() * std::f64::consts::TAU).abs() > 1e-9
+    });
+    let axis = turning(machine);
+    let stands: Vec<f64> = match axis {
+        // About a leaning tool a turn of "rz" alone is none about z.
+        Some(c) if turns && (0..axes.len()).all(|i| !["rx", "ry"].contains(&axes[i].id) || at.origin[i] == 0.0) => {
+            let from: Vec<f64> = angles.iter().map(|a| a + at.origin[c]).collect();
+            shortest(&from, [axes[c].min, axes[c].max]).map_err(|a| {
+                let detail = format!(
+                    "{} = {:.1}° ({:.1} .. {:.1}°)",
+                    axes[c].id,
+                    a.to_degrees(),
+                    axes[c].min.to_degrees(),
+                    axes[c].max.to_degrees()
+                );
+                refuse("task-out-of-range", detail)
+            })?
+        }
+        _ if turns => return Err(refuse("task-turn-missing", entry.id.into())),
+        _ => Vec::new(),
+    };
+    let pose = |p: [f64; 3], angle: Option<f64>| -> Result<Vec<f64>, Refusal> {
         let mut out = at.origin.clone();
+        if let Some((c, angle)) = axis.zip(angle) {
+            out[c] = angle;
+        }
         for (i, value) in quarter(p, at.turn).iter().enumerate() {
             match columns[i] {
                 Some(a) => out[a] += value,
@@ -356,12 +448,27 @@ pub fn task_config_at(
         }
         toml::Value::Table(s)
     };
-    let jobs = task
-        .jobs()
-        .into_iter()
-        .map(|(pick, place)| Ok([pose(pick)?, pose(up(pick))?, pose(up(place))?, pose(place)?]))
+    let jobs = all
+        .iter()
+        .enumerate()
+        .map(|(k, &(pick, place))| {
+            let [a, b] = [stands.get(2 * k).copied(), stands.get(2 * k + 1).copied()];
+            Ok([pose(pick, a)?, pose(up(pick), a)?, pose(up(place), b)?, pose(place, b)?])
+        })
         .collect::<Result<Vec<[Vec<f64>; 4]>, Refusal>>()?;
-    let via: Vec<Vec<f64>> = task.via.iter().map(|p| pose(*p)).collect::<Result<_, _>>()?;
+    // Through the via points the part turns by as much of its angle as of the way is done.
+    let way: Vec<[f64; 3]> =
+        std::iter::once(up(task.pick)).chain(task.via.iter().copied()).chain([up(task.place)]).collect();
+    let steps = way.windows(2).map(|w| (0..3).map(|i| (w[1][i] - w[0][i]).powi(2)).sum::<f64>().sqrt());
+    let done: Vec<f64> = steps
+        .scan(0.0, |sum, step| {
+            *sum += step;
+            Some(*sum)
+        })
+        .collect();
+    let whole = done[done.len() - 1].max(f64::MIN_POSITIVE);
+    let turned = |k: usize| Some(stands.first()? + (stands.get(1)? - stands[0]) * done[k] / whole);
+    let via: Vec<Vec<f64>> = task.via.iter().enumerate().map(|(k, p)| pose(*p, turned(k))).collect::<Result<_, _>>()?;
     let back: Vec<Vec<f64>> = via.iter().rev().cloned().collect();
     let mut cycle = Vec::new();
     for (k, [pick, above_pick, above_place, place]) in jobs.iter().enumerate() {
@@ -383,6 +490,19 @@ pub fn task_config_at(
         }
         Some(kg) if kg > 0.0 => return Err(refuse("task-payload", format!("{kg} kg"))),
         _ => {}
+    }
+    if let (Some(inertia), Some(_)) = (task.payload_inertia_kgm2, axis) {
+        // One number about the tool's axis, or those about x, y, z (and their products).
+        let key = crate::tool_changer::payload_key(&out, "payload_inertia_kgm2");
+        let key = key.ok_or_else(|| refuse("task-payload", format!("payload_inertia_kgm2 = {inertia}")))?;
+        let value = match out.f64s(&key) {
+            Ok(mut all) if all.len() > 2 => {
+                all[2] = inertia;
+                list(&all)
+            }
+            _ => toml::Value::Float(inertia),
+        };
+        out.set(&key, value).map_err(config_error)?;
     }
     let kept = [
         ("ratings.settling_tolerance_m", task.accuracy_m),
@@ -422,4 +542,37 @@ pub fn task_config_at(
         out.set_text(assignment).map_err(config_error)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From 170 to -170 degrees it is 20 degrees over the back where the axis goes to 200 and 340 the other way round where
+    /// it stops at 180. Three places 120 degrees apart need 480 degrees in a round either way: 120 + 120 + 240 back. An
+    /// angle of 270 is -90 on an axis of +-180, and none on one of +-45.
+    #[test]
+    fn the_shortest_way_round_keeps_the_axis_limits() {
+        let way = |angles: &[f64], end: f64| {
+            let angles: Vec<f64> = angles.iter().map(|a| a.to_radians()).collect();
+            let at = shortest(&angles, [-end.to_radians(), end.to_radians()]).ok()?;
+            let round = at.iter().chain([&at[0]]).collect::<Vec<_>>();
+            let length: f64 = round.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+            assert!(at.iter().all(|a| a.abs() <= end.to_radians()));
+            Some(length.to_degrees().round())
+        };
+        assert_eq!((way(&[170.0, -170.0], 200.0), way(&[170.0, -170.0], 180.0)), (Some(40.0), Some(680.0)));
+        assert_eq!(way(&[0.0, 120.0, 240.0], 360.0), Some(480.0));
+        assert_eq!((way(&[0.0, 270.0], 180.0), way(&[0.0, 270.0], 45.0)), (Some(180.0), None));
+    }
+
+    /// Angles per job, in degrees in the file and rad in the task; a file without any has none.
+    #[test]
+    fn a_job_says_how_its_part_lies() {
+        let task = Task::parse("[[job]]\npick = [0, 0, 0]\nplace = [1, 0, 0]\nplace_deg = 90\n").unwrap();
+        assert_eq!(task.angles, [[0.0, std::f64::consts::FRAC_PI_2]]);
+        assert!(Task::parse("pick = [0, 0, 0]\nplace = [1, 0, 0]").unwrap().angles.is_empty());
+        let wrong = Task::parse("pick = [0, 0, 0]\nplace = [1, 0, 0]\npick_deg = \"left\"").unwrap_err();
+        assert_eq!(wrong, "pick_deg: a number");
+    }
 }

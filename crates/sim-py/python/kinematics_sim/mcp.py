@@ -1140,6 +1140,19 @@ async def line_of_machines(line_toml: str, size: bool = False, full_s: float | N
 
 
 @_tool
+async def cell_of_robots(cell_toml: str, time_s: float | None = None, ctx: Context | None = None) -> dict[str, Any]:
+    """Several robots in one space: the smallest distance between any two over their cycles, with the bodies and the time, and
+    how long each waits for the zones only one may be in at a time. `cell_toml` is a cell file's text, e.g.
+    `time_s = 30\nmin_clearance_m = 0.05\n[[robot]]\nname = "left"\nmachine = "SESSION"\nbase_m = [0, 0, 0]\n[[robot]]\nname = "right"\nmachine = "SESSION"\nbase_m = [1.2, 0, 0]\nturn_deg = 180\nstart_s = 0.4\n[[zone]]\nname = "middle"\ncentre_m = [0.6, 0, 0]\nsize_m = [0.3, 1, 1]\nrobots = ["left", "right"]`;
+    `machine` is a session or a machine id; its cycle is the one it repeats. A robot needs a stop outside the zones to wait
+    at. The distance holds for these cycle and starting times; only a zone keeps two robots apart whatever their timing."""
+    if time_s is not None and time_s > 600:
+        raise ToolError("time_s: at most 600")
+    r = await _call(ctx, "cell", ks.cell, cell_toml, configs=dict(_sessions), folder=None, time_s=time_s)
+    return _findings(r)
+
+
+@_tool
 async def check_project(
     project_toml: str,
     offer: str | None = None,
@@ -1217,6 +1230,17 @@ async def performance_level(session: str) -> dict[str, Any]:
     or fault_exclusion; or the maker's pfh_per_h). No safety proof. The notes name
     every setting that was not given: ask the user for those, do not invent them."""
     return _findings(ks.performance_level(_config(session)))
+
+
+@_tool
+async def contact_limits(session: str, bands: int = 0, ctx: Context | None = None) -> dict[str, Any]:
+    """How fast the tool may hit each region of a person's body along the cycle (ISO/TS 15066, transient contact), where the
+    cycle is faster, and how long it takes held to it (contact_held_time). Settings: [body_contact] (area_m2, 0: the pressure is
+    not judged; mass "inertia" or "half" with moving_mass_kg and tool_mass_kg). An estimate at the tool point that replaces
+    no measurement of force and pressure; say so. Ask the user for the contact area, do not invent it."""
+    _at_most("bands", bands, MAX_BANDS)
+    r = await _call(ctx, "contact_limits", ks.contact_limits, _config(session), bands=bands)
+    return _findings(r)
 
 
 @_tool
@@ -1308,7 +1332,8 @@ async def design_machine(
     """A machine for a task: sizes, place, pace and motors searched together, three proposals (lightest, fastest, most
     economical). `task_toml` is a task file's text, positions in m, z up, e.g.
     `pick = [-0.15, 0, 0]\nplace = [0.15, 0, 0]\nlift_m = 0.025\ndwell_s = 0.035\npayload_kg = 1.0\nrate_per_min = 90\nmount = "free"`;
-    also accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
+    also pick_deg and place_deg (how the part lies about z, turned on the way; needs a machine with a turning axis),
+    payload_inertia_kgm2, accuracy_m, life_h, max_power_w, [[job]], [space] and [[forbidden]] (centre_m, size_m), [sizes]. `machines` are
     ids (default: every one that can be sized); a `series` such as "1FK2" makes it faster. `save_as` keeps the proposals as
     sessions NAME-lightest, NAME-fastest and NAME-economical."""
     _check_files(_toml_file_settings(task_toml), "")  # `set` is written into every machine's config, which reads the file

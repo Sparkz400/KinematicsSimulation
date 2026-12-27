@@ -1,4 +1,5 @@
-//! `line FILE`: several machines at the same belts (`sim_components::line`).
+//! `line FILE`: several machines at the same belts (`sim_components::line`). `cell FILE`: several robots in one space
+//! (`sim_components::cell`).
 
 use super::{Args, Failure, MOST, io, judged, output, write_file};
 use sim_components::line::{Line, Outcome, Running, sized};
@@ -33,6 +34,23 @@ fn above(args: &Args, name: &str) -> Result<Option<f64>, Failure> {
         Some(v) if v <= 0.0 => Err(Failure("cli-error-bad-argument", format!("{name} {v}"))),
         v => Ok(v),
     }
+}
+
+pub(super) fn cell(args: &Args, tr: &Translations) -> Result<(), Failure> {
+    let file = args.positional(1).ok_or(Failure("cli-usage", String::new()))?;
+    let wrong = |e: String| Failure("cli-error-bad-argument", e);
+    let mut cell = sim_machines::load_cell(Path::new(file)).map_err(wrong)?;
+    cell.time = above(args, "--time")?.unwrap_or(cell.time).min(3600.0);
+    let found = cell.study().map_err(wrong)?;
+    let mut out = output(args, "--out")?;
+    out.write_all(found.csv().as_bytes()).and_then(|()| out.flush()).map_err(io)?;
+    found.note_texts(tr).iter().for_each(|line| eprintln!("{line}"));
+    if let Some(path) = args.option("--report") {
+        let report = found.report(file, None, tr);
+        write_file(path, &report.file(path, args.option("--lang").unwrap_or("en"))?)?;
+    }
+    judged(found.passed());
+    Ok(())
 }
 
 pub(super) fn line(args: &Args, tr: &Translations) -> Result<(), Failure> {

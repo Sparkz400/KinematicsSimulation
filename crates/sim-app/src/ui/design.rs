@@ -381,6 +381,8 @@ pub(super) fn form(ui: &mut Ui, model: &Model, task: &mut TaskForm, all: bool) {
             };
             number("ui-design-payload", &mut task.payload_kg, 1.0, (0.0, 1e3), 0.05);
             number("ui-design-rate", &mut task.per_min, 1.0, (0.1, 1e3), 1.0);
+            number("ui-design-pick-turn", &mut task.pick_deg, 1.0, (-360.0, 360.0), 1.0);
+            number("ui-design-place-turn", &mut task.place_deg, 1.0, (-360.0, 360.0), 1.0);
             number("ui-design-lift", &mut task.lift_m, 1e3, (0.0, 1e4), 1.0);
             number("ui-design-dwell", &mut task.dwell_s, 1.0, (0.0, 100.0), 0.005);
             if all {

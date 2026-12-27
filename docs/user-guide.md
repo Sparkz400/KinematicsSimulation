@@ -709,6 +709,8 @@ The classic optimum (5.2) needs the least torque but fails: the motor would have
 | `pick`, `place` | x, y, z in m from each machine's origin, z up |
 | `lift_m` | How far the tool lifts above pick and place |
 | `dwell_s` | How long the gripper acts at pick and at place |
+| `pick_deg`, `place_deg` | How the part lies about z at the pick and has to lie at the place, degrees; also per `[[job]]`. The tool turns while it moves, the shortest way round that the turning axis's limits leave. A machine without a turning axis is refused (`task-turn-missing`). Left out: no turn |
+| `payload_inertia_kgm2` | The part's inertia about the turning axis, put into the config's payload inertia. On an arm it is about the part's own centre |
 | `payload_kg` | The payload, put into each config's `mass.payload_kg` (refused on a machine whose config has none) |
 | `cycle_time_s` or `rate_per_min` | The target: one pick and one place in this time; `meets` says whether the best candidate passes and is that fast |
 | `via` | Optional points the way across passes through (the `via` of `[[cycle.segment]]`) |
@@ -749,7 +751,7 @@ The task file is the one of `compare-kinematics` with these keys more:
 
 | Key | Meaning |
 | --- | --- |
-| `[[job]]` with `pick`, `place` | Several jobs, done one after the other, in place of `pick` and `place` |
+| `[[job]]` with `pick`, `place`, `pick_deg`, `place_deg` | Several jobs, done one after the other, in place of `pick` and `place` |
 | `accuracy_m` | How near to its target the tool has to be when a dwell starts (`settling`) |
 | `life_h` | The life the guides, gearboxes and bearings have to reach |
 | `max_power_w` | The most mean power from the supply (`supply-power`) |
@@ -2156,6 +2158,25 @@ how often it is tested and by what. The keys are in
 **An estimate for the layout, no proof:** software, systematic failures and the validation are not looked at. In the app it is in the tab
 Commissioning, in Python `performance_level`, over MCP `performance_level`.
 
+### How fast may it hit a person?
+
+`sim-cli contact MACHINE` answers it for a robot that works beside people without a fence. It takes the hit as two bodies and a
+spring: the machine with what it weighs at the tool in the direction it moves, the person's body part with its own mass and
+stiffness. The speed permitted is F / sqrt(mu k), with 1/mu = 1/m_H + 1/m_R. What the machine weighs comes from its own
+masses at every pose of the cycle (`body_contact.mass = "inertia"`, the drives' rotors included), or is half the moving mass and the
+load (`"half"`), the simple form of the standard. With `body_contact.area_m2`, the area that touches first, the pressure is
+judged too.
+
+Per body region it prints the fastest the tool goes against what is permitted there, how long it is too fast, and how long the
+cycle would take if it were slowed down to the permitted speed wherever it is above it. Without your own values it takes ten
+regions from the DGUV information sheet FB HM-080 (August 2017, table A.2) with the stiffnesses and masses printed in
+arXiv 2311.13814 (table 1). The head is not in it: a moving machine may not hit it. Your own
+regions stand in [`[[body_contact.region]]`](config-reference.md#contact-with-a-person), see [`examples/contact.toml`](../examples/contact.toml).
+
+**It is an estimate for the layout and does not replace the measurement** of force and pressure on the finished machine, nor the risk
+assessment. Judged is the tool point alone, not an elbow; a clamped hand is not judged. In the app it is in the tab
+Commissioning, in Python and over MCP `contact_limits`.
+
 ### How exactly the machine has to be built
 
 `sim-cli tolerances delta-linear` answers how far the tool stands off because no rod is exactly as long as on the drawing, no zero is set exactly, no joint sits exactly in its place and no axis is exactly square. It draws 2000 machines within
@@ -2354,6 +2375,43 @@ Conveyor: picks, tracking error during the grip along the belt, parts missed 63.
 - With `conveyor.ramp_s` the belt speeds up first; parts are picked during the ramp too, met where they are with their speed then.
 - With input shaping the passes are planned for the shaped setpoint: the part a mean shaper delay ahead and grip and release longer by the shaper, so the gripper closes while the shaped setpoint is on the part.
 - With a [`[conveyor.source]`](config-reference.md#conveyor) table the parts come at random, lie anywhere across the belt, are of several kinds that go to different places, and are seen by a camera that is off by a little.
+
+### A tool changer
+
+A machine that changes its tool in the cycle has `[tool_changer]` in its config: each tool with its mass, its centre of mass and its
+inertia, and the time it takes to couple. A segment takes a tool with `tool = "name"` and puts it down with `tool = ""` where
+it stops, as `payload` does with the part. From then on the drives, the feedforward and the energy carry the tool and what it holds.
+One tool has to be put down before the next is taken, and neither with a part in it. With `max_force_n` and `max_moment_nm`,
+the rating of the coupling's maker, the verdicts `tool-coupling-force` and `tool-coupling-moment` say whether it holds.
+[`examples/tool-changer.toml`](../examples/tool-changer.toml) has two tools; the keys are in the
+[config reference](config-reference.md#tool-changer), the equations in the [model reference](model-reference.md#a-tool-changer).
+
+### Several robots in one space
+
+`sim-cli cell CELL.toml` lets several machines that stand in one space run their cycles side by side. It gives the smallest distance
+between any two of them with the time and the two bodies, and how long each waits for the zones that only one may be in at
+a time.
+
+```text
+$ sim-cli cell examples/cell.toml
+```
+
+| Key | Meaning |
+| --- | --- |
+| `time_s` | How long they run, 60 s where left out; `--time` in its place |
+| `min_clearance_m` | What two robots have to keep; closer, or touching, is a failure and exit code 1 |
+| `[[robot]]` with `name`, `machine`, `config`, `set` | A machine by its id or file, with its config and changed values, as in a line |
+| `base_m`, `turn_deg` | Where its own zero stands in the space, and how far it is turned about z |
+| `start_s` | When it starts its first cycle |
+| `[[zone]]` with `name`, `centre_m`, `size_m`, `robots` | A box only one of the robots named may be in |
+
+Each cycle is simulated once as it repeats, then all run side by side. A robot asks for a zone at the last stop of its cycle
+outside it, for every zone it passes until its next stop outside, and the first to ask goes first. So two robots never block each
+other for good. A robot that never stops outside a zone cannot wait, and the command says so. A zone is free again when the last
+body has left it.
+
+**The distance holds for these cycle and starting times.** Only a zone keeps two robots apart whatever their timing. Frames and
+cables are not looked at. In Python it is `cell`, over MCP `cell_of_robots`; the app does not have it.
 
 ### A line of several machines
 

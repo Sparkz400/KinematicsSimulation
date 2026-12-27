@@ -40,6 +40,12 @@ pub(super) fn tab(ui: &mut Ui, model: &Model, inputs: &mut Inputs, actions: &mut
     result(ui, model, ViewJob::Performance, form, actions);
 
     ui.separator();
+    head(ui, model, "contact-title", "ui-practice-contact-hint");
+    settings(ui, model, "body_contact", actions);
+    run(ui, model, ViewJob::Contact, "ui-practice-contact-run", actions);
+    result(ui, model, ViewJob::Contact, form, actions);
+
+    ui.separator();
     head(ui, model, "electrics-title", "ui-practice-electrics-hint");
     settings(ui, model, "wiring", actions);
     settings(ui, model, "cabinet", actions);

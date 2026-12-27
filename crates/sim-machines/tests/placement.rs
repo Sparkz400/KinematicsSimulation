@@ -153,3 +153,53 @@ fn a_symmetric_task_lands_in_the_middle_of_the_delta() {
     assert!(after.energy < before.energy, "{before:?} {after:?}");
     assert_eq!(&standing(entry, &found.config).unwrap(), after);
 }
+
+/// A part turned from 0 to 180 degrees between two places 20 mm apart, on a delta with a turning axis of 30 rad/s,
+/// 600 rad/s^2 and 30000 rad/s^3: the S-curve reaches its speed (30 (30 / 600 + 600 / 30000) = 2.1 rad < pi) and takes
+/// pi / 30 + 30 / 600 + 600 / 30000 = 0.174720 s, longer than the 20 mm do: the turn sets the time of the way across, and
+/// of the way back. The cycle is longer by both differences. The part's 0.02 kg m2 in place of 0.005 ask the turning motor
+/// for 0.015 * 600 / 8 = 1.125 N m more behind its gearbox of 8.
+#[test]
+fn a_part_turned_on_its_way_takes_the_turns_time_and_torque() {
+    let entry = find("delta-d4").unwrap();
+    let near = "pick = [0.0, 0.0, 0.0]\nplace = [0.02, 0.0, 0.0]\nlift_m = 0.02\n";
+    let on = |more: &str| task_config(entry, &entry.config(), &Task::parse(&format!("{near}{more}")).unwrap()).unwrap();
+    let times = |cfg: &Config| {
+        let machine = (entry.build)(cfg).unwrap();
+        sim_components::control::CyclePlan::of(cfg, machine.as_ref()).unwrap().unwrap()
+    };
+    let (straight, turned) = (on(""), on("place_deg = 180\npayload_inertia_kgm2 = 0.02\n"));
+    let across = |cfg: &Config| times(cfg).legs()[2].mv.duration();
+    let hand = std::f64::consts::PI / 30.0 + 30.0 / 600.0 + 600.0 / 30000.0;
+    assert!((hand - 0.174720).abs() < 1e-6 && (across(&turned) - hand).abs() < 1e-6, "{} {hand}", across(&turned));
+    assert!(across(&straight) < 0.9 * hand, "{}", across(&straight));
+    let saved = times(&turned).time(1.0) - times(&straight).time(1.0);
+    assert!(saved > 1.5 * (hand - across(&straight)), "{saved}");
+    let torque = |cfg: &Config| {
+        let machine = (entry.build)(cfg).unwrap();
+        let mut out = vec![0.0; machine.motors().len()];
+        machine.feedforward_torque(&sim_core::testkit::mid_pose(machine.as_ref()), &[0.0, 0.0, 0.0, 600.0], &mut out);
+        out[3]
+    };
+    assert!((torque(&turned) - torque(&straight) - 1.125).abs() < 1e-9, "{}", torque(&turned) - torque(&straight));
+    // The whole simulated cycle turns the part and is longer by as much as the plan says.
+    let run = |cfg: &Config| analysis::analyse_cycle(&mut Sim::new(entry, cfg).unwrap()).unwrap().duration;
+    assert!((run(&turned) - run(&straight) - saved).abs() < 0.02);
+}
+
+/// A machine turned by a quarter turn sees a part at 30 degrees at 30 - 90 = -60. One without an axis for it refuses a turn
+/// and says so; a gripper bolted on at 90 degrees for pick and place alike needs none.
+#[test]
+fn a_machine_without_a_turning_axis_refuses_to_turn_the_part() {
+    let task = |more: &str| Task::parse(&format!("{TASK}{more}")).unwrap();
+    let delta = find("delta-d3").unwrap();
+    let refused = task_config(delta, &delta.config(), &task("place_deg = 90\n")).unwrap_err();
+    assert_eq!((refused.key, refused.detail.as_str()), ("task-turn-missing", "delta-d3"));
+    assert!(task_config(delta, &delta.config(), &task("pick_deg = 90\nplace_deg = 450\n")).is_ok());
+    let entry = find("delta-d4").unwrap();
+    let mut turned = task("pick_deg = 30\nplace_deg = 0\n");
+    turned.mount = Mount::At([0.0, 0.0, 0.9], std::f64::consts::FRAC_PI_2);
+    let cfg = task_config(entry, &entry.config(), &turned).unwrap();
+    let at = |i: usize| cfg.array("cycle.segment").unwrap()[i]["target"][3].as_float().unwrap().to_degrees();
+    assert!((at(0) + 60.0).abs() < 1e-9 && (at(3) + 90.0).abs() < 1e-9, "{} {}", at(0), at(3));
+}

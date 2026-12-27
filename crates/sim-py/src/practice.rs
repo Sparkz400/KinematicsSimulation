@@ -50,6 +50,10 @@ pub(super) fn save(
 fn told(py: Python<'_>, config: &PyConfig, found: &Findings, lang: &str, report: Option<&str>) -> PyResult<Py<PyDict>> {
     let tr = translations(lang, config.entry);
     save(config, found.title, found.blocks(&tr), found.passed(), lang, report)?;
+    as_dict(py, found, &tr)
+}
+
+pub(super) fn as_dict(py: Python<'_>, found: &Findings, tr: &sim_core::Translations) -> PyResult<Py<PyDict>> {
     let rows = PyList::empty(py);
     for r in &found.rows {
         let row = PyDict::new(py);
@@ -69,7 +73,7 @@ fn told(py: Python<'_>, config: &PyConfig, found: &Findings, lang: &str, report:
     let out = PyDict::new(py);
     out.set_item("rows", rows)?;
     out.set_item("passed", found.passed())?;
-    out.set_item("notes", found.note_texts(&tr))?;
+    out.set_item("notes", found.note_texts(tr))?;
     Ok(out.unbind())
 }
 
@@ -203,6 +207,20 @@ pub(super) fn performance_level(
     studied(py, config, Study::Performance, How::default(), report, lang)
 }
 
+/// How fast the tool may hit a person, by body region, along the cycle.
+#[pyfunction]
+#[pyo3(signature = (config, *, bands=0, seed=1, report=None, lang="en"))]
+pub(super) fn contact_limits(
+    py: Python<'_>,
+    config: &PyConfig,
+    bands: usize,
+    seed: u64,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    studied(py, config, Study::Contact, How { samples: bands, seed, ..How::default() }, report, lang)
+}
+
 /// The stability of all motors' loops together, at each pose of the cycle.
 #[pyfunction]
 #[pyo3(signature = (config, *, report=None, lang="en"))]
@@ -322,7 +340,7 @@ pub(super) fn measure(
 
 /// What was left out or taken for granted (a length unit the file does not name) comes as a warning.
 fn read_step(py: Python<'_>, path: &Path) -> PyResult<step::Model> {
-    let bytes = std::fs::read(path).map_err(|e| wrong(format!("{}: {e}", path.display())))?;
+    let bytes = sim_core::files::read(path).map_err(|e| wrong(format!("{}: {e}", path.display())))?;
     let model = step::read(&bytes, step::TOLERANCE_M)
         .map_err(|e| wrong(format!("{}: {} {}", path.display(), e.key, e.detail)))?;
     let mut tr = sim_core::Translations::default();

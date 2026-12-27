@@ -3983,12 +3983,14 @@ fn the_commissioning_tab_sizes_and_matches() {
         study.findings.rows.iter().any(|r| r.quantity == "safety_distance" && r.of == "scanner" && r.value > 0.85)
     };
     assert!(shown(&d));
-    // The other studies of the tab, the stops with a band of two runs.
+    // The other studies of the tab from the top down (scrolled up, a button may stop behind the tabs), the stops with a
+    // band of two runs.
     d.state_mut().model.inputs.practice.samples = 2;
     d.settle();
     for (key, kind, quantity) in [
         ("ui-practice-stop-run", ViewJob::Stop, "stopping_time"),
         ("ui-practice-performance-run", ViewJob::Performance, "performance_level"),
+        ("ui-practice-contact-run", ViewJob::Contact, "contact_speed"),
         ("ui-practice-accuracy-run", ViewJob::Accuracy, "tool_accuracy"),
     ] {
         press(&mut d, key);

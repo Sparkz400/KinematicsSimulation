@@ -4055,6 +4055,34 @@ lost part.
 Left out: the part's own give, the shift of its weight across the grip in the tool's moment (m g u), jaws that close
 unevenly, jaws that run on into the gap a lost part leaves, and the energy that moves the gripper (compressed air, its drive).
 
+## A tool changer
+
+Source: [`tool_changer.rs`](../crates/sim-components/src/tool_changer.rs). With `[tool_changer]` the payload of the plant and of the
+feedforward is what hangs on the coupling: the tool and the part it holds, as one body. With m_i, r_i and J_i the mass, the centre
+from the coupling's middle and the inertia about that centre of each:
+
+```text
+m = sum m_i,   r = sum m_i r_i / m,   J = sum (J_i + m_i (|d_i|² E − d_i d_iᵀ)),   d_i = r_i − r
+```
+
+These go into the machine's own payload values. A machine that has one value for the inertia, about the turning axis, gets it about
+that axis; one that has three gets no products of inertia. While the changer couples, the tool comes on evenly in twentieths, as
+the part does while the gripper acts.
+
+**What the coupling holds**, in the tool's own frame, with a the acceleration of its middle, g upwards, ω and α the tool's turning speed and
+acceleration:
+
+```text
+F = m (a + g + α × r + ω × (ω × r)),   M = r × F + J α + ω × (J ω)
+```
+
+`tool-coupling-force` and `tool-coupling-moment` judge the largest |F| and |M| of the cycle against `max_force_n` and
+`max_moment_nm`. The acceleration is that of the simulated tool. A maker who rates bending and torsion apart is not
+followed: |M| against the smaller of the two is on the safe side. By hand: 5 kg at 10 m/s² across and 1 g are 70.0 N
+(`a_tool_taken_in_the_cycle_weighs_and_costs_time`).
+
+Left out: the play of the coupling, the shock of coupling, and its air and power lines.
+
 ## A product that tips or slips
 
 `[payload.product]` (`gripper.rs`): with F the force the product's mass asks for in its own frame, one that stands tips when

@@ -1,0 +1,25 @@
+# Two SCARA robots that face each other and place on the same tray in turn (sim-cli cell examples/cell.toml). Every value
+# here is ours, to be replaced by yours. [chosen]
+time_s = 30.0             # how long the cycles run side by side
+min_clearance_m = 0.02    # what any two bodies of two robots have to keep
+
+[[robot]] # [chosen] each stands with its own zero at base_m, turned about z
+name = "left"
+machine = "scara"
+config = "../crates/machine-joint-kit/config/scara-tool.toml"
+base_m = [0.0, 0.0, 0.0]
+
+[[robot]]
+name = "right"
+machine = "scara"
+config = "../crates/machine-joint-kit/config/scara-tool.toml"
+base_m = [0.8, 0.5, 0.0]
+turn_deg = 180
+start_s = 0.2             # starts its first cycle this much later
+
+# Only one robot at a time may be in it. It waits where its cycle stands still outside, before it goes in.
+[[zone]] # [chosen]
+name = "tray"
+centre_m = [0.4, 0.25, 0.0]
+size_m = [0.3, 0.3, 2.0]
+robots = ["left", "right"]

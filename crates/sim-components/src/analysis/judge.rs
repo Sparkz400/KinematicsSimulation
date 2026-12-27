@@ -217,6 +217,19 @@ pub const RATINGS_BEYOND_DEFAULT: &[&str] = &[
     "stop_logic.test_channel_mttfd_years",
     "stop_logic.tests_per_demand",
     "stop_logic.fault_exclusion",
+    // How fast the tool may hit a person (`contact`).
+    "body_contact",
+    "body_contact.area_m2",
+    "body_contact.mass",
+    "body_contact.moving_mass_kg",
+    "body_contact.tool_mass_kg",
+    "body_contact.region",
+    // A changer and its tools (`tool_changer`).
+    "tool_changer",
+    "tool_changer.couple_s",
+    "tool_changer.max_force_n",
+    "tool_changer.max_moment_nm",
+    "tool_changer.tool",
     "stop_output",
     "stop_output.pfh_per_h",
     "stop_output.category",
@@ -1093,6 +1106,16 @@ pub fn verdicts(cfg: &Config, load: &CycleLoad) -> Result<Vec<Verdict>, ConfigEr
     }
     if let (Some(wave), Some(liquid)) = (load.liquid_wave, crate::liquid::Liquid::from_config(cfg)?) {
         out.push(at_most("liquid-spill", None, wave, liquid.limit()));
+    }
+    if let Some([force, moment]) = load.tool_coupling {
+        for (check, value, key) in [
+            ("tool-coupling-force", force, "tool_changer.max_force_n"),
+            ("tool-coupling-moment", moment, "tool_changer.max_moment_nm"),
+        ] {
+            if cfg.get(key).is_ok() {
+                out.push(at_most(check, None, value, cfg.positive(key)?));
+            }
+        }
     }
     if let Some([slip, placed]) = load.grip {
         for (check, value, key) in

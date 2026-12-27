@@ -89,6 +89,11 @@ struct Segment {
     /// With effects.gripper_time: how long the gripper takes to come to `payload` (`Gripper`), ticks; 0 without.
     #[serde(default)]
     grip_ticks: u64,
+    /// With `[tool_changer]`: the tool on it once this segment has arrived (0: none), and how long it couples, ticks.
+    #[serde(default)]
+    tool: usize,
+    #[serde(default)]
+    couple_ticks: u64,
     /// With `via`: the path to the target, planned where the segment starts (see `via_pieces`): by `path::plan`, or
     /// with `profile.cycle_timing = "time_optimal"` by `path::plan_time_optimal`.
     path: Option<Vec<Piece>>,
@@ -119,8 +124,9 @@ impl Segment {
 
     /// Whether something happens at its target, for which the tool has to be there: a dwell, the gripper (the payload is
     /// `attached` now or not), a press, a valve's command or a wait for its sensors.
-    fn acts(&self, attached: bool) -> bool {
+    fn acts(&self, attached: bool, tool: usize) -> bool {
         self.dwell_ticks > 0
+            || self.tool != tool
             || self.payload != attached
             || self.press.is_some()
             || !self.valves.is_empty()
@@ -384,6 +390,12 @@ pub struct Controller {
     /// (`payload_share`). A length of 0, as a snapshot from before has it, is a step at the end.
     #[serde(default)]
     grip_span: (f64, f64),
+    /// `[tool_changer]`: the tool on it (0: none), and the change under way: the tick it is done at, the tool it then has,
+    /// its start and length, s.
+    #[serde(default)]
+    tool: usize,
+    #[serde(default)]
+    tooling: Option<(u64, usize, f64, f64)>,
     /// The ticks of the dwell under way (`dwell_progress`): its segment's `dwell_s`, or the gripper's time if longer.
     #[serde(default)]
     dwell_ticks: u64,
@@ -660,6 +672,8 @@ impl Controller {
             valves: machine.valves().into_iter().map(|(_, command)| command).collect(),
             gripping: None,
             grip_span: (0.0, 0.0),
+            tool: 0,
+            tooling: None,
             dwell_ticks: 0,
             drives: Vec::new(),
             set_pos: vec![0.0; axes],
@@ -963,6 +977,11 @@ impl Controller {
         let force_control = press::ForceControl::from_config(cfg, workpiece.as_ref())?;
         let liquid = crate::liquid::Liquid::from_config(cfg)?;
         let gripper = crate::gripper::Gripper::from_config(cfg)?;
+        let tools = match crate::tool_changer::names(cfg)? {
+            Some(names) => Some((names, cfg.non_negative("tool_changer.couple_s")?)),
+            None => None,
+        };
+        let mut named: Vec<Option<usize>> = Vec::new();
         for (i, segment) in cfg.array("cycle.segment")?.iter().enumerate() {
             let bad = || ConfigError::Invalid(format!("cycle.segment[{i}]"));
             let number = |v: &toml::Value| v.as_float().or_else(|| v.as_integer().map(|i| i as f64));
@@ -1036,11 +1055,23 @@ impl Controller {
             let grip_ticks = gripper
                 .map_or(0.0, |g| ((if payload { g.close_s } else { g.open_s }) / profile_cycle - 1e-9).ceil())
                 as u64;
+            let tool = match (segment.get("tool"), &tools) {
+                (None, _) => None,
+                (Some(_), None) => return Err(ConfigError::Missing("tool_changer".into())),
+                (Some(name), Some((names, _))) => {
+                    let place = |name: &str| names.iter().position(|n| n == name).map(|p| p + 1);
+                    let of = name.as_str().and_then(|name| if name.is_empty() { Some(0) } else { place(name) });
+                    Some(of.ok_or_else(|| ConfigError::Invalid(format!("cycle.segment[{i}].tool")))?)
+                }
+            };
+            named.push(tool);
             segments.push(Segment {
                 valves,
                 wait,
                 target,
                 grip_ticks,
+                tool: 0,
+                couple_ticks: 0,
                 dwell_ticks: (segment
                     .get("dwell_s")
                     .and_then(number)
@@ -1066,6 +1097,22 @@ impl Controller {
                 end[f.axis] += f.direction * order.max_travel;
                 if !in_range(machine, &end) {
                     return Err(range_error(machine, &end, format!("cycle.segment[{i}].press.max_travel_m")));
+                }
+            }
+        }
+        // A segment that names no tool keeps the one before it, the cycle running round.
+        if let Some((_, couple_s)) = &tools {
+            let mut tool = named.iter().rev().find_map(|t| *t).unwrap_or(0);
+            for i in 0..segments.len() {
+                let (last, before) = (tool, segments[(i + segments.len() - 1) % segments.len()].payload);
+                tool = named[i].unwrap_or(tool);
+                segments[i].tool = tool;
+                if tool != last {
+                    // One tool has to be put down before the next is taken, and neither with a part in it.
+                    if (tool != 0 && last != 0) || before || segments[i].payload {
+                        return Err(ConfigError::Part("tool-changer-order", format!("cycle.segment[{i}].tool")));
+                    }
+                    segments[i].couple_ticks = (couple_s / profile_cycle - 1e-9).ceil() as u64;
                 }
             }
         }
@@ -1249,6 +1296,13 @@ impl Controller {
         (self.n_velocity, self.n_position, self.n_profile) = (n_velocity, n_position, n_profile);
         (self.profile_cycle, self.setpoint_ticks, self.params, self.segments) =
             (profile_cycle, setpoint_ticks, params, segments);
+        // Before its first pass a cycle has on the changer what the pass ends with.
+        if self.cycle.is_none() && self.passes == 0 {
+            self.tool = self.segments.last().map_or(0, |s| s.tool);
+        }
+        let most = tools.map_or(0, |(names, _)| names.len());
+        self.tool = self.tool.min(most);
+        self.tooling = self.tooling.filter(|t| t.1 <= most);
         self.motor_params = motor_params;
         // A rebuilt supply is the healthy one: the faults in force are put on it again.
         self.supply_built.clear();
@@ -1329,6 +1383,9 @@ impl Controller {
             plan.key = plan_key(&plan.motion, plan.pass.as_ref().map(|(pass, _)| pass), plan.first);
         }
         if let Some((at, _)) = &mut self.gripping {
+            scale(at);
+        }
+        if let Some((at, ..)) = &mut self.tooling {
             scale(at);
         }
         self.dwell_ticks = (self.dwell_ticks as f64 * ratio).round() as u64;
@@ -2107,7 +2164,7 @@ impl Controller {
                 Some(last) if over(*start_tick, last.0) => Phase::Settle,
                 _ => Phase::Move { torque: self.cycle_time_optimal },
             },
-            Motion::Dwell { .. } if self.gripping.is_some() => Phase::Gripper,
+            Motion::Dwell { .. } if self.gripping.is_some() || self.tooling.is_some() => Phase::Gripper,
             Motion::Dwell { until_tick: u64::MAX } => Phase::Wait,
             Motion::Dwell { .. } => Phase::Dwell,
             Motion::Held { .. } => Phase::Wait,
@@ -2321,7 +2378,13 @@ impl Controller {
             self.gripping = Some((tick + grip, s.payload));
             self.grip_span = (self.clock, grip as f64 * self.profile_cycle);
         }
-        self.dwell_ticks = s.dwell_ticks.max(grip);
+        let couple = if s.tool != self.tool { s.couple_ticks } else { 0 };
+        if couple == 0 {
+            self.tool = s.tool;
+        } else {
+            self.tooling = Some((tick + couple, s.tool, self.clock, couple as f64 * self.profile_cycle));
+        }
+        self.dwell_ticks = s.dwell_ticks.max(grip).max(couple);
         self.arrived(i, tick)
     }
 
@@ -2357,6 +2420,15 @@ impl Controller {
         let now = self.base_step as f64 * self.profile_cycle / self.n_profile as f64;
         let done = ((now - start) / length).clamp(0.0, 1.0);
         if holds { done } else { 1.0 - done }
+    }
+
+    /// `[tool_changer]`: the tool on it (0: none) and how much of it: all, or rising and falling evenly while it couples and
+    /// lets go, as `payload_share`.
+    pub fn tool_on(&self) -> (usize, f64) {
+        let Some((_, next, start, length)) = self.tooling else { return (self.tool, 1.0) };
+        let now = self.base_step as f64 * self.profile_cycle / self.n_profile as f64;
+        let done = ((now - start) / length).clamp(0.0, 1.0);
+        if next == 0 { (self.tool, 1.0 - done) } else { (next, done) }
     }
 
     /// Whether `other` (from a snapshot) has the per-axis and per-motor vectors of this controller, so that taking it
@@ -2827,6 +2899,11 @@ impl Controller {
         {
             (self.payload_attached, self.gripping) = (holds, None);
         }
+        if let Some((at, tool, ..)) = self.tooling
+            && tick >= at
+        {
+            (self.tool, self.tooling) = (tool, None);
+        }
         if matches!(self.motion, Motion::Idle) {
             self.next_cycle_segment(machine);
         }
@@ -2847,7 +2924,7 @@ impl Controller {
                 }
                 // With input shaping the setpoint arrives after the plan. Where the segment acts (`Segment::acts`),
                 // it waits for the setpoint: the tool is not there before.
-                let waits = self.cycle.is_some_and(|i| self.segments[i].acts(self.payload_attached));
+                let waits = self.cycle.is_some_and(|i| self.segments[i].acts(self.payload_attached, self.tool));
                 // The shaper's oldest copy is its whole length old, read between two stored cycles.
                 let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                 let arrival = mv.duration() + lag * dt;
@@ -2961,7 +3038,7 @@ impl Controller {
                     // A cycle segment's path arrives as a move does (see above): the gripper acts and the dwell starts
                     // once the shaped setpoint is there, where the segment waits for it.
                     if let Some(i) = self.cycle {
-                        let waits = self.segments[i].acts(self.payload_attached);
+                        let waits = self.segments[i].acts(self.payload_attached, self.tool);
                         let lag = if waits { self.shaper_span(machine, &self.set_pos).ceil() } else { 0.0 };
                         self.motion = if t >= points[last].0 + lag * dt && !self.kept_back() {
                             self.arrive(i, tick)
@@ -3504,7 +3581,7 @@ impl Controller {
         if self.blend_time <= 0.0
             || self.stopping
             || blending_already
-            || segment.acts(self.payload_attached)
+            || segment.acts(self.payload_attached, self.tool)
             || segment.stop.is_some()
         {
             return None;

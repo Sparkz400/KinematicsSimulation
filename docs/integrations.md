@@ -200,6 +200,7 @@ is in here.
 | `cad` | "CAD file…" | `cad` | `export_cad` |
 | `export` | "For other programs…" | `export` | `export_for` |
 | `line` | "A line of several machines" | `line` | `line_of_machines` |
+| `cell` | — no screen yet; the cell file is written by hand | `cell` | `cell_of_robots` |
 | `verdicts` | "Check the cycle" | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — batch export of individual inputs | — use the CLI for the full input inventory | — no bulk inventory tool |
 | `component` | — evaluates a study file | — invoke the CLI with the study file | — no study file input |
@@ -241,6 +242,7 @@ is in here.
 | `electrics` | "Work out cables and cabinet" | `electrics` | `cables_and_cabinet` |
 | `networks` | "Work out the supply networks" | `supply_networks` | `supply_networks` |
 | `performance` | "Work out the performance level" | `performance_level` | `performance_level` |
+| `contact` | "Work out the contact speeds" | `contact_limits` | `contact_limits` |
 | `calibrate` | "Find the geometry" | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | "Match and check" | `measure`, `measuring_runs` | `measure_machine` |
 | `upgrade` | "Open…" | `upgrade_text` | `create_session` |

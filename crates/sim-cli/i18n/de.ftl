@@ -92,6 +92,7 @@ cli-hint-list = (`sim-cli list` nennt die Maschinen; eine in einer Datei wird mi
 cli-hint-machine-file = (diese Maschine ist eine Datei: --machine-file { $arg })
 cli-hint-one-machine = (eine Maschine auf einmal: den Befehl für jede einmal geben)
 cli-hint-axis-index = (--axis nennt ein Bauteil des Katalogs; eine Achse der Maschine wird mit ihrer Nummer angegeben: --axis-index { $arg })
+cli-hint-faults = Ein Fehler ist TEIL:ART[:SCHWERE[:START_S]], mit einem von: { $arg }
 cli-hint-set = (--set nimmt SCHLÜSSEL=WERT, etwa --set mass.payload_kg=3)
 cli-hint-version = (eine Konfiguration beginnt mit der Zeile format_version = { $arg })
 cli-hint-value = = { $arg }
@@ -493,6 +494,12 @@ cli-help-line-3 = --time S  Wie lange jeder Lauf dauert (wie in der Datei).
 cli-help-line-4 = --full S  Simuliert außerdem jede Maschine S Sekunden lang voll: Abstand zueinander und Motormomente.
 cli-help-line-5 = --size  Findet die wenigsten Maschinen für die Teile, aus [size] der Datei.
 cli-help-line-6 = --write DATEI  Mit --size: schreibt die gefundene Linie.
+cli-help-brief-cell = Mehrere Roboter in einem Raum: ihr Abstand und wie lange sie aufeinander warten.
+cli-help-cell-1 = sim-cli cell ZELLE.toml [OPTIONEN]
+cli-help-cell-2 = Die Datei nennt die Roboter, wo jeder steht, und die Zonen, in denen nur einer zugleich sein darf.
+cli-help-cell-3 = --time S  Wie lange sie nebeneinander laufen (wie in der Datei).
+cli-help-cell-4 = --report DATEI  Auch als Bericht (.pdf oder .html).
+cli-help-cell-5 = Exitcode 1, wo sich zwei Roboter näher als min_clearance_m kommen oder berühren.
 cli-help-brief-project = Prüft die Varianten eines Projekts gegen die Anforderungen und schreibt das Angebot.
 cli-help-project-1 = sim-cli project new|add|status|history|check|offer ORDNER [...] [OPTIONEN]
 cli-help-project-2 = new ORDNER: ein Ordner mit leerer project.toml.
@@ -538,6 +545,12 @@ cli-help-performance-1 = sim-cli performance MASCHINE [OPTIONEN]
 cli-help-performance-2 = Das Risiko steht in [stop_function], die Teile in [stop_input], [stop_logic] und [stop_output] der Konfiguration, oder kommen mit --set.
 cli-help-performance-3 = --report DATEI  Auch als Bericht (.pdf oder .html).
 cli-help-performance-4 = Rückgabewert 1, wenn der erreichte Level unter dem liegt, den das Risiko verlangt.
+cli-help-brief-contact = Wie schnell das Werkzeug einen Menschen treffen darf, je Körperbereich (geschätzt).
+cli-help-contact-1 = sim-cli contact MASCHINE [OPTIONEN]
+cli-help-contact-2 = Kontaktfläche, Masse der Maschine und Körperbereiche stehen in [body_contact] und [[body_contact.region]] der Konfiguration oder kommen mit --set.
+cli-help-contact-3 = --bands  Ergänzt je Zeile den kleinsten und größten Wert über Läufe mit allem Unsicheren zwischen seinen Grenzen; --samples N (20) und --seed N.
+cli-help-contact-4 = --report DATEI  Auch als Bericht (.pdf oder .html).
+cli-help-contact-5 = Exitcode 1, wo das Werkzeug schneller ist, als ein Bereich zulässt.
 cli-help-brief-calibrate = Echte Armlängen und Motor-Nullpunkte aus gemessenen Posen.
 cli-help-calibrate-1 = sim-cli calibrate MASCHINE --plan N | --poses DATEI [OPTIONEN]
 cli-help-calibrate-2 = --plan N  Schreibt N Messposen als Tabelle zum Ausfüllen.

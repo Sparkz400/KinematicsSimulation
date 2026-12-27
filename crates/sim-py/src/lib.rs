@@ -148,7 +148,7 @@ impl PyConfig {
             (Some(text), None) => (Some(text.to_string()), Some("text".to_string())),
             (None, Some(path)) => (
                 Some(
-                    std::fs::read_to_string(&path)
+                    sim_core::files::read_to_string(&path)
                         .map_err(|e| PyValueError::new_err(format!("{}: {e}", path.display())))?,
                 ),
                 Some(path.display().to_string()),
@@ -1182,14 +1182,14 @@ fn optimise(
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    sim_core::files::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A drive trace: through the mapping file `map` (a vendor export, docs/measurement-procedure.md), or without one in the
 /// simulator's own columns for `motors`; with a mapping and `motors`, its motors have to be as many.
 fn load_trace(tr: &Translations, path: &Path, map: Option<&Path>, motors: &[MotorInfo]) -> Result<Imported, String> {
     let traced = |e: TraceError| tr.tr_arg(e.key, &e.detail).to_string();
-    let text = decode(&std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
+    let text = decode(&sim_core::files::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
     match map {
         Some(map) => {
             let imported = import(&text, &Mapping::parse(&read_text(map)?).map_err(traced)?).map_err(traced)?;
@@ -2073,7 +2073,8 @@ fn fmu_parts(config: &PyConfig, binaries: &[PathBuf], fmi: u8, lang: &str) -> Py
     let model = sim_fmi::Model::for_export(entry, &text, lang, fmi).map_err(|e| config_error(entry, e))?;
     let read = |binary: &PathBuf| {
         let name = binary.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-        let bytes = std::fs::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
+        let bytes =
+            sim_core::files::read(binary).map_err(|e| PyValueError::new_err(format!("{}: {e}", binary.display())));
         Ok::<_, PyErr>((name, bytes?))
     };
     Ok((model, binaries.iter().map(read).collect::<PyResult<_>>()?))
@@ -2531,6 +2532,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(design::learn, m)?)?;
     m.add_function(wrap_pyfunction!(aas, m)?)?;
     m.add_function(wrap_pyfunction!(design::line, m)?)?;
+    m.add_function(wrap_pyfunction!(design::cell, m)?)?;
     m.add_function(wrap_pyfunction!(design::urdf_as_machine_file, m)?)?;
     m.add_function(wrap_pyfunction!(design::use_catalog, m)?)?;
     m.add_function(wrap_pyfunction!(design::project_check, m)?)?;
@@ -2540,6 +2542,7 @@ fn kinematics_sim(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(practice::electrics, m)?)?;
     m.add_function(wrap_pyfunction!(practice::supply_networks, m)?)?;
     m.add_function(wrap_pyfunction!(practice::performance_level, m)?)?;
+    m.add_function(wrap_pyfunction!(practice::contact_limits, m)?)?;
     m.add_function(wrap_pyfunction!(practice::coupled_margins, m)?)?;
     m.add_function(wrap_pyfunction!(practice::strength, m)?)?;
     m.add_function(wrap_pyfunction!(practice::full_physics, m)?)?;

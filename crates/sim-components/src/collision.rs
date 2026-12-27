@@ -609,13 +609,17 @@ pub fn check_timed(
             check.contact = Some(first);
         }
     };
-    if let Some((t, first)) = points.first() {
-        at(*t, first, None);
-    }
-    for pair in points.windows(2) {
-        let ((t0, from), (t1, to)) = (&pair[0], &pair[1]);
+    let Some(((t, first), rest)) = points.split_first() else { return };
+    at(*t, first, None);
+    let (mut t0, mut from) = (t, first);
+    for (i, (t1, to)) in rest.iter().enumerate() {
         let length = from.iter().zip(to).map(|(a, b)| (b - a).powi(2)).sum::<f64>().sqrt();
-        let pieces = (length.max(fastest * (t1 - t0)) / 1e-3).ceil().max(1.0) as usize;
+        let way = length.max(fastest * (t1 - t0));
+        // A path that creeps has millions of poses in the same place: the next look is where it has gone somewhere.
+        if way < 1e-7 && i + 1 < rest.len() {
+            continue;
+        }
+        let pieces = (way / 1e-3).ceil().max(1.0) as usize;
         let mut previous = from.clone();
         let mut pose = from.clone();
         let mut before = *t0;
@@ -629,6 +633,7 @@ pub fn check_timed(
             before = t;
             std::mem::swap(&mut previous, &mut pose);
         }
+        (t0, from) = (t1, to);
     }
 }
 

@@ -210,6 +210,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `cad` | „CAD-Datei…“ | `cad` | `export_cad` |
 | `export` | „Für andere Programme…“ | `export` | `export_for` |
 | `line` | „Eine Linie aus mehreren Maschinen“ | `line` | `line_of_machines` |
+| `cell` | — noch keine Ansicht; die Zellendatei wird von Hand geschrieben | `cell` | `cell_of_robots` |
 | `verdicts` | „Zyklus prüfen“ | `verdicts`, `not_judged`, `left_out`, `explain` | `check_sizing`, `explain_checks` |
 | `inventory` | — Dateiexport einzelner Eingaben | — vollständige Liste über die CLI | — kein Sammelabruf der Eingaben |
 | `component` | — wertet eine Studiendatei aus | — CLI mit der Studiendatei aufrufen | — keine Eingabe für Studiendateien |
@@ -251,6 +252,7 @@ neues Werkzeug oder eine neue Untersuchung lässt ihn scheitern, bis sie hier st
 | `electrics` | „Leitungen und Schrank berechnen“ | `electrics` | `cables_and_cabinet` |
 | `networks` | „Versorgungsnetze berechnen“ | `supply_networks` | `supply_networks` |
 | `performance` | „Performance Level berechnen“ | `performance_level` | `performance_level` |
+| `contact` | „Kontaktgeschwindigkeiten berechnen“ | `contact_limits` | `contact_limits` |
 | `calibrate` | „Geometrie bestimmen“ | `calibrate`, `calibration_poses` | `calibrate_geometry` |
 | `measure` | „Abgleichen und prüfen“ | `measure`, `measuring_runs` | `measure_machine` |
 | `upgrade` | „Öffnen…“ | `upgrade_text` | `create_session` |

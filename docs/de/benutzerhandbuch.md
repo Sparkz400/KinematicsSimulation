@@ -724,6 +724,8 @@ Das klassische Optimum (5,2) braucht das kleinste Moment, besteht aber nicht: De
 | `pick`, `place` | x, y, z in m vom Ursprung jeder Maschine aus, z nach oben |
 | `lift_m` | Wie weit das Werkzeug über Aufnahme und Ablage hebt |
 | `dwell_s` | Wie lange der Greifer bei Aufnahme und Ablage wirkt |
+| `pick_deg`, `place_deg` | Wie das Teil bei der Aufnahme um z gedreht liegt und bei der Ablage liegen soll, in Grad; auch je `[[job]]`. Das Werkzeug dreht, während es fährt, auf dem kürzesten Weg, den die Grenzen der Drehachse lassen. Eine Maschine ohne Drehachse wird abgelehnt (`task-turn-missing`). Ohne Angabe wird nicht gedreht |
+| `payload_inertia_kgm2` | Das Trägheitsmoment des Teils um die Drehachse, in das der Nutzlast in der Konfiguration. Bei einem Arm gilt es um den eigenen Schwerpunkt des Teils |
 | `payload_kg` | Die Nutzlast, in `mass.payload_kg` jeder Konfiguration (abgelehnt bei einer Maschine, deren Konfiguration keine hat) |
 | `cycle_time_s` oder `rate_per_min` | Das Ziel: eine Aufnahme und eine Ablage in dieser Zeit; `meets` sagt, ob der beste Kandidat besteht und so schnell ist |
 | `via` | Wahlweise Punkte, durch die der Weg hinüber führt (das `via` von `[[cycle.segment]]`) |
@@ -764,7 +766,7 @@ Die Aufgabendatei ist die von `compare-kinematics` mit weiteren Schlüsseln:
 
 | Schlüssel | Bedeutung |
 | --- | --- |
-| `[[job]]` mit `pick`, `place` | Mehrere Aufträge nacheinander, statt `pick` und `place` |
+| `[[job]]` mit `pick`, `place`, `pick_deg`, `place_deg` | Mehrere Aufträge nacheinander, statt `pick` und `place` |
 | `accuracy_m` | Wie nah am Ziel das Werkzeug sein muss, wenn eine Verweilzeit beginnt (`settling`) |
 | `life_h` | Die Lebensdauer, die Führungen, Getriebe und Lager erreichen müssen |
 | `max_power_w` | Die höchste mittlere Leistung aus dem Netz (`supply-power`) |
@@ -2212,6 +2214,25 @@ Punkte gegen gemeinsame Ursachen; in Kategorie 2 auch, wie oft und wodurch es ge
 **Eine Schätzung für die Auslegung, kein Nachweis:** Software, systematische Ausfälle und die Validierung sind nicht betrachtet. In der App im Reiter
 Inbetriebnahme, in Python `performance_level`, über MCP `performance_level`.
 
+### Wie schnell darf sie einen Menschen treffen?
+
+`sim-cli contact MASCHINE --lang de` beantwortet das für einen Roboter, der ohne Zaun neben Menschen arbeitet. Der Stoß sind zwei
+Körper und eine Feder: die Maschine mit dem, was sie am Werkzeug in Fahrtrichtung wiegt, und der Körperteil mit eigener Masse und
+Steifigkeit. Zulässig ist die Geschwindigkeit F / sqrt(mu k) mit 1/mu = 1/m_H + 1/m_R. Was die Maschine wiegt, kommt aus
+ihren eigenen Massen in jeder Stellung des Zyklus (`body_contact.mass = "inertia"`, mit den Läufern der Antriebe) oder ist die halbe
+bewegte Masse und die Last (`"half"`), die einfache Form der Norm. Mit `body_contact.area_m2`, der Fläche, die zuerst berührt, wird
+auch der Druck beurteilt.
+
+Je Körperregion steht da, wie schnell das Werkzeug höchstens fährt und was dort zulässig ist, wie lange es zu schnell ist und
+wie lange der Zyklus dauern würde, wenn er überall auf die zulässige Geschwindigkeit gebremst würde. Ohne eigene Werte gelten zehn Regionen
+aus der DGUV-Information FB HM-080 (August 2017, Tabelle A.2) mit den Steifigkeiten und Massen aus arXiv 2311.13814
+(Tabelle 1). Der Kopf fehlt darin: Ihn darf eine fahrende Maschine nicht treffen. Eigene Regionen stehen in
+[`[[body_contact.region]]`](../config-reference.md#contact-with-a-person), siehe [`examples/contact.toml`](../../examples/contact.toml).
+
+**Das ist eine Abschätzung für die Auslegung und ersetzt nicht die Messung** von Kraft und Druck an der fertigen Maschine, auch nicht die
+Risikobeurteilung. Beurteilt ist nur der Werkzeugpunkt, kein Ellbogen; eine eingeklemmte Hand wird nicht beurteilt. In der App steht es im
+Reiter Inbetriebnahme, in Python und über MCP als `contact_limits`.
+
 ### Wie genau die Maschine gebaut werden muss
 
 `sim-cli tolerances delta-linear --lang de` sagt, wie weit das Werkzeug danebensteht, weil keine Stange genau so lang ist wie auf der Zeichnung, kein Nullpunkt genau sitzt, kein Gelenk genau an seinem Platz ist und keine Achse genau rechtwinklig steht. Der Befehl zieht 2000
@@ -2410,6 +2431,44 @@ Förderband: Griffe, Folgefehler beim Greifen längs des Bands, verpasste Teile 
 - Mit Input Shaping werden die Durchläufe für den geformten Sollwert geplant: das Teil eine mittlere Verzögerung des Shapers voraus, Greifen und Ablegen um den Shaper länger, sodass der Greifer schließt, während der geformte Sollwert auf dem Teil ist.
 - Mit einer Tabelle [`[conveyor.source]`](../config-reference.md#conveyor) kommen die Teile zufällig, liegen irgendwo quer auf dem Band, sind von mehreren Sorten mit eigenen Ablageorten, und eine Kamera sieht sie mit einem kleinen Fehler.
 - Wie jede Bewegung eines Durchlaufs geplant wird und was ein Griff oder ein verpasstes Teil ist, steht in der [Modellreferenz](modellreferenz.md#aufnehmen-vom-förderband).
+
+### Ein Werkzeugwechsler
+
+Eine Maschine, die im Zyklus ihr Werkzeug wechselt, hat `[tool_changer]` in ihrer Konfiguration: jedes Werkzeug mit Masse,
+Schwerpunkt und Trägheitsmoment, und die Zeit zum Kuppeln. Ein Segment nimmt ein Werkzeug mit `tool = "name"` und legt es mit
+`tool = ""` ab, wo es hält, so wie `payload` das Teil. Von da an tragen Antriebe, Vorsteuerung und Energie das Werkzeug und was
+es hält. Ein Werkzeug muss abgelegt sein, bevor das nächste genommen wird, und beides ohne Teil darin. Mit `max_force_n` und
+`max_moment_nm`, den Werten des Herstellers der Kupplung, sagen die Prüfungen `tool-coupling-force` und
+`tool-coupling-moment`, ob sie hält. [`examples/tool-changer.toml`](../../examples/tool-changer.toml) hat zwei Werkzeuge; die Schlüssel
+stehen in der [Konfigurationsreferenz](../config-reference.md#tool-changer), die Gleichungen in der
+[Modellreferenz](modellreferenz.md#ein-werkzeugwechsler).
+
+### Mehrere Roboter in einem Raum
+
+`sim-cli cell ZELLE.toml --lang de` lässt mehrere Maschinen, die in einem Raum stehen, ihre Zyklen nebeneinander fahren. Es gibt den
+kleinsten Abstand zwischen je zweien mit dem Zeitpunkt und den beiden Körpern an, und wie lange jeder auf die Zonen wartet, in
+denen nur einer zugleich sein darf.
+
+```text
+$ sim-cli cell examples/cell.toml
+```
+
+| Schlüssel | Bedeutung |
+| --- | --- |
+| `time_s` | Wie lange sie fahren, ohne Angabe 60 s; an seiner Stelle `--time` |
+| `min_clearance_m` | Was zwei Roboter einhalten müssen; näher oder in Berührung ist ein Fehler und Exitcode 1 |
+| `[[robot]]` mit `name`, `machine`, `config`, `set` | Eine Maschine nach ID oder Datei, mit Konfiguration und geänderten Werten, wie bei einer Linie |
+| `base_m`, `turn_deg` | Wo ihr eigener Nullpunkt im Raum steht und wie weit sie um z gedreht ist |
+| `start_s` | Wann sie ihren ersten Zyklus beginnt |
+| `[[zone]]` mit `name`, `centre_m`, `size_m`, `robots` | Ein Kasten, in dem nur einer der genannten Roboter sein darf |
+
+Jeder Zyklus wird einmal simuliert, so wie er sich wiederholt, dann laufen alle nebeneinander. Ein Roboter fragt beim letzten Halt
+seines Zyklus außerhalb einer Zone nach ihr, und zwar nach allen Zonen bis zum nächsten Halt außerhalb; wer zuerst fragt, fährt
+zuerst. So blockieren sich zwei Roboter nie auf Dauer. Ein Roboter, der nie außerhalb einer Zone hält, kann nicht warten, und der
+Befehl sagt es. Eine Zone ist wieder frei, wenn der letzte Körper sie verlassen hat.
+
+**Der Abstand gilt für diese Zyklus- und Startzeiten.** Nur eine Zone hält zwei Roboter unabhängig vom Zeitablauf auseinander. Gestelle und
+Kabel sind nicht betrachtet. In Python heißt es `cell`, über MCP `cell_of_robots`; die App hat es nicht.
 
 ### Eine Linie aus mehreren Maschinen
 

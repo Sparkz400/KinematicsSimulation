@@ -485,6 +485,19 @@ def line(
     machine simulated in full that long. With `size` instead tried (columns; fits None where the runs do not decide it),
     line, the text of the line with the fewest machines, or None, and sentences."""
 
+def cell(
+    text: str,
+    *,
+    configs: Mapping[str, Config] | None = None,
+    folder: str | None = ".",
+    time_s: float | None = None,
+    report: str | None = None,
+    lang: Literal["en", "de"] = "en",
+) -> dict[str, Any]:
+    """Several robots in one space, from the text of a cell file (its `machine` as in `line`): each robot's cycle alone and
+    with the waiting at the shared zones, the smallest distance between two of them with the bodies and the time. As
+    `safety` gives its findings."""
+
 def cad(config: Config, path: str, *, pose: Sequence[float] | None = None) -> None:
     """Writes the machine as it is drawn to a .step, .stp, .glb or .3mf file: envelope bodies by name and in place, not a
     manufacturing drawing."""
@@ -587,6 +600,13 @@ def performance_level(config: Config, *, report: str | None = None, lang: Litera
     """Performance level of the stop function (ISO 13849-1:2023): required and reached, findings as `safety` gives them, the
     levels as numbers 1 (a) to 5 (e); settings in [stop_function], [stop_input], [stop_logic] and [stop_output]. An estimate
     for the layout, no proof."""
+
+def contact_limits(
+    config: Config, *, bands: int = 0, seed: int = 1, report: str | None = None, lang: Literal["en", "de"] = "en"
+) -> dict[str, Any]:
+    """How fast the tool may hit each region of the body along the cycle (ISO/TS 15066, the transient contact of two bodies
+    and a spring), where the cycle is faster, and how long it takes held to it. As `safety` gives its findings; settings in
+    [body_contact] and [[body_contact.region]]. An estimate that replaces no measurement."""
 
 def coupled_margins(
     config: Config, *, report: str | None = None, lang: Literal["en", "de"] = "en"

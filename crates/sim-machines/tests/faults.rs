@@ -198,8 +198,14 @@ fn a_fault_the_machine_does_not_have_is_refused() {
         }
     };
     let key = |e: &ConfigError| (e.key(), e.detail().to_string());
-    assert_eq!(key(&refused(r#"{ part = "wheel", kind = "friction" }"#)), ("error-fault-unknown-part", "wheel".into()));
-    assert_eq!(key(&refused(r#"{ part = "guide", kind = "cut" }"#)), ("error-fault-unknown-kind", "guide: cut".into()));
+    // With the ones it has.
+    let named = |fault: &str, what: &str, meant: &str| {
+        let (key, detail) = key(&refused(fault));
+        assert!(detail.starts_with(&format!("{what} (")) && detail.contains(meant), "{detail}");
+        key
+    };
+    assert_eq!(named(r#"{ part = "wheel", kind = "friction" }"#, "wheel", "guide"), "error-fault-unknown-part");
+    assert_eq!(named(r#"{ part = "guide", kind = "cut" }"#, "guide: cut", "friction"), "error-fault-unknown-kind");
     assert_eq!(key(&refused(r#"{ part = "guide", kind = "friction", severity = 1.5 }"#)).0, "error-config-invalid");
     assert_eq!(key(&refused(r#"{ part = "guide", kind = "friction", start_s = -1.0 }"#)).0, "error-config-invalid");
     assert_eq!(key(&refused(r#"{ kind = "friction" }"#)).0, "error-config-missing");

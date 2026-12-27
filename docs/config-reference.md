@@ -2584,6 +2584,48 @@ MCP: the performance level of the stop (ISO 13849-1:2023). All defaults are esti
 
 `[stop_logic]` and `[stop_output]` have the same keys; their defaults are the input's except where a row says otherwise.
 
+## Contact with a person
+
+`[body_contact]` is optional and read by `sim-cli contact`, the app's tab Commissioning, Python and MCP: how fast the tool may hit a person.
+It is an estimate, no replacement for the measurement.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `body_contact.area_m2` | 0.0 | What of the tool touches first, m²; 0: not given, and the pressure is not judged |
+| `body_contact.mass` | `"inertia"` | What the machine weighs in the hit: from its own masses at each pose, or `"half"`: `moving_mass_kg` / 2 + `tool_mass_kg` + the payload held |
+| `body_contact.moving_mass_kg` | 0.0 | With `"half"`: all that moves of the machine without its load; it has to be given |
+| `body_contact.tool_mass_kg` | 0.0 | With `"half"`: the tool, where the payload is not all that hangs on the flange |
+
+`[[body_contact.region]]`, one or more, are judged alone in place of the ten built-in regions, `neck`, `back-shoulders`, `chest`,
+`abdomen`, `pelvis`, `upper-arm`, `lower-arm`, `hand`, `thigh` and `lower-leg`. A row with one of these names keeps the built-in value of every
+key it leaves out. The built-in values are public ones (DGUV information sheet FB HM-080, August 2017, table A.2, the values for a clamped
+hit doubled for a free one as its note says; stiffness and mass from arXiv 2311.13814, table 1).
+
+| Key | Meaning |
+|---|---|
+| `name` | The region's name |
+| `force_n` | The force a short, free hit may reach there |
+| `pressure_pa` | The pressure it may reach; left out, it is not judged |
+| `stiffness_n_m` | The region's spring constant |
+| `mass_kg` | The mass of the body part that gives way |
+
+## Tool changer
+
+`[tool_changer]` is optional; the cycle's segments take and put down its tools
+([model reference](model-reference.md#a-tool-changer)). It needs `effects.payload = true` and is refused with
+`effects.gripper_dynamics`, `effects.payload_swing`, `[payload.liquid]`, `[[fault]]`, `[conveyor]` and
+`profile.cycle_timing = "time_optimal"`, which change the payload, or plan with one payload, in a way of their own.
+
+| Key | Meaning |
+|---|---|
+| `tool_changer.couple_s` | How long it takes to couple and to let go, s; the machine stands that long, or its `dwell_s` where that is longer |
+| `tool_changer.max_force_n`, `tool_changer.max_moment_nm` | Optional: the maker's rated force and moment at the coupling's middle; without one it is not judged |
+| `[[tool_changer.tool]]` `name`, `mass_kg` | The tool's name and mass |
+| `centre_m` | Its centre of mass from the coupling's middle, at the tool point's axes, m |
+| `inertia_kgm2` | Its three moments of inertia about that centre and those axes |
+| `part_centre_m` | Optional: where it holds the part's centre of mass; left out, the config's own payload centre |
+| `[[cycle.segment]]` `tool` | `"name"`: this tool is on once the segment has arrived; `""`: none is. Left out, it stays as it was. The cycle starts with the last segment's |
+
 ## `design.toml`
 
 Not part of a config: the dimensions `--resize` and the search `sim-cli design` may change on a machine and what of its config

@@ -550,7 +550,8 @@ pub fn configured(
     trajectory: Option<&Path>,
 ) -> Result<(Config, Option<Vec<(f64, Vec<f64>)>>), LinkError> {
     let read = |path: &Path| {
-        std::fs::read_to_string(path).map_err(|e| LinkError("opcua-error-file", format!("{}: {e}", path.display())))
+        sim_core::files::read_to_string(path)
+            .map_err(|e| LinkError("opcua-error-file", format!("{}: {e}", path.display())))
     };
     let config_error = |e: sim_core::ConfigError| LinkError(e.key(), e.detail().into());
     let mut cfg = match config {

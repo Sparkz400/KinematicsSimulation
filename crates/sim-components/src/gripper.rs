@@ -179,6 +179,11 @@ impl HeldMotion {
         }
     }
 
+    /// `new` for what is fixed to the tool from the start: its frame is the tool's, along the room's axes where no axis is turned.
+    pub fn upright(axes: &[AxisInfo]) -> Self {
+        Self { gripped: Some(exp([0.0; 3])), ..Self::new(axes) }
+    }
+
     /// The part's motion now, `dt` after the last call. `None` where it is not `held`, right after the grip, and on a
     /// machine without tool axes x, y or z in m.
     pub fn sample(&mut self, tool: &[f64], rate: &[f64], held: bool, dt: f64) -> Option<Held> {

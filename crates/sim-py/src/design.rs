@@ -610,9 +610,8 @@ pub(super) fn project_check(
         }
     };
     let file = |name: &str| match folder {
-        Some(folder) => {
-            std::fs::read(sim_machines::beside(std::path::Path::new(folder), name)?).map_err(|e| format!("{name}: {e}"))
-        }
+        Some(folder) => sim_core::files::read(sim_machines::beside(std::path::Path::new(folder), name)?)
+            .map_err(|e| format!("{name}: {e}")),
         None => Err("no file is read here".to_string()),
     };
     let project = upgrade::read(Kind::Project, project.to_string(), "project");
@@ -656,6 +655,75 @@ pub(super) fn project_check(
     Ok(out.unbind())
 }
 
+type Given = Vec<(String, &'static sim_core::MachineEntry, Config)>;
+
+fn given(configs: Option<std::collections::HashMap<String, PyRef<'_, PyConfig>>>) -> Given {
+    let configs = configs.unwrap_or_default();
+    configs.iter().map(|(name, c)| (name.clone(), c.entry, c.cfg.clone())).collect()
+}
+
+/// A machine of a line's or cell's text: one of the configs given, else a machine id or a file in `folder`; without a folder no
+/// file is opened.
+fn given_or_beside(
+    configs: &Given,
+    folder: Option<&str>,
+    m: &str,
+    c: Option<&str>,
+    s: &[String],
+) -> Result<(&'static sim_core::MachineEntry, Config), String> {
+    let given = configs.iter().find(|(name, ..)| name == m);
+    let given = given.filter(|_| c.is_none() && (folder.is_some() || s.is_empty()));
+    if let Some((_, entry, cfg)) = given {
+        let mut cfg = cfg.clone();
+        for assignment in s {
+            sim_components::set_config_text(entry, &mut cfg, assignment)
+                .map_err(|e| format!("{}: {}", e.key(), e.detail()))?;
+        }
+        return Ok((*entry, cfg));
+    }
+    match folder {
+        Some(folder) => sim_machines::line_parts(std::path::Path::new(folder), m, c, s),
+        None if c.is_none() && s.is_empty() && sim_machines::find(m).is_some() => {
+            sim_machines::line_parts(std::path::Path::new(""), m, None, &[])
+        }
+        None => {
+            Err(format!("machine = {m:?} must be one of the configs given or a machine id, without config and set"))
+        }
+    }
+}
+
+/// Several robots in one space, from the text of a cell file.
+#[pyfunction]
+#[pyo3(signature = (text, *, configs=None, folder=Some("."), time_s=None, report=None, lang="en"))]
+pub(super) fn cell(
+    py: Python<'_>,
+    text: &str,
+    configs: Option<std::collections::HashMap<String, PyRef<'_, PyConfig>>>,
+    folder: Option<&str>,
+    time_s: Option<f64>,
+    report: Option<&str>,
+    lang: &str,
+) -> PyResult<Py<PyDict>> {
+    language(lang)?;
+    if time_s.is_some_and(|t| !(t > 0.0 && t <= 3600.0)) {
+        return Err(PyValueError::new_err("time_s must be above 0 and at most 3600"));
+    }
+    let configs = given(configs);
+    let resolve = |m: &str, c: Option<&str>, s: &[String]| given_or_beside(&configs, folder, m, c, s);
+    let mut cell = sim_components::cell::Cell::parse(text, &resolve).map_err(PyValueError::new_err)?;
+    cell.time = time_s.unwrap_or(cell.time);
+    let found = py.detach(|| cell.study()).map_err(PyValueError::new_err)?;
+    let tr = translations(lang, MACHINES[0]);
+    if let Some(path) = report {
+        let wrong = |e: String| PyValueError::new_err(e);
+        let names: Vec<&str> = cell.robots.iter().map(|r| r.name.as_str()).collect();
+        let file = found.report(&names.join(", "), None, &tr).file(path, lang);
+        let file = file.map_err(|e| wrong(format!("{}: {}", e.key(), e.detail())))?;
+        sim_core::files::write_atomic(std::path::Path::new(path), file).map_err(|e| wrong(format!("{path}: {e}")))?;
+    }
+    super::practice::as_dict(py, &found, &tr)
+}
+
 /// A line of several machines (`sim_components::line`), from the text of a line file: its machines are those of `configs`
 /// by their name there, or ids and files looked for in `folder`; without a folder no file is opened and nothing is set. Its
 /// runs, with `size` how many machines it needs instead, and with `full_s` the full simulation for that long as well.
@@ -680,29 +748,8 @@ pub(super) fn line(
         return Err(PyValueError::new_err("repeats, time_s and full_s must be above 0"));
     }
     let words = translations(lang, MACHINES[0]);
-    let configs = configs.unwrap_or_default();
-    let configs: Vec<_> = configs.iter().map(|(name, c)| (name.clone(), c.entry, c.cfg.clone())).collect();
-    let resolve = |m: &str, c: Option<&str>, s: &[String]| {
-        let given = configs.iter().find(|(name, ..)| name == m);
-        let given = given.filter(|_| c.is_none() && (folder.is_some() || s.is_empty()));
-        if let Some((_, entry, cfg)) = given {
-            let mut cfg = cfg.clone();
-            for assignment in s {
-                sim_components::set_config_text(entry, &mut cfg, assignment)
-                    .map_err(|e| format!("{}: {}", e.key(), e.detail()))?;
-            }
-            return Ok((*entry, cfg));
-        }
-        match folder {
-            Some(folder) => sim_machines::line_parts(std::path::Path::new(folder), m, c, s),
-            None if c.is_none() && s.is_empty() && sim_machines::find(m).is_some() => {
-                sim_machines::line_parts(std::path::Path::new(""), m, None, &[])
-            }
-            None => {
-                Err(format!("machine = {m:?} must be one of the configs given or a machine id, without config and set"))
-            }
-        }
-    };
+    let configs = given(configs);
+    let resolve = |m: &str, c: Option<&str>, s: &[String]| given_or_beside(&configs, folder, m, c, s);
     let out = PyDict::new(py);
     let text = upgrade::read(Kind::Line, text.to_string(), "line");
     let mut line = Line::parse(&text, &resolve).map_err(PyValueError::new_err)?;
